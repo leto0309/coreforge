@@ -21,6 +21,23 @@ pwsh scripts/test.ps1
 測試會依序執行：匯入專案 → 模擬層規則測試（`tests/test_world.gd`）→ 輸入手勢測試（`tests/test_input.gd`）→ 主場景煙霧測試（`tests/smoke.gd`，會驗證產線真的有進貨、開波真的有出怪）。
 任何腳本錯誤或逾時都會讓測試失敗。
 
+## 匯出 Windows 執行檔
+
+需要和編輯器同版本的匯出範本：在 Godot 編輯器選「編輯器 → 管理匯出範本 → 下載並安裝」，
+或手動把官方 `Godot_v4.7.2-stable_export_templates.tpz` 解壓到 `%APPDATA%\Godot\export_templates\4.7.2.stable\`。
+
+```powershell
+pwsh scripts/package.ps1 -Version 0.1.0
+```
+
+這個腳本會依序執行：
+1. 跑完全部測試，有任何失敗就停止。
+2. 用 `export_presets.cfg` 匯出 `build/CoreForge.exe`。資源嵌入在 exe 裡，所以只有一個檔案；`tests/` 不會打包進去。
+3. 以 headless 模式實際啟動匯出的 exe，確認它能讀到定義檔、執行時沒有錯誤。
+4. 把 exe 和 `遊玩說明.txt` 壓成 `dist/CoreForge-v<版本>-windows-x64.zip`，並產生 `SHA256SUMS.txt`。
+
+執行檔沒有程式碼簽章，第一次執行時 Windows SmartScreen 可能會跳出警告。
+
 ## 操作
 
 | 按鍵 | 功能 |
