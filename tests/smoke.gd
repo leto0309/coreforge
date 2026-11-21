@@ -44,7 +44,7 @@ func _process(_delta: float) -> bool:
 	if w == null:   # 第一幀時 _ready() 應該已經建立世界
 		_fail("game did not create a world")
 		return true
-	if frame == 2 and not _layout_ok("title screen"):
+	if frame == 2 and not (_screen_is("title") and _layout_ok("title screen")):
 		return true
 	if frame == 3:
 		game.start_game()
@@ -79,7 +79,7 @@ func _process(_delta: float) -> bool:
 		if not _cjk_detector_works():
 			_fail("CJK detector self-test failed")
 			return true
-		if not _layout_ok("game HUD"):
+		if not (_screen_is("game") and _layout_ok("game HUD")):
 			return true
 		var bad := _non_english_ui_texts()
 		if not bad.is_empty():
@@ -90,16 +90,31 @@ func _process(_delta: float) -> bool:
 			return true
 		_show_end_screen("lost")
 	if frame == 22:   # one frame later, the end screen has been laid out
-		if not _layout_ok("defeat screen"):
+		if not (_screen_is("lost") and _layout_ok("defeat screen")):
 			return true
 		_show_end_screen("won")
 	if frame == 24:
-		if not _layout_ok("victory screen"):
+		if not (_screen_is("won") and _layout_ok("victory screen")):
 			return true
 		print("smoke: UI fits the window on every screen and passes the CJK check")
 		quit(0)
 		return true
 	return false
+
+
+## Checks that the expected screen is the one on display: title, game, lost or won.
+func _screen_is(screen: String) -> bool:
+	var hud = game.hud
+	var ok := false
+	match screen:
+		"title": ok = hud.title_layer.visible and not hud.end_layer.visible
+		"game": ok = not hud.title_layer.visible and not hud.end_layer.visible
+		"lost": ok = hud.end_layer.visible and hud.end_title.visible and hud.end_title.text == "The core was destroyed"
+		"won": ok = hud.end_layer.visible and hud.end_title.visible and hud.end_title.text.begins_with("Victory")
+	if not ok:
+		_fail("expected the %s screen (title %s, end %s, end title '%s')" % [screen, hud.title_layer.visible,
+				hud.end_layer.visible, hud.end_title.text])
+	return ok
 
 
 func _layout_ok(screen: String) -> bool:
@@ -146,14 +161,35 @@ func _non_english_ui_texts() -> Array:
 			texts.append(str(defs[group][k].get("name", "")))
 			texts.append(str(defs[group][k].get("desc", "")))
 	# startup and validation errors
-	# startup and validation errors, using the real messages each failure produces
-	texts.append(game.startup_error_text(Defs.validate({})))
-	var broken: Dictionary = defs.duplicate(true)
-	broken.buildings.wall.cost = {"gold": -1}
-	texts.append(game.startup_error_text(Defs.validate(broken)))
-	var no_color: Dictionary = defs.duplicate(true)
-	no_color.items.copper.erase("color")
-	texts.append(game.startup_error_text(Defs.validate(no_color)))
+	# startup errors: one broken definition for every validation message, shown the way players see it
+	var breakers := [
+		func(d): d.clear(),
+		func(d): d.erase("rules"),
+		func(d): d.items.erase("coal"),
+		func(d): d.items.copper.color = "oops",
+		func(d): d.items.copper.erase("color"),
+		func(d): d.buildings.erase("router"),
+		func(d): d.buildings.wall = 5,
+		func(d): d.buildings.wall.hp = 0.0,
+		func(d): d.buildings.wall.hp = "x",
+		func(d): d.enemies.erase("brute"),
+		func(d): d.enemies.crawler.color = "oops",
+		func(d): d.buildings.core.size = 9.0,
+		func(d): d.rules.max_wave = 0.0,
+		func(d): d.buildings.wall.cost = {"gold": 1.0},
+		func(d): d.buildings.wall.cost.copper = -1.0,
+	]
+	var seen := {}
+	for breaker in breakers:
+		var d: Dictionary = defs.duplicate(true)
+		breaker.call(d)
+		var problem := Defs.validate(d)
+		if problem == "":
+			assertion_errors.append("a broken definition passed validation")
+		seen[problem] = true
+		texts.append(game.startup_error_text(problem))
+	if seen.size() != breakers.size():
+		assertion_errors.append("expected %d different validation messages, got %d" % [breakers.size(), seen.size()])
 	var big_core: Dictionary = defs.duplicate(true)
 	big_core.buildings.core.size = 12
 	var bad_world := World.new(big_core, 16, 8)
@@ -161,9 +197,9 @@ func _non_english_ui_texts() -> Array:
 		assertion_errors.append("oversized core did not produce a map error")
 	texts.append(game.map_error_text(bad_world.error))
 	# one building of every type, so type-specific hover info is covered
-	w.resources.copper = 100000
-	w.resources.ingot = 100000
 	for type in Defs.buildable_types(defs):
+		for item in defs.buildings[type].cost:   # enough of every resource this building needs
+			w.resources[item] = maxi(w.resources.get(item, 0), int(defs.buildings[type].cost[item]) * 100)
 		var placed := false
 		for y in w.h:
 			for x in w.w:
@@ -232,14 +268,18 @@ func _collect_texts(n: Node, out: Array) -> void:
 static func _has_cjk(s: String) -> bool:
 	for i in s.length():
 		var c := s.unicode_at(i)
-		if (c >= 0x2E80 and c <= 0x9FFF) or (c >= 0xAC00 and c <= 0xD7AF) or (c >= 0xF900 and c <= 0xFAFF) \
-				or (c >= 0xFE30 and c <= 0xFE4F) or (c >= 0xFF00 and c <= 0xFFEF) or (c >= 0x20000 and c <= 0x323AF):
+		# Hangul Jamo, CJK radicals..unified ideographs, Hangul Jamo Ext-A, Hangul syllables + Jamo Ext-B,
+		# compatibility ideographs, vertical/compatibility forms, full-width forms, planes 2-3 (Ext B..J and later)
+		if (c >= 0x1100 and c <= 0x11FF) or (c >= 0x2E80 and c <= 0x9FFF) or (c >= 0xA960 and c <= 0xA97F) \
+				or (c >= 0xAC00 and c <= 0xD7FF) or (c >= 0xF900 and c <= 0xFAFF) or (c >= 0xFE30 and c <= 0xFE4F) \
+				or (c >= 0xFF00 and c <= 0xFFEF) or (c >= 0x20000 and c <= 0x3FFFF):
 			return true
 	return false
 
 
 func _cjk_detector_works() -> bool:
-	return _has_cjk("銅") and _has_cjk(char(0xF90A)) and _has_cjk(char(0x20000)) and _has_cjk(char(0x31350)) and _has_cjk("，") \
+	return _has_cjk("銅") and _has_cjk(char(0xF90A)) and _has_cjk(char(0x20000)) and _has_cjk(char(0x31350)) \
+			and _has_cjk(char(0x323B0)) and _has_cjk(char(0x1112) + char(0x1161) + char(0x11AB)) and _has_cjk("，") \
 			and not _has_cjk("Copper 10 → core – 1–7 ×")
 
 
