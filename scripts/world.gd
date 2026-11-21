@@ -16,6 +16,10 @@ const CONVEYOR_CAP := 3           ## 每格輸送帶最多物品數
 const BUFFER_CAP := 10            ## 建築內部緩衝上限
 const BUILDING_PATH_COST := 14.0  ## 敵人「穿過」建築（需要先打掉）的路徑成本
 const INF := 1.0e9
+const MIN_W := 16                 ## 地圖最小尺寸（小於此值會自動放大）
+const MIN_H := 8
+## 能從輸送帶收貨的建築（拖曳輸送帶碰到它們會自動接上）
+const ACCEPTORS := ["conveyor", "core", "router", "smelter", "turret", "cannon"]
 
 
 class Building:
@@ -36,6 +40,7 @@ class Building:
 	var next_out: int = 0
 	var from_cell := Vector2i(-1, -1)  ## 分流器：目前物品的來源格
 	var recv_tick := -1                ## 分流器：收到物品的 tick（同一 tick 不再轉送）
+	var last_in := Vector2i(-1, -1)    ## 輸送帶：上一次收貨的來源格（匯流時輪流收貨）
 
 	func center() -> Vector2:
 		return Vector2(pos) + Vector2(size, size) * 0.5
@@ -61,6 +66,8 @@ var h: int
 var terrain: PackedByteArray
 var cell_bld: PackedInt32Array
 var buildings: Dictionary = {}   ## id -> Building
+var _ordered: Array = []         ## 依位置（列、行）排序的建築，更新順序與建造順序無關
+var _order_dirty := true
 var next_id := 1
 var core: Building
 var resources: Dictionary = {}
@@ -85,8 +92,8 @@ var rng := RandomNumberGenerator.new()
 func _init(p_defs: Dictionary, width: int = 48, height: int = 32, map_seed: int = 20261121, generate: bool = true) -> void:
 	defs = p_defs
 	rules = defs.rules
-	w = width
-	h = height
+	w = maxi(width, MIN_W)
+	h = maxi(height, MIN_H)
 	terrain.resize(w * h)
 	terrain.fill(T_GROUND)
 	cell_bld.resize(w * h)
@@ -143,7 +150,10 @@ func generate_map() -> void:
 	for y in range(core_pos.y - 2, core_pos.y + 5):
 		for x in range(core_pos.x - 2, core_pos.x + 5):
 			set_terrain(Vector2i(x, y), T_GROUND)
-	spawns = [Vector2i(1, h / 2), Vector2i(1, 5), Vector2i(1, h - 6)]
+	spawns = []
+	for y in [h / 2, mini(5, h - 1), maxi(h - 6, 0)]:
+		if not spawns.has(Vector2i(1, y)):
+			spawns.append(Vector2i(1, y))
 	for s in spawns:
 		_fill_circle(s, 2.5, T_GROUND)
 	place_core(core_pos)
@@ -252,6 +262,7 @@ func _add_building(type: String, pos: Vector2i, size: int, rot: int) -> Building
 	b.max_hp = float(defs.buildings[type].hp)
 	b.hp = b.max_hp
 	buildings[b.id] = b
+	_order_dirty = true
 	for y in size:
 		for x in size:
 			cell_bld[idx(pos + Vector2i(x, y))] = b.id
@@ -261,6 +272,7 @@ func _add_building(type: String, pos: Vector2i, size: int, rot: int) -> Building
 
 func _remove_building(b: Building) -> void:
 	buildings.erase(b.id)
+	_order_dirty = true
 	for y in b.size:
 		for x in b.size:
 			cell_bld[idx(b.pos + Vector2i(x, y))] = 0
@@ -290,7 +302,10 @@ func offer(b: Building, item: String, from_cell: Vector2i) -> bool:
 				return false
 			if not b.items.is_empty() and b.items[-1].p < CONVEYOR_SPACING:
 				return false
+			if from_cell == b.last_in and _other_feeder_waiting(b, from_cell):
+				return false   # 匯流：上次收過這邊，這次讓另一邊先
 			b.items.append({"item": item, "p": 0.0})
+			b.last_in = from_cell
 			return true
 		"core":
 			resources[item] = resources.get(item, 0) + 1
@@ -316,6 +331,18 @@ func offer(b: Building, item: String, from_cell: Vector2i) -> bool:
 			if b.ammo + shots > int(rules.max_ammo):
 				return false
 			b.ammo += shots
+			return true
+	return false
+
+
+## 是否有「另一條」指向 b 的輸送帶，前端物品已到終點正在等待交貨。
+func _other_feeder_waiting(b: Building, except_cell: Vector2i) -> bool:
+	for dir in DIRS:
+		var c := b.pos + dir
+		if c == except_cell or c == b.pos + DIRS[b.rot]:
+			continue   # 前方格本來就不能送進來
+		var f := building_at(c)
+		if f != null and f.type == "conveyor" and f.pos + DIRS[f.rot] == b.pos 				and not f.items.is_empty() and f.items[0].p >= 1.0:
 			return true
 	return false
 
@@ -579,13 +606,10 @@ func start_next_wave() -> void:
 	var brutes := maxi(0, wave - int(wv.brute_start_wave) + 1) * int(wv.brute_per_wave)
 	if wave == max_wave:
 		brutes += int(wv.final_bonus_brutes)
-	var was_empty := spawn_queue.is_empty()
 	for i in crawlers:
 		spawn_queue.append({"type": "crawler", "hp": hp_scale})
 	for i in brutes:
 		spawn_queue.append({"type": "brute", "hp": hp_scale})
-	if was_empty:
-		spawn_timer = 0.0   # 舊波還在出怪時保留原本的出生間隔
 
 
 func _update_waves(dt: float) -> void:
@@ -593,8 +617,9 @@ func _update_waves(dt: float) -> void:
 		wave_timer -= dt
 		if wave_timer <= 0.0:
 			start_next_wave()
+	# 出生冷卻一律隨時間遞減（佇列空的時候也是），提前開波不會縮短間隔
+	spawn_timer = maxf(spawn_timer - dt, 0.0)
 	if not spawn_queue.is_empty() and not spawns.is_empty():
-		spawn_timer -= dt
 		if spawn_timer <= 0.0:
 			spawn_timer = float(rules.spawn_interval)
 			var s: Dictionary = spawn_queue.pop_front()
@@ -607,6 +632,14 @@ func _update_waves(dt: float) -> void:
 
 # ---------------------------------------------------------------- 主迴圈
 
+func ordered_buildings() -> Array:
+	if _order_dirty:
+		_ordered = buildings.values()
+		_ordered.sort_custom(func(a, b): return a.pos.y < b.pos.y or (a.pos.y == b.pos.y and a.pos.x < b.pos.x))
+		_order_dirty = false
+	return _ordered
+
+
 func step(dt: float = TICK) -> void:
 	if state != "playing":
 		return
@@ -614,19 +647,21 @@ func step(dt: float = TICK) -> void:
 	tick_no += 1
 	if flow_dirty:
 		recompute_flow()
-	var blds := buildings.values()
+	var blds := ordered_buildings()
+	# 1. 物流：先在格內推進，再依位置順序交貨（與建造順序無關）
 	for b in blds:
 		if b.type == "conveyor":
 			_move_conveyor(b, dt)
 	for b in blds:
-		if not buildings.has(b.id):
-			continue
 		match b.type:
 			"conveyor": _transfer_conveyor(b)
 			"drill": _update_drill(b, dt)
 			"smelter": _update_smelter(b, dt)
 			"router": _push_out(b)
-			"turret", "cannon": _update_turret(b, dt)
+	# 2. 戰鬥：本步送到的彈藥一律可用
+	for b in blds:
+		if b.type == "turret" or b.type == "cannon":
+			_update_turret(b, dt)
 	for e in enemies:
 		if e.hp <= 0.0:
 			continue   # 這一步已被砲塔擊殺的敵人不再行動

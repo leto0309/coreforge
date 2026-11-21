@@ -179,23 +179,42 @@ func try_place(c: Vector2i) -> bool:
 	return world.place(selected, c, rot)
 
 
-static func _step_toward(from: Vector2i, to: Vector2i) -> Vector2i:
-	var d := to - from
-	return Vector2i(signi(d.x), 0) if absi(d.x) >= absi(d.y) else Vector2i(0, signi(d.y))
+## 從格子 a 中心到格子 b 中心的線段依序經過的格子（四方向相連，含兩端）。
+## 剛好穿過格角時一律先走水平方向，所以一次長移動與分段移動的結果相同。
+static func line_cells(a: Vector2i, b: Vector2i) -> Array[Vector2i]:
+	var cells: Array[Vector2i] = [a]
+	var d := b - a
+	var sx := signi(d.x)
+	var sy := signi(d.y)
+	var tdx := INF if d.x == 0 else 1.0 / absf(d.x)
+	var tdy := INF if d.y == 0 else 1.0 / absf(d.y)
+	var tx := tdx * 0.5
+	var ty := tdy * 0.5
+	var c := a
+	for i in absi(d.x) + absi(d.y):
+		if tx <= ty + 1.0e-9 and sx != 0:
+			c.x += sx
+			tx += tdx
+		else:
+			c.y += sy
+			ty += tdy
+		cells.append(c)
+	return cells
 
 
-## 拖曳放置（只限輸送帶與牆）：沿四方向路徑逐格放置，輸送帶會轉向拖曳方向。
-## 碰到既有建築時，輸送帶接上它並結束；遇到岩石或資源不足就停在最後成功的那一格。
+## 拖曳放置（只限輸送帶與牆）：沿游標經過的格子逐格放置，輸送帶會轉向拖曳方向。
+## 碰到能收貨的建築（核心、熔爐、砲塔…）時，輸送帶接上它並結束；
+## 碰到牆、鑽頭、岩石或資源不足就保留原方向，停在最後成功的那一格。
 func _drag_to(c: Vector2i) -> void:
-	var guard := 0
-	while placing and last_cell != c and guard < 256:
-		guard += 1
-		var step := _step_toward(last_cell, c)
-		var nxt := last_cell + step
-		var existing := world.building_at(nxt)
+	for nxt in line_cells(last_cell, c).slice(1):
+		if not placing:
+			return
+		var step: Vector2i = nxt - last_cell
 		var step_rot := World.DIRS.find(step)
+		var existing := world.building_at(nxt)
 		if selected == "conveyor" and existing != null and existing.type != "conveyor":
-			_rotate_conveyor(last_cell, step_rot)   # 接進核心、熔爐、砲塔等
+			if World.ACCEPTORS.has(existing.type):
+				_rotate_conveyor(last_cell, step_rot)
 			end_gesture()
 			return
 		var old_rot := rot
@@ -218,11 +237,9 @@ func _rotate_conveyor(c: Vector2i, r: int) -> void:
 
 ## 拖曳拆除：逐格拆除上一格到目前格之間的建築，不會漏格。
 func _demolish_to(c: Vector2i) -> void:
-	var guard := 0
-	while removing and last_cell != c and guard < 256:
-		guard += 1
-		last_cell += _step_toward(last_cell, c)
-		world.demolish(last_cell)
+	for cell in line_cells(last_cell, c).slice(1):
+		world.demolish(cell)
+	last_cell = c
 
 
 # ---- 輸入手勢（以格子座標呼叫，方便自動測試）
@@ -235,8 +252,7 @@ func press_left(c: Vector2i) -> void:
 		gesture_mask = MOUSE_BUTTON_MASK_LEFT
 		world.demolish(c)
 	elif selected != "":
-		try_place(c)
-		if DRAG_TYPES.has(selected):
+		if try_place(c) and DRAG_TYPES.has(selected):
 			placing = true
 			gesture_mask = MOUSE_BUTTON_MASK_LEFT
 
@@ -261,6 +277,22 @@ func pointer_moved(c: Vector2i, buttons: int) -> void:
 		_drag_to(c)
 	elif removing and c != last_cell:
 		_demolish_to(c)
+
+
+## 中鍵拖曳平移；中鍵其實已經放開（例如在視窗外放開）就停止平移。
+func pan_moved(relative: Vector2, buttons: int) -> void:
+	if panning and (buttons & MOUSE_BUTTON_MASK_MIDDLE) == 0:
+		panning = false
+	if panning:
+		cam.position -= relative / cam.zoom
+		_clamp_camera()
+
+
+## 視窗失焦時收不到放開事件：清除所有拖曳狀態。
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+		panning = false
+		end_gesture()
 
 
 func _zoom_at(factor: float, screen_pos: Vector2) -> void:
@@ -299,9 +331,7 @@ func _unhandled_input(event: InputEvent) -> void:
 					end_gesture()
 	elif event is InputEventMouseMotion:
 		var mm := event as InputEventMouseMotion
-		if panning:
-			cam.position -= mm.relative / cam.zoom
-			_clamp_camera()
+		pan_moved(mm.relative, mm.button_mask)
 		pointer_moved(mouse_cell(), mm.button_mask)
 	elif event is InputEventKey and event.pressed and not event.echo:
 		_on_key((event as InputEventKey).keycode, (event as InputEventKey).shift_pressed)

@@ -24,6 +24,7 @@ if (-not $Godot) {
 if (-not $Godot -or -not (Test-Path -LiteralPath $Godot -PathType Leaf)) {
     throw 'Godot 4 not found. Install Godot 4 or set GODOT to the *_console.exe path.'
 }
+$Godot = (Get-Item -LiteralPath $Godot).FullName   # 轉成絕對路徑，避免目前目錄不同造成找不到
 
 function Invoke-GodotStep([string]$Name, [string[]]$GodotArgs) {
     Write-Host "== $Name"

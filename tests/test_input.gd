@@ -36,6 +36,13 @@ func _run_all() -> void:
 		"test_switch_tool_ends_demolish_gesture",
 		"test_released_button_ends_gesture",
 		"test_drag_demolish_does_not_skip_cells",
+		"test_conveyor_turns_into_core_at_end",
+		"test_conveyor_does_not_turn_into_wall",
+		"test_press_on_rock_does_not_start_drag",
+		"test_other_button_does_not_continue_gesture",
+		"test_diagonal_demolish_is_split_invariant",
+		"test_pan_stops_when_middle_released",
+		"test_line_cells",
 	]
 	for t in tests:
 		_fresh_world()
@@ -155,3 +162,84 @@ func test_drag_demolish_does_not_skip_cells() -> void:
 	game.pointer_moved(Vector2i(7, 5), R)   # 一次跨四格
 	check(_count("conveyor") == 0, "拖曳拆除不漏格 (剩 %d)" % _count("conveyor"))
 	check(game.world.resources.copper == copper + 5, "每格都退費")
+
+
+func test_conveyor_turns_into_core_at_end() -> void:
+	var w = game.world
+	game.select("conveyor")
+	game.press_left(Vector2i(14, 2))
+	game.pointer_moved(Vector2i(14, 6), L)   # 往下鋪到核心左側
+	check(w.building_at(Vector2i(14, 6)).rot == 1, "往下鋪時最後一格朝下")
+	game.pointer_moved(Vector2i(15, 6), L)   # 再往右拖進核心
+	check(w.building_at(Vector2i(14, 6)).rot == 0, "拖進核心時最後一格轉向核心")
+	check(not game.placing, "接上核心後手勢結束")
+
+
+func test_conveyor_does_not_turn_into_wall() -> void:
+	var w = game.world
+	w.place("wall", Vector2i(6, 6))
+	game.select("conveyor")
+	game.press_left(Vector2i(4, 5))
+	game.pointer_moved(Vector2i(6, 5), L)
+	game.pointer_moved(Vector2i(6, 6), L)   # 往下拖到牆
+	check(w.building_at(Vector2i(6, 5)).rot == 0, "碰到牆時保留原方向（不會朝牆堵住）")
+	check(not game.placing, "碰到牆後手勢結束")
+
+
+func test_press_on_rock_does_not_start_drag() -> void:
+	var w = game.world
+	w.set_terrain(Vector2i(3, 3), World.T_ROCK)
+	var copper: int = w.resources.copper
+	game.select("conveyor")
+	game.press_left(Vector2i(3, 3))
+	game.pointer_moved(Vector2i(4, 3), L)
+	check(w.building_at(Vector2i(4, 3)) == null and w.resources.copper == copper, "在岩石上按下後拖曳不會建造或扣款")
+
+
+func test_other_button_does_not_continue_gesture() -> void:
+	_row_of_conveyors(5)
+	game.press_right(Vector2i(3, 5))
+	game.pointer_moved(Vector2i(5, 5), L)   # 右鍵已放開、只剩左鍵
+	check(game.world.building_at(Vector2i(5, 5)) != null and not game.removing, "右鍵拆除不會被左鍵延續")
+	_row_of_conveyors(5)
+	game.select("demolish")
+	game.press_left(Vector2i(3, 5))
+	game.pointer_moved(Vector2i(5, 5), R)   # 左鍵已放開、只剩右鍵
+	check(game.world.building_at(Vector2i(5, 5)) != null and not game.removing, "左鍵拆除不會被右鍵延續")
+
+
+func _turret_flags(targets: Array) -> Array:
+	return targets.map(func(c): return game.world.building_at(c) != null)
+
+
+func test_diagonal_demolish_is_split_invariant() -> void:
+	var targets := [Vector2i(7, 3), Vector2i(5, 3), Vector2i(8, 5)]
+	for c in targets:
+		game.world.place("turret", c)
+	game.press_right(Vector2i(3, 3))
+	game.pointer_moved(Vector2i(9, 5), R)   # 一次斜拖
+	var one_shot := _turret_flags(targets)
+	_fresh_world()
+	for c in targets:
+		game.world.place("turret", c)
+	game.press_right(Vector2i(3, 3))
+	game.pointer_moved(Vector2i(6, 4), R)   # 同一直線分兩段
+	game.pointer_moved(Vector2i(9, 5), R)
+	var split := _turret_flags(targets)
+	check(one_shot == split, "一次拖與分段拖拆掉相同的格子 %s vs %s" % [one_shot, split])
+	check(one_shot[0], "游標沒經過的 (7,3) 不會被拆")
+
+
+func test_pan_stops_when_middle_released() -> void:
+	game.panning = true
+	var before: Vector2 = game.cam.position
+	game.pan_moved(Vector2(50, 0), 0)   # 中鍵在視窗外放開，回來時遮罩為 0
+	check(game.cam.position == before and not game.panning, "中鍵已放開時鏡頭不跟著移動")
+
+
+func test_line_cells() -> void:
+	var cells: Array = game.line_cells(Vector2i(3, 3), Vector2i(9, 5))
+	check(cells[0] == Vector2i(3, 3) and cells[-1] == Vector2i(9, 5), "包含起點與終點")
+	check(cells.size() == 6 + 2 + 1, "四方向相連的格數 = |dx|+|dy|+1")
+	check(not cells.has(Vector2i(7, 3)), "不經過游標沒走過的格子 %s" % [cells])
+	check(game.line_cells(Vector2i(2, 2), Vector2i(2, 2)).size() == 1, "同一格只回傳自己")
