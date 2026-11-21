@@ -12,6 +12,7 @@ var frame := 0
 var shot_path := ""
 var copper_after_build := 0
 var failed := false
+var assertion_errors: Array = []   ## UI state checks, kept apart from player-visible text
 
 
 func _initialize() -> void:
@@ -42,6 +43,8 @@ func _process(_delta: float) -> bool:
 	var w = game.get("world")
 	if w == null:   # 第一幀時 _ready() 應該已經建立世界
 		_fail("game did not create a world")
+		return true
+	if frame == 2 and not _layout_ok("title screen"):
 		return true
 	if frame == 3:
 		game.start_game()
@@ -76,18 +79,41 @@ func _process(_delta: float) -> bool:
 		if not _cjk_detector_works():
 			_fail("CJK detector self-test failed")
 			return true
-		var outside := _controls_outside_view()
-		if not outside.is_empty():
-			_fail("UI controls outside the window (%s): %s" % [root.get_visible_rect().size, outside])
+		if not _layout_ok("game HUD"):
 			return true
 		var bad := _non_english_ui_texts()
 		if not bad.is_empty():
 			_fail("UI text is not English: %s" % [bad])
 			return true
-		print("smoke: UI fits the window and passes the CJK check")
+		if not assertion_errors.is_empty():
+			_fail("UI state checks failed: %s" % [assertion_errors])
+			return true
+		_show_end_screen("lost")
+	if frame == 22:   # one frame later, the end screen has been laid out
+		if not _layout_ok("defeat screen"):
+			return true
+		_show_end_screen("won")
+	if frame == 24:
+		if not _layout_ok("victory screen"):
+			return true
+		print("smoke: UI fits the window on every screen and passes the CJK check")
 		quit(0)
 		return true
 	return false
+
+
+func _layout_ok(screen: String) -> bool:
+	var outside := _controls_outside_view()
+	if outside.is_empty():
+		return true
+	_fail("%s: UI controls outside the window (%s): %s" % [screen, root.get_visible_rect().size, outside])
+	return false
+
+
+func _show_end_screen(end_state: String) -> void:
+	game.hud.end_layer.visible = false
+	game.world.state = end_state
+	game.hud.update_view()
 
 
 ## Every visible HUD control must lie fully inside the window. A headless window is tiny (64x64), so this
@@ -120,11 +146,20 @@ func _non_english_ui_texts() -> Array:
 			texts.append(str(defs[group][k].get("name", "")))
 			texts.append(str(defs[group][k].get("desc", "")))
 	# startup and validation errors
+	# startup and validation errors, using the real messages each failure produces
 	texts.append(game.startup_error_text(Defs.validate({})))
-	texts.append(game.map_error_text("x"))
 	var broken: Dictionary = defs.duplicate(true)
 	broken.buildings.wall.cost = {"gold": -1}
-	texts.append(Defs.validate(broken))
+	texts.append(game.startup_error_text(Defs.validate(broken)))
+	var no_color: Dictionary = defs.duplicate(true)
+	no_color.items.copper.erase("color")
+	texts.append(game.startup_error_text(Defs.validate(no_color)))
+	var big_core: Dictionary = defs.duplicate(true)
+	big_core.buildings.core.size = 12
+	var bad_world := World.new(big_core, 16, 8)
+	if bad_world.error == "":
+		assertion_errors.append("oversized core did not produce a map error")
+	texts.append(game.map_error_text(bad_world.error))
 	# one building of every type, so type-specific hover info is covered
 	w.resources.copper = 100000
 	w.resources.ingot = 100000
@@ -135,7 +170,7 @@ func _non_english_ui_texts() -> Array:
 				if not placed and w.can_place(type, Vector2i(x, y)) == "":
 					placed = w.place(type, Vector2i(x, y))
 		if not placed:
-			texts.append("could not place " + type)
+			assertion_errors.append("could not place " + type)
 	for b in w.buildings.values():
 		game.hover = b.pos
 		texts.append(game.hover_text())
@@ -169,13 +204,13 @@ func _non_english_ui_texts() -> Array:
 	game.hud.update_view()
 	_collect_texts(game.hud, texts)
 	if not game.hud.btn_pause.text.begins_with("Resume"):
-		texts.append("pause button did not switch: " + game.hud.btn_pause.text)
+		assertion_errors.append("pause button did not switch: " + game.hud.btn_pause.text)
 	game.paused = false
 	w.wave = w.max_wave
 	game.hud.update_view()
 	_collect_texts(game.hud, texts)
 	if not game.hud.wave_label.text.contains("Final wave"):
-		texts.append("final wave label missing: " + game.hud.wave_label.text)
+		assertion_errors.append("final wave label missing: " + game.hud.wave_label.text)
 	for end_state in ["won", "lost"]:
 		game.hud.end_layer.visible = false
 		w.state = end_state
@@ -183,7 +218,7 @@ func _non_english_ui_texts() -> Array:
 		game.hud.update_view()
 		_collect_texts(game.hud, texts)
 	print("smoke: checked %d UI texts" % texts.size())
-	return texts.filter(func(s): return _has_cjk(s) or s.begins_with("could not place") or s.contains("did not switch") or s.contains("label missing"))
+	return texts.filter(func(s): return _has_cjk(s))
 
 
 func _collect_texts(n: Node, out: Array) -> void:
@@ -198,13 +233,13 @@ static func _has_cjk(s: String) -> bool:
 	for i in s.length():
 		var c := s.unicode_at(i)
 		if (c >= 0x2E80 and c <= 0x9FFF) or (c >= 0xAC00 and c <= 0xD7AF) or (c >= 0xF900 and c <= 0xFAFF) \
-				or (c >= 0xFE30 and c <= 0xFE4F) or (c >= 0xFF00 and c <= 0xFFEF) or (c >= 0x20000 and c <= 0x3134F):
+				or (c >= 0xFE30 and c <= 0xFE4F) or (c >= 0xFF00 and c <= 0xFFEF) or (c >= 0x20000 and c <= 0x323AF):
 			return true
 	return false
 
 
 func _cjk_detector_works() -> bool:
-	return _has_cjk("銅") and _has_cjk(char(0xF90A)) and _has_cjk(char(0x20000)) and _has_cjk("，") \
+	return _has_cjk("銅") and _has_cjk(char(0xF90A)) and _has_cjk(char(0x20000)) and _has_cjk(char(0x31350)) and _has_cjk("，") \
 			and not _has_cjk("Copper 10 → core – 1–7 ×")
 
 
