@@ -35,6 +35,7 @@ class Building:
 	var aim: float = 0.0
 	var next_out: int = 0
 	var from_cell := Vector2i(-1, -1)  ## 分流器：目前物品的來源格
+	var recv_tick := -1                ## 分流器：收到物品的 tick（同一 tick 不再轉送）
 
 	func center() -> Vector2:
 		return Vector2(pos) + Vector2(size, size) * 0.5
@@ -76,6 +77,7 @@ var spawn_timer := 0.0
 var spawn_rr := 0
 var state := "playing"           ## playing / won / lost
 var time := 0.0
+var tick_no := 0
 var kills := 0
 var rng := RandomNumberGenerator.new()
 
@@ -170,9 +172,15 @@ func _carve(from: Vector2i, to: Vector2i) -> void:
 			set_terrain(c, T_GROUND)
 
 
+## 放置核心；占地超出地圖或與其他建築重疊時回傳 null，且不改變任何狀態。
 func place_core(pos: Vector2i) -> Building:
-	var d: Dictionary = defs.buildings.core
-	core = _add_building("core", pos, int(d.size), 0)
+	var size := int(defs.buildings.core.size)
+	for y in size:
+		for x in size:
+			var c := pos + Vector2i(x, y)
+			if not in_bounds(c) or building_at(c) != null:
+				return null
+	core = _add_building("core", pos, size, 0)
 	return core
 
 
@@ -206,6 +214,8 @@ func can_place(type: String, c: Vector2i) -> String:
 
 ## 放置建築。對既有輸送帶再放輸送帶 = 免費改方向。
 func place(type: String, c: Vector2i, rot: int = 0) -> bool:
+	if state != "playing":
+		return false
 	var existing := building_at(c)
 	if type == "conveyor" and existing != null and existing.type == "conveyor":
 		existing.rot = posmod(rot, 4)
@@ -290,6 +300,7 @@ func offer(b: Building, item: String, from_cell: Vector2i) -> bool:
 				return false
 			b.out.append(item)
 			b.from_cell = from_cell
+			b.recv_tick = tick_no
 			return true
 		"smelter":
 			var need: Dictionary = defs.buildings.smelter.input
@@ -311,7 +322,7 @@ func offer(b: Building, item: String, from_cell: Vector2i) -> bool:
 
 ## 把 b.out 最前面的物品輪流送給相鄰建築（每個 tick 最多送一個）。
 func _push_out(b: Building) -> void:
-	if b.out.is_empty():
+	if b.out.is_empty() or b.recv_tick == tick_no:
 		return
 	for i in 4:
 		var dir := (b.next_out + i) % 4
@@ -327,7 +338,8 @@ func _push_out(b: Building) -> void:
 			return
 
 
-func _update_conveyor(b: Building, dt: float) -> void:
+## 第一階段：只在格內推進物品，不跨格。
+func _move_conveyor(b: Building, dt: float) -> void:
 	var move: float = float(defs.buildings.conveyor.speed) * dt
 	for i in b.items.size():
 		var it: Dictionary = b.items[i]
@@ -335,6 +347,11 @@ func _update_conveyor(b: Building, dt: float) -> void:
 		var np := minf(it.p + move, limit)
 		if np > it.p:
 			it.p = np
+
+
+## 第二階段：最前面的物品到達終點後交給前方建築。
+## 分成兩階段，讓結果不受建築建造順序影響。
+func _transfer_conveyor(b: Building) -> void:
 	if not b.items.is_empty() and b.items[0].p >= 1.0:
 		var nb := building_at(b.pos + DIRS[b.rot])
 		if nb != null and nb != b and offer(nb, b.items[0].item, b.pos):
@@ -557,13 +574,18 @@ func start_next_wave() -> void:
 	wave += 1
 	wave_timer = float(rules.wave_interval)
 	var hp_scale := 1.0 + float(rules.hp_growth) * (wave - 1)
-	var crawlers := 3 + wave * 2
-	var brutes := maxi(0, wave - 3) + (2 if wave == max_wave else 0)
+	var wv: Dictionary = rules.waves
+	var crawlers := int(wv.crawler_base) + wave * int(wv.crawler_per_wave)
+	var brutes := maxi(0, wave - int(wv.brute_start_wave) + 1) * int(wv.brute_per_wave)
+	if wave == max_wave:
+		brutes += int(wv.final_bonus_brutes)
+	var was_empty := spawn_queue.is_empty()
 	for i in crawlers:
 		spawn_queue.append({"type": "crawler", "hp": hp_scale})
 	for i in brutes:
 		spawn_queue.append({"type": "brute", "hp": hp_scale})
-	spawn_timer = 0.0
+	if was_empty:
+		spawn_timer = 0.0   # 舊波還在出怪時保留原本的出生間隔
 
 
 func _update_waves(dt: float) -> void:
@@ -589,16 +611,25 @@ func step(dt: float = TICK) -> void:
 	if state != "playing":
 		return
 	time += dt
+	tick_no += 1
 	if flow_dirty:
 		recompute_flow()
-	for b in buildings.values():
+	var blds := buildings.values()
+	for b in blds:
+		if b.type == "conveyor":
+			_move_conveyor(b, dt)
+	for b in blds:
+		if not buildings.has(b.id):
+			continue
 		match b.type:
-			"conveyor": _update_conveyor(b, dt)
+			"conveyor": _transfer_conveyor(b)
 			"drill": _update_drill(b, dt)
 			"smelter": _update_smelter(b, dt)
 			"router": _push_out(b)
 			"turret", "cannon": _update_turret(b, dt)
 	for e in enemies:
+		if e.hp <= 0.0:
+			continue   # 這一步已被砲塔擊殺的敵人不再行動
 		_update_enemy(e, dt)
 		if state != "playing":
 			break

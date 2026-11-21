@@ -36,6 +36,10 @@
     "max_wave": 10,
     "spawn_interval": 0.7,
     "max_ammo": 30,
-    "hp_growth": 0.12
+    "hp_growth": 0.12,
+    "waves": {
+      "crawler_base": 3, "crawler_per_wave": 2,
+      "brute_start_wave": 4, "brute_per_wave": 1, "final_bonus_brutes": 2
+    }
   }
 }

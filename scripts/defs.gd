@@ -4,16 +4,30 @@ extends RefCounted
 const DEFS_PATH := "res://data/defs.json"
 
 
+## 讀取失敗（檔案不存在或 JSON 不合法）時回傳空字典，由呼叫端用 validate() 顯示原因。
 static func load_defs(path: String = DEFS_PATH) -> Dictionary:
-	var text := FileAccess.get_file_as_string(path)
-	if text.is_empty():
-		push_error("無法讀取定義檔：%s" % path)
+	if not FileAccess.file_exists(path):
 		return {}
-	var parsed: Variant = JSON.parse_string(text)
-	if typeof(parsed) != TYPE_DICTIONARY:
-		push_error("定義檔格式錯誤：%s" % path)
+	var json := JSON.new()
+	if json.parse(FileAccess.get_file_as_string(path)) != OK or typeof(json.data) != TYPE_DICTIONARY:
 		return {}
-	return parsed
+	return json.data
+
+
+## 檢查遊戲需要的欄位；回傳空字串代表沒問題，否則回傳問題描述。
+static func validate(defs: Dictionary) -> String:
+	if defs.is_empty():
+		return "定義檔不存在或不是合法的 JSON"
+	for key in ["items", "buildings", "enemies", "rules"]:
+		if typeof(defs.get(key)) != TYPE_DICTIONARY:
+			return "缺少「%s」區塊" % key
+	for type in ["conveyor", "drill", "router", "smelter", "turret", "cannon", "wall", "core"]:
+		if not defs.buildings.has(type):
+			return "缺少建築定義「%s」" % type
+	for key in ["start_resources", "first_wave_delay", "wave_interval", "max_wave", "spawn_interval", "max_ammo", "hp_growth", "waves"]:
+		if not defs.rules.has(key):
+			return "rules 缺少「%s」" % key
+	return ""
 
 
 ## 依數字鍵排序、可由玩家建造的建築清單。

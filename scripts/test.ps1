@@ -1,12 +1,14 @@
 #requires -Version 7.2
 <#
 .SYNOPSIS
-  執行 CoreForge 的 headless 自動測試與煙霧測試。任何腳本錯誤都視為失敗。
+  Run CoreForge headless tests (simulation, input, smoke). Any script error fails the run.
 .PARAMETER Godot
-  Godot 4 主控台執行檔路徑；預設讀環境變數 GODOT，再找 PATH 與 winget 安裝位置。
+  Path to the Godot 4 console executable. Defaults to $env:GODOT, then PATH, then the winget install location.
+.PARAMETER TimeoutSec
+  Per-step timeout. A hung Godot process is killed and the step fails.
 #>
 [CmdletBinding()]
-param([string]$Godot = $env:GODOT)
+param([string]$Godot = $env:GODOT, [ValidateRange(10, 3600)][int]$TimeoutSec = 180)
 $ErrorActionPreference = 'Stop'
 $project = Split-Path $PSScriptRoot -Parent
 
@@ -16,23 +18,37 @@ if (-not $Godot) {
 }
 if (-not $Godot) {
     $wingetDir = Join-Path $env:LOCALAPPDATA 'Microsoft/WinGet/Packages'
-    $found = Get-ChildItem $wingetDir -Recurse -Filter 'Godot_v4*_console.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
+    $found = Get-ChildItem -LiteralPath $wingetDir -Recurse -Filter 'Godot_v4*_console.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($found) { $Godot = $found.FullName }
 }
-if (-not $Godot -or -not (Test-Path $Godot)) { throw 'Godot 4 not found. Install Godot 4 or set GODOT to the *_console.exe path.' }
+if (-not $Godot -or -not (Test-Path -LiteralPath $Godot -PathType Leaf)) {
+    throw 'Godot 4 not found. Install Godot 4 or set GODOT to the *_console.exe path.'
+}
 
 function Invoke-GodotStep([string]$Name, [string[]]$GodotArgs) {
     Write-Host "== $Name"
-    $output = & $Godot @GodotArgs 2>&1 | ForEach-Object { "$_" }
-    $code = $LASTEXITCODE
+    $psi = [System.Diagnostics.ProcessStartInfo]::new($Godot)
+    foreach ($a in $GodotArgs) { $psi.ArgumentList.Add($a) }
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.StandardOutputEncoding = [System.Text.Encoding]::UTF8
+    $psi.StandardErrorEncoding = [System.Text.Encoding]::UTF8
+    $p = [System.Diagnostics.Process]::Start($psi)
+    $outTask = $p.StandardOutput.ReadToEndAsync()
+    $errTask = $p.StandardError.ReadToEndAsync()
+    $timedOut = -not $p.WaitForExit($TimeoutSec * 1000)
+    if ($timedOut) { $p.Kill($true) }
+    $p.WaitForExit()
+    $output = ($outTask.Result + "`n" + $errTask.Result) -split "`r?`n" | Where-Object { $_ -ne '' }
     $output | ForEach-Object { Write-Host $_ }
     $errors = $output | Where-Object { $_ -match 'SCRIPT ERROR|Parse Error|ERROR:|Failed to load script|FAILED' }
-    if ($code -ne 0 -or $errors) {
-        throw "$Name failed (exit $code)"
-    }
+    if ($timedOut) { throw "$Name timed out after $TimeoutSec s" }
+    if ($p.ExitCode -ne 0 -or $errors) { throw "$Name failed (exit $($p.ExitCode))" }
 }
 
 Invoke-GodotStep 'import' @('--headless', '--path', $project, '--import')
 Invoke-GodotStep 'simulation tests' @('--headless', '--path', $project, '-s', 'res://tests/test_world.gd')
+Invoke-GodotStep 'input tests' @('--headless', '--path', $project, '-s', 'res://tests/test_input.gd')
 Invoke-GodotStep 'main scene smoke test' @('--headless', '--path', $project, '-s', 'res://tests/smoke.gd')
 Write-Host 'ALL TESTS PASSED'

@@ -130,7 +130,7 @@ func _build_help() -> void:
 		"WASD／方向鍵／中鍵拖曳：移動鏡頭",
 		"滾輪：縮放",
 		"1–7：選擇建築　R：旋轉",
-		"左鍵：放置（輸送帶可拖曳）",
+		"左鍵：放置（輸送帶、牆可拖曳）",
 		"右鍵：取消選擇／拆除",
 		"X：拆除工具　Q：取消",
 		"Space：暫停　F：2 倍速",
@@ -139,7 +139,7 @@ func _build_help() -> void:
 		"",
 		"目標：鑽頭挖礦 → 輸送帶送進核心",
 		"砲塔要用輸送帶餵彈藥",
-		"撐過 10 波即勝利",
+		"撐過 %d 波即勝利" % int(game.defs.rules.max_wave),
 	])
 	help_panel.add_child(l)
 
@@ -169,7 +169,8 @@ func _build_title() -> void:
 	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	col.add_child(t)
 	var sub := Label.new()
-	sub.text = "挖礦、鋪設輸送帶、建造砲塔，守住核心撐過 10 波蟲群。\n第一波在 75 秒後來襲，先把銅送進核心！"
+	var rules: Dictionary = game.defs.rules
+	sub.text = "挖礦、鋪設輸送帶、建造砲塔，守住核心撐過 %d 波蟲群。\n第一波在 %d 秒後來襲，先把銅送進核心！" % [int(rules.max_wave), int(rules.first_wave_delay)]
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	col.add_child(sub)
 	var start := _button("開始遊戲", func(): game.start_game())

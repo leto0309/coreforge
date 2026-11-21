@@ -24,6 +24,14 @@ func _initialize() -> void:
 		"test_turret_needs_ammo",
 		"test_cannon_splash",
 		"test_waves_and_victory",
+		"test_no_victory_between_spawns",
+		"test_dead_enemy_cannot_hit_core",
+		"test_early_wave_keeps_spawn_interval",
+		"test_conveyor_independent_of_build_order",
+		"test_place_core_bounds",
+		"test_no_rotation_after_game_over",
+		"test_long_detour_vs_wall",
+		"test_defs_validation",
 	]
 	for t in tests:
 		var before := failures
@@ -138,17 +146,24 @@ func test_smelter() -> void:
 
 func test_router_distribution() -> void:
 	var wd := blank_world()
-	wd.place("conveyor", Vector2i(4, 5), 0)   # 來源，指向分流器
+	wd.place("conveyor", Vector2i(4, 5), 2)   # 來源格放一條「本來能收貨」的輸送帶（朝左，背對分流器）
 	wd.place("router", Vector2i(5, 5))
 	wd.place("conveyor", Vector2i(6, 5), 0)
 	wd.place("conveyor", Vector2i(5, 6), 1)
 	wd.place("conveyor", Vector2i(5, 4), 3)
-	var src := wd.building_at(Vector2i(4, 5))
-	for i in 240:
-		wd.offer(src, "copper", Vector2i(3, 5))
-		wd.step()
-	for c in [Vector2i(6, 5), Vector2i(5, 6), Vector2i(5, 4)]:
-		check(wd.building_at(c).items.size() > 0, "分流器有送到 %s" % c)
+	var router := wd.building_at(Vector2i(5, 5))
+	var exits := [Vector2i(6, 5), Vector2i(5, 6), Vector2i(5, 4)]
+	var order: Array = []
+	for n in 6:
+		check(wd.offer(router, "copper", Vector2i(4, 5)), "分流器收貨 %d" % n)
+		var before: Array = exits.map(func(c): return wd.building_at(c).items.size())
+		for t in 5:   # 讓出口輸送帶的入口淨空
+			wd.step()
+		for k in exits.size():
+			if wd.building_at(exits[k]).items.size() > before[k]:
+				order.append(k)
+	check(order == [0, 1, 2, 0, 1, 2], "六件貨依序輪流送往三個出口 %s" % [order])
+	check(wd.building_at(Vector2i(4, 5)).items.is_empty(), "不會送回來源格")
 
 
 func test_flow_field_detour() -> void:
@@ -259,3 +274,119 @@ func test_waves_and_victory() -> void:
 	wd.step()
 	wd.step()
 	check(wd.state == "won", "最後一波清空即勝利")
+
+
+func test_no_victory_between_spawns() -> void:
+	var wd := blank_world()
+	wd.spawns = [Vector2i(1, 6)]
+	wd.max_wave = 1
+	wd.start_next_wave()
+	wd.step()   # 第一隻出生
+	check(wd.enemies.size() == 1 and not wd.spawn_queue.is_empty(), "第一隻出生後佇列還有敵人")
+	wd.enemies[0].hp = 0.0
+	wd.step()
+	check(wd.enemies.is_empty() and not wd.spawn_queue.is_empty(), "場上清空但仍有待出生敵人")
+	check(wd.state == "playing", "出生間隔中不會提早判勝")
+	for i in 200:
+		for e in wd.enemies:
+			e.hp = 0.0
+		wd.step()
+	check(wd.state == "won", "全部出生並清空後勝利")
+
+
+func test_dead_enemy_cannot_hit_core() -> void:
+	var wd := blank_world()
+	wd.max_wave = 1
+	wd.wave = 1
+	wd.place("turret", Vector2i(14, 4))
+	wd.offer(wd.building_at(Vector2i(14, 4)), "copper", Vector2i(13, 4))
+	var e := wd.spawn_enemy("brute", Vector2(14.5, 6.5))   # 緊鄰核心
+	e.hp = 1.0
+	wd.core.hp = 0.5
+	var copper: int = wd.resources.copper
+	wd.step()
+	check(wd.core.hp > 0.0 and wd.state == "won", "同一步被擊殺的敵人不能再攻擊核心 (%s)" % wd.state)
+	check(wd.kills == 1 and wd.resources.copper == copper + e.reward, "獎勵只發一次")
+
+
+func test_early_wave_keeps_spawn_interval() -> void:
+	var wd := blank_world()
+	wd.spawns = [Vector2i(1, 6)]
+	wd.start_next_wave()
+	wd.step()
+	check(wd.enemies.size() == 1, "第 1 波第一隻出生")
+	var queued: int = wd.spawn_queue.size()
+	wd.start_next_wave()
+	check(wd.spawn_queue.size() > queued, "第 2 波排入佇列")
+	wd.step()
+	check(wd.enemies.size() == 1, "提前開波不會讓下一隻立刻出生")
+	run(wd, float(defs.rules.spawn_interval))
+	check(wd.enemies.size() == 2, "出生間隔照舊")
+
+
+func _feed_line(order: Array, y: int) -> World:
+	var wd := blank_world()
+	for x in order:
+		wd.place("conveyor", Vector2i(x, y), 0)
+	return wd
+
+
+func test_conveyor_independent_of_build_order() -> void:
+	var a := _feed_line([3, 4, 5, 6], 3)
+	var b := _feed_line([6, 5, 4, 3], 3)
+	var same := true
+	for t in 120:
+		for wd in [a, b]:
+			wd.offer(wd.building_at(Vector2i(3, 3)), "copper", Vector2i(2, 3))
+			wd.step()
+		for x in range(3, 7):
+			var ia: Array = a.building_at(Vector2i(x, 3)).items
+			var ib: Array = b.building_at(Vector2i(x, 3)).items
+			if str(ia) != str(ib):
+				same = false
+	check(same, "相同產線不論建造順序，每一步的物品位置都相同")
+
+
+func test_place_core_bounds() -> void:
+	var wd := World.new(defs, 20, 12, 1, false)
+	check(wd.place_core(Vector2i(19, 5)) == null, "核心跨出右界時拒絕")
+	check(wd.buildings.is_empty() and wd.building_at(Vector2i(0, 6)) == null, "失敗時不寫入任何格子")
+	check(wd.place_core(Vector2i(17, 9)) != null, "貼齊右下角可以放")
+
+
+func test_no_rotation_after_game_over() -> void:
+	var wd := blank_world()
+	wd.place("conveyor", Vector2i(5, 5), 0)
+	wd.state = "won"
+	check(not wd.place("conveyor", Vector2i(5, 5), 2), "結束後不能改方向")
+	check(wd.building_at(Vector2i(5, 5)).rot == 0, "方向保持不變")
+
+
+## 尋路依總成本選擇：缺口很近就繞路，缺口太遠（繞路成本 > 穿牆成本）就打牆。
+func test_long_detour_vs_wall() -> void:
+	var wd := World.new(defs, 40, 30, 1, false)
+	wd.place_core(Vector2i(35, 14))
+	wd.resources.copper = 100000
+	for y in range(0, 30):
+		if y != 0:
+			wd.place("wall", Vector2i(20, y))   # 唯一缺口在最上方，離中線很遠
+	wd.recompute_flow()
+	var e := wd.spawn_enemy("crawler", Vector2(17.5, 15.5))
+	run(wd, 4.0)
+	check(e.pos.y > 10.0, "缺口太遠時敵人選擇打牆而不是長途繞路 (y=%.1f)" % e.pos.y)
+	var wd2 := World.new(defs, 40, 30, 1, false)
+	wd2.place_core(Vector2i(35, 14))
+	wd2.resources.copper = 100000
+	for y in range(0, 30):
+		if y != 13:
+			wd2.place("wall", Vector2i(20, y))   # 缺口就在附近
+	var e2 := wd2.spawn_enemy("crawler", Vector2(17.5, 15.5))
+	run(wd2, 6.0)
+	check(e2.pos.x > 20.0, "缺口在附近時直接繞過去 (x=%.1f)" % e2.pos.x)
+
+
+func test_defs_validation() -> void:
+	check(Defs.validate(defs) == "", "正式定義檔通過驗證")
+	check(Defs.validate({}) != "", "空定義（檔案遺失或 JSON 錯誤）被拒絕")
+	check(Defs.validate({"buildings": {}, "enemies": {}, "rules": {}}) != "", "缺少 items 被拒絕")
+	check(Defs.load_defs("res://data/__missing__.json").is_empty(), "遺失的檔案回傳空字典")

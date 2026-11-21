@@ -11,6 +11,7 @@ const MAX_STEPS_PER_FRAME := 8   ## 掉幀時最多補幾個模擬步
 const PAN_SPEED := 700.0
 const ZOOM_MIN := 0.45
 const ZOOM_MAX := 2.5
+const DRAG_TYPES := ["conveyor", "wall"]   ## 可以按住拖曳連續放置的建築
 
 const C_GROUND_A := Color("262a31")
 const C_GROUND_B := Color("2a2e36")
@@ -33,6 +34,7 @@ var show_flow := false
 var hover := Vector2i(-1, -1)
 var placing := false
 var removing := false
+var gesture_mask := 0       ## 啟動目前拖曳手勢的滑鼠鍵
 var panning := false
 var last_cell := Vector2i.ZERO
 var message := ""
@@ -42,6 +44,10 @@ var item_colors: Dictionary = {}
 
 func _ready() -> void:
 	defs = Defs.load_defs()
+	var problem := Defs.validate(defs)
+	if problem != "":
+		_show_fatal("無法啟動：%s\n請檢查 %s" % [problem, Defs.DEFS_PATH])
+		return
 	for item in defs.items:
 		item_colors[item] = Color(defs.items[item].color)
 	font = Defs.make_font()
@@ -52,6 +58,22 @@ func _ready() -> void:
 	add_child(hud)
 	new_game()
 	hud.setup(self)
+
+
+## 定義檔有問題：停止所有更新與輸入，只顯示錯誤訊息。
+func _show_fatal(text: String) -> void:
+	push_error(text)
+	set_process(false)
+	set_process_unhandled_input(false)
+	var layer := CanvasLayer.new()
+	add_child(layer)
+	var l := Label.new()
+	l.text = text
+	l.position = Vector2(40, 40)
+	l.add_theme_font_override("font", Defs.make_font())
+	l.add_theme_font_size_override("font_size", 22)
+	l.add_theme_color_override("font_color", Color("ff7b7b"))
+	layer.add_child(l)
 
 
 func new_game() -> void:
@@ -91,7 +113,8 @@ func _process(delta: float) -> void:
 				accum -= World.TICK
 				steps += 1
 			if steps >= MAX_STEPS_PER_FRAME:
-				accum = 0.0
+				# 電腦跟不上時放棄多出的完整步（遊戲變慢而不是卡死），但保留不足一步的餘數
+				accum = fmod(accum, World.TICK)
 	message_t = maxf(message_t - delta, 0.0)
 	queue_redraw()
 	hud.update_view()
@@ -125,7 +148,19 @@ func mouse_cell() -> Vector2i:
 # ---------------------------------------------------------------- 操作
 
 func select(type: String) -> void:
+	end_gesture()
 	selected = "" if selected == type else type
+
+
+func cancel() -> void:
+	end_gesture()
+	selected = ""
+
+
+func end_gesture() -> void:
+	placing = false
+	removing = false
+	gesture_mask = 0
 
 
 func flash(text: String) -> void:
@@ -144,21 +179,88 @@ func try_place(c: Vector2i) -> bool:
 	return world.place(selected, c, rot)
 
 
-## 拖曳放置：沿著四方向路徑逐格放置；輸送帶會自動轉向拖曳方向。
+static func _step_toward(from: Vector2i, to: Vector2i) -> Vector2i:
+	var d := to - from
+	return Vector2i(signi(d.x), 0) if absi(d.x) >= absi(d.y) else Vector2i(0, signi(d.y))
+
+
+## 拖曳放置（只限輸送帶與牆）：沿四方向路徑逐格放置，輸送帶會轉向拖曳方向。
+## 碰到既有建築時，輸送帶接上它並結束；遇到岩石或資源不足就停在最後成功的那一格。
 func _drag_to(c: Vector2i) -> void:
 	var guard := 0
-	while last_cell != c and guard < 256:
+	while placing and last_cell != c and guard < 256:
 		guard += 1
-		var d := c - last_cell
-		var step := Vector2i(signi(d.x), 0) if abs(d.x) >= abs(d.y) else Vector2i(0, signi(d.y))
+		var step := _step_toward(last_cell, c)
 		var nxt := last_cell + step
+		var existing := world.building_at(nxt)
+		var step_rot := World.DIRS.find(step)
+		if selected == "conveyor" and existing != null and existing.type != "conveyor":
+			_rotate_conveyor(last_cell, step_rot)   # 接進核心、熔爐、砲塔等
+			end_gesture()
+			return
+		var old_rot := rot
 		if selected == "conveyor":
-			rot = World.DIRS.find(step)
-			var prev := world.building_at(last_cell)
-			if prev != null and prev.type == "conveyor":
-				prev.rot = rot
-		try_place(nxt)
+			rot = step_rot
+		if not try_place(nxt):
+			rot = old_rot
+			end_gesture()
+			return
+		if selected == "conveyor":
+			_rotate_conveyor(last_cell, step_rot)
 		last_cell = nxt
+
+
+func _rotate_conveyor(c: Vector2i, r: int) -> void:
+	var b := world.building_at(c)
+	if b != null and b.type == "conveyor":
+		world.place("conveyor", c, r)
+
+
+## 拖曳拆除：逐格拆除上一格到目前格之間的建築，不會漏格。
+func _demolish_to(c: Vector2i) -> void:
+	var guard := 0
+	while removing and last_cell != c and guard < 256:
+		guard += 1
+		last_cell += _step_toward(last_cell, c)
+		world.demolish(last_cell)
+
+
+# ---- 輸入手勢（以格子座標呼叫，方便自動測試）
+
+func press_left(c: Vector2i) -> void:
+	end_gesture()
+	last_cell = c
+	if selected == "demolish":
+		removing = true
+		gesture_mask = MOUSE_BUTTON_MASK_LEFT
+		world.demolish(c)
+	elif selected != "":
+		try_place(c)
+		if DRAG_TYPES.has(selected):
+			placing = true
+			gesture_mask = MOUSE_BUTTON_MASK_LEFT
+
+
+func press_right(c: Vector2i) -> void:
+	end_gesture()
+	if selected != "":
+		cancel()
+		return
+	last_cell = c
+	removing = true
+	gesture_mask = MOUSE_BUTTON_MASK_RIGHT
+	world.demolish(c)
+
+
+## buttons：目前按住的滑鼠鍵（MouseButtonMask）。啟動手勢的鍵放開了就結束手勢。
+func pointer_moved(c: Vector2i, buttons: int) -> void:
+	if (placing or removing) and (buttons & gesture_mask) == 0:
+		end_gesture()
+		return
+	if placing and c != last_cell:
+		_drag_to(c)
+	elif removing and c != last_cell:
+		_demolish_to(c)
 
 
 func _zoom_at(factor: float, screen_pos: Vector2) -> void:
@@ -186,36 +288,21 @@ func _unhandled_input(event: InputEvent) -> void:
 			MOUSE_BUTTON_MIDDLE:
 				panning = mb.pressed
 			MOUSE_BUTTON_LEFT:
-				placing = false
-				removing = false
 				if mb.pressed:
-					var c := mouse_cell()
-					if selected == "demolish":
-						removing = true
-						world.demolish(c)
-					elif selected != "":
-						placing = true
-						last_cell = c
-						try_place(c)
+					press_left(mouse_cell())
+				elif gesture_mask == MOUSE_BUTTON_MASK_LEFT:
+					end_gesture()
 			MOUSE_BUTTON_RIGHT:
-				removing = false
 				if mb.pressed:
-					if selected != "":
-						selected = ""
-						placing = false
-					else:
-						removing = true
-						world.demolish(mouse_cell())
+					press_right(mouse_cell())
+				elif gesture_mask == MOUSE_BUTTON_MASK_RIGHT:
+					end_gesture()
 	elif event is InputEventMouseMotion:
 		var mm := event as InputEventMouseMotion
 		if panning:
 			cam.position -= mm.relative / cam.zoom
 			_clamp_camera()
-		var c := mouse_cell()
-		if placing and c != last_cell:
-			_drag_to(c)
-		elif removing:
-			world.demolish(c)
+		pointer_moved(mouse_cell(), mm.button_mask)
 	elif event is InputEventKey and event.pressed and not event.echo:
 		_on_key((event as InputEventKey).keycode, (event as InputEventKey).shift_pressed)
 
@@ -231,7 +318,7 @@ func _on_key(k: Key, shift: bool) -> void:
 		KEY_R:
 			rot = posmod(rot + (-1 if shift else 1), 4)
 		KEY_Q, KEY_ESCAPE:
-			selected = ""
+			cancel()
 		KEY_X:
 			select("demolish")
 		KEY_SPACE, KEY_P:
