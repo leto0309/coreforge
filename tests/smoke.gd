@@ -72,8 +72,62 @@ func _process(_delta: float) -> bool:
 				return true
 			print("screenshot saved: ", shot_path)
 		print("smoke: state=%s wave=%d buildings=%d enemies=%d copper=%d" % [w.state, w.wave, w.buildings.size(), w.enemies.size(), w.resources.copper])
+		var bad := _non_english_ui_texts()
+		if not bad.is_empty():
+			_fail("UI text is not English: %s" % [bad])
+			return true
+		print("smoke: all UI text is English")
 		quit(0)
 		return true
+	return false
+
+
+## The course requires an English demo (issue #1): collect every text a player can see and
+## return the ones that contain CJK characters.
+func _non_english_ui_texts() -> Array:
+	var w = game.world
+	var texts: Array = []
+	# hover info for every building and every terrain type
+	for b in w.buildings.values():
+		game.hover = b.pos
+		texts.append(game.hover_text())
+	for t in [World.T_ROCK, World.T_COPPER, World.T_COAL]:
+		for y in w.h:
+			for x in w.w:
+				if w.get_terrain(Vector2i(x, y)) == t and w.building_at(Vector2i(x, y)) == null:
+					game.hover = Vector2i(x, y)
+					texts.append(game.hover_text())
+					break
+	# a refusal message, the selected-building hint, then both end screens
+	game.flash(w.can_place("drill", Vector2i(-1, -1)))
+	game.hud.update_view()
+	_collect_texts(game.hud, texts)
+	game.message_t = 0.0
+	game.hover = Vector2i(-1, -1)
+	game.selected = "cannon"
+	game.hud.update_view()
+	_collect_texts(game.hud, texts)
+	for end_state in ["won", "lost"]:
+		game.hud.end_layer.visible = false
+		w.state = end_state
+		game.hud.update_view()
+		_collect_texts(game.hud, texts)
+	print("smoke: checked %d UI texts" % texts.size())
+	return texts.filter(func(s): return _has_cjk(s))
+
+
+func _collect_texts(n: Node, out: Array) -> void:
+	if n is Label or n is Button:
+		out.append(n.text)
+	for c in n.get_children():
+		_collect_texts(c, out)
+
+
+static func _has_cjk(s: String) -> bool:
+	for i in s.length():
+		var c := s.unicode_at(i)
+		if (c >= 0x3000 and c <= 0x9FFF) or (c >= 0xFF00 and c <= 0xFFEF):
+			return true
 	return false
 
 

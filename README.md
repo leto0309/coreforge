@@ -10,6 +10,8 @@
 驗收條件見 [docs/acceptance.md](docs/acceptance.md)。
 想參與開發，請先看[協作指南](CONTRIBUTING.md)。
 
+遊戲介面是英文：課程規定期末專案的簡報、影片和 Demo 都要用英文呈現。
+
 ## 下載
 
 Windows 版在 [Releases](https://github.com/leto0309/coreforge/releases) 頁面。
@@ -44,7 +46,7 @@ pwsh scripts/package.ps1 -Version 0.1.0
 這個腳本會依序執行：
 1. 跑完全部測試，有任何失敗就停止。
 2. 用 `export_presets.cfg` 把 `CoreForge.exe` 匯出到這次專用的暫存資料夾 `build/run-*`（結束時自動刪除）。資源嵌入在 exe 裡，所以只有一個檔案；`tests/` 不會打包進去。
-3. 把匯出的所有檔案和 `遊玩說明.txt` 壓成 zip，再解壓到一個空資料夾，用 `--self-check` 啟動解壓出來的 exe。
+3. 把匯出的所有檔案和 `README.txt`（英文遊玩說明）壓成 zip，再解壓到一個空資料夾，用 `--self-check` 啟動解壓出來的 exe。
    這會跑正式的流程：載入並驗證定義檔、建立地圖、跑 10 秒模擬，必須印出 `SELF-CHECK OK` 才算通過。
 4. 全部通過後，才把 `CoreForge-v<版本>-windows-x64.zip` 和 `CoreForge-v<版本>-SHA256SUMS.txt` 放進 `dist/`。
    其他版本的檔案會保留；中途失敗只會刪除這次建立的暫存資料夾。

@@ -17,19 +17,19 @@ static func load_defs(path: String = DEFS_PATH) -> Dictionary:
 ## 檢查遊戲需要的欄位、型別與互相引用；回傳空字串代表沒問題，否則回傳含欄位路徑的問題描述。
 static func validate(defs: Dictionary) -> String:
 	if defs.is_empty():
-		return "定義檔不存在或不是合法的 JSON"
+		return "The definitions file is missing or is not valid JSON"
 	for key in ["items", "buildings", "enemies", "rules"]:
 		if typeof(defs.get(key)) != TYPE_DICTIONARY:
-			return "缺少「%s」區塊" % key
+			return "Missing the \"%s\" section" % key
 	for item in ["copper", "coal", "ingot"]:
 		if not defs.items.has(item):
-			return "缺少物品 items.%s" % item
+			return "Missing item items.%s" % item
 	for item in defs.items:
 		var err := _need(defs.items[item], "items.%s" % item, {"name": TYPE_STRING, "color": TYPE_STRING})
 		if err != "":
 			return err
 		if not Color.html_is_valid(defs.items[item].color):
-			return "items.%s.color 不是合法的色碼" % item
+			return "items.%s.color is not a valid color" % item
 	var common := {"name": TYPE_STRING, "hp": TYPE_FLOAT, "desc": TYPE_STRING}
 	var extra := {
 		"conveyor": {"speed": TYPE_FLOAT},
@@ -41,12 +41,12 @@ static func validate(defs: Dictionary) -> String:
 	}
 	for type in extra:
 		if not defs.buildings.has(type):
-			return "缺少建築定義 buildings.%s" % type
+			return "Missing building definition buildings.%s" % type
 	for type in defs.buildings:
 		var d = defs.buildings[type]
 		var path := "buildings.%s" % type
 		if typeof(d) != TYPE_DICTIONARY:
-			return "%s 必須是物件" % path
+			return "%s must be an object" % path
 		var fields: Dictionary = common.duplicate()
 		fields.merge(extra.get(type, {}))
 		if d.get("buildable", true):
@@ -55,7 +55,7 @@ static func validate(defs: Dictionary) -> String:
 		if err != "":
 			return err
 		if float(d.hp) <= 0.0:
-			return "%s.hp 必須大於 0" % path
+			return "%s.hp must be greater than 0" % path
 		for key in ["cost", "input", "output", "ammo"]:
 			if d.has(key):
 				var e := _item_counts(defs, d[key], "%s.%s" % [path, key], 0 if key == "cost" else 1)
@@ -63,16 +63,16 @@ static func validate(defs: Dictionary) -> String:
 					return e
 	for type in ["crawler", "brute"]:
 		if not defs.enemies.has(type):
-			return "缺少敵人定義 enemies.%s" % type
+			return "Missing enemy definition enemies.%s" % type
 	for type in defs.enemies:
 		var err := _need(defs.enemies[type], "enemies.%s" % type, {"name": TYPE_STRING, "hp": TYPE_FLOAT, "speed": TYPE_FLOAT, "dps": TYPE_FLOAT, "radius": TYPE_FLOAT, "reward": TYPE_FLOAT, "color": TYPE_STRING})
 		if err != "":
 			return err
 		if not Color.html_is_valid(defs.enemies[type].color):
-			return "enemies.%s.color 不是合法的色碼" % type
+			return "enemies.%s.color is not a valid color" % type
 	var core_size: float = defs.buildings.core.size
 	if core_size != floorf(core_size) or core_size < 1 or core_size > 5:
-		return "buildings.core.size 必須是 1～5 的整數"
+		return "buildings.core.size must be an integer from 1 to 5"
 	var err := _need(defs.rules, "rules", {"start_resources": TYPE_DICTIONARY, "first_wave_delay": TYPE_FLOAT, "wave_interval": TYPE_FLOAT, "max_wave": TYPE_FLOAT, "spawn_interval": TYPE_FLOAT, "max_ammo": TYPE_FLOAT, "hp_growth": TYPE_FLOAT, "waves": TYPE_DICTIONARY})
 	if err != "":
 		return err
@@ -80,32 +80,32 @@ static func validate(defs: Dictionary) -> String:
 	if err != "":
 		return err
 	if float(defs.rules.max_wave) < 1 or float(defs.rules.max_wave) != floorf(defs.rules.max_wave):
-		return "rules.max_wave 必須是正整數"
+		return "rules.max_wave must be a positive integer"
 	return _need(defs.rules.waves, "rules.waves", {"crawler_base": TYPE_FLOAT, "crawler_per_wave": TYPE_FLOAT, "brute_start_wave": TYPE_FLOAT, "brute_per_wave": TYPE_FLOAT, "final_bonus_brutes": TYPE_FLOAT})
 
 
 ## 檢查「物品 -> 數量」字典：物品必須存在，數量必須是 >= min_count 的整數。
 static func _item_counts(defs: Dictionary, counts, path: String, min_count: int) -> String:
 	if typeof(counts) != TYPE_DICTIONARY:
-		return "%s 必須是物件" % path
+		return "%s must be an object" % path
 	for item in counts:
 		if not defs.items.has(item):
-			return "%s 引用了不存在的物品「%s」" % [path, item]
+			return "%s refers to an unknown item \"%s\"" % [path, item]
 		var n = counts[item]
 		if typeof(n) != TYPE_FLOAT or n != floorf(n) or n < min_count:
-			return "%s.%s 必須是 >= %d 的整數" % [path, item, min_count]
+			return "%s.%s must be an integer >= %d" % [path, item, min_count]
 	return ""
 
 
 ## JSON 的數字一律是 float。
 static func _need(obj, path: String, fields: Dictionary) -> String:
 	if typeof(obj) != TYPE_DICTIONARY:
-		return "%s 必須是物件" % path
+		return "%s must be an object" % path
 	for key in fields:
 		if not obj.has(key):
-			return "缺少欄位 %s.%s" % [path, key]
+			return "Missing field %s.%s" % [path, key]
 		if typeof(obj[key]) != fields[key]:
-			return "欄位 %s.%s 的型別不對" % [path, key]
+			return "Field %s.%s has the wrong type" % [path, key]
 	return ""
 
 
@@ -122,15 +122,15 @@ static func buildable_types(defs: Dictionary) -> Array:
 static func cost_text(defs: Dictionary, cost: Dictionary) -> String:
 	var parts: Array = []
 	for item in cost:
-		parts.append("%s%d" % [defs.items[item].name, int(cost[item])])
-	return " ".join(parts)
+		parts.append("%d %s" % [int(cost[item]), defs.items[item].name])
+	return " + ".join(parts)
 
 
-## 中文字型：優先使用系統的正體中文字型。
+## UI font: Segoe UI on Windows, with CJK system fonts as fallbacks.
 static func make_font() -> Font:
 	var f := SystemFont.new()
 	f.font_names = PackedStringArray([
-		"Microsoft JhengHei UI", "Microsoft JhengHei", "Microsoft YaHei UI", "Microsoft YaHei",
+		"Segoe UI", "Microsoft JhengHei UI", "Microsoft JhengHei", "Microsoft YaHei UI", "Microsoft YaHei",
 		"PingFang TC", "Noto Sans CJK TC", "Noto Sans TC", "sans-serif",
 	])
 	return f

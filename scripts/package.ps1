@@ -101,17 +101,19 @@ try {
 
     # 3. Package the whole export folder (exe plus any runtime files, subfolders included) and the player notes.
     $readme = @"
-CoreForge 核心熔爐 v$Version（Windows 64 位元）
+CoreForge v$Version (Windows 64-bit)
 
-執行：雙擊 CoreForge.exe。不需要安裝 Godot。
-這個執行檔沒有程式碼簽章，第一次執行時 Windows SmartScreen 可能會跳出警告，
-請按「其他資訊」→「仍要執行」。
+How to run: double-click CoreForge.exe. Godot does not need to be installed.
+The exe is not code-signed, so Windows SmartScreen may warn you the first time:
+click "More info", then "Run anyway".
 
-操作：WASD 移動鏡頭、滾輪縮放、1–7 選建築、R 旋轉、左鍵放置、右鍵取消或拆除、
-Space 暫停、F 兩倍速、N 提前開始下一波、H 顯示說明。
-目標：鑽頭挖礦 → 輸送帶送進核心 → 用砲塔守住核心，撐過 10 波。
+Controls: WASD move the camera, mouse wheel zoom, 1-7 select a building, R rotate,
+left click place, right click cancel or demolish, Space pause, F 2x speed,
+N start the next wave early, H show help.
+Goal: drills mine ore, conveyors carry it to the core, and turrets protect the core.
+Survive 10 waves to win.
 "@
-    Set-Content -LiteralPath (Join-Path $export '遊玩說明.txt') -Value $readme -Encoding utf8BOM
+    Set-Content -LiteralPath (Join-Path $export 'README.txt') -Value $readme -Encoding utf8BOM
     $zipName = "CoreForge-v$Version-windows-x64.zip"
     $zip = Join-Path $work $zipName
     [System.IO.Compression.ZipFile]::CreateFromDirectory($export, $zip, [System.IO.Compression.CompressionLevel]::Optimal, $false, [System.Text.Encoding]::UTF8)

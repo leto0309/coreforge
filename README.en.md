@@ -10,8 +10,7 @@ Mine ore, lay conveyor belts, smelt alloy, build turrets, and protect your core 
 The acceptance criteria are in [docs/acceptance.md](docs/acceptance.md) (Chinese).
 Want to help? Read the [contributing guide](CONTRIBUTING.en.md).
 
-> **Note:** the in-game text (menus, HUD, help, item names) is currently Chinese only.
-> The [controls table](#controls) and [glossary](#glossary) below cover everything you need to play.
+The game's interface is in English: the course requires the final project's slides, video and demo to be presented in English.
 
 ## Download
 
@@ -47,7 +46,7 @@ pwsh scripts/package.ps1 -Version 0.1.0
 The script does the following, in order:
 1. Runs every test and stops if any of them fails.
 2. Uses `export_presets.cfg` to export `CoreForge.exe` into a temporary per-run folder, `build/run-*` (deleted at the end). Resources are embedded in the exe, so it is a single file; `tests/` is not included.
-3. Zips everything the export produced together with `遊玩說明.txt` (player notes), unzips it into an empty folder, and starts the unzipped exe with `--self-check`.
+3. Zips everything the export produced together with `README.txt` (player notes), unzips it into an empty folder, and starts the unzipped exe with `--self-check`.
    This runs the real startup path: it loads and validates the definitions file, builds the map, and simulates 10 seconds. It passes only if it prints `SELF-CHECK OK`.
 4. Only after all of that passes, it places `CoreForge-v<version>-windows-x64.zip` and `CoreForge-v<version>-SHA256SUMS.txt` in `dist/`.
    Files for other versions are kept. If anything fails, only the temporary folder from this run is deleted.
@@ -60,7 +59,7 @@ To check a release by hand: unzip the zip from `dist/`, open PowerShell in the u
 |---|---|
 | WASD / arrow keys / middle-mouse drag | Move the camera |
 | Mouse wheel | Zoom |
-| 1–7 | Select a building (conveyor, drill, router, smelter, machine-gun turret, cannon, wall) |
+| 1–7 | Select a building (conveyor, drill, router, smelter, turret, cannon, wall) |
 | R (Shift+R) | Rotate |
 | Left click | Place. Hold and drag to place conveyors and walls in a line (conveyors turn to follow the drag and connect automatically when dragged into the core or another building; the drag stops at rock or when you run out of resources) |
 | Right click | Cancel the current selection; with nothing selected, demolish (drag to demolish several) |
@@ -70,22 +69,6 @@ To check a release by hand: unzip the zip from `dist/`, open PowerShell in the u
 | N | Start the next wave early |
 | G | Show the enemy path field (flow field) |
 | H / F1 | Show or hide the help panel |
-
-## Glossary
-
-The game UI is in Chinese. These are the names you will see on screen:
-
-| On screen | English | | On screen | English |
-|---|---|---|---|---|
-| 銅 | Copper | | 輸送帶 | Conveyor |
-| 煤 | Coal | | 鑽頭 | Drill |
-| 合金 | Alloy (ingot) | | 分流器 | Router |
-| 核心 | Core | | 熔爐 | Smelter |
-| 爬蟲 | Crawler (enemy) | | 機槍塔 | Machine-gun turret |
-| 甲蟲 | Brute (enemy) | | 加農砲 | Cannon |
-| 第 N/10 波 | Wave N of 10 | | 牆 | Wall |
-| 下一波 N 秒 | Next wave in N s | | 拆除 | Demolish |
-| 擊殺 | Kills | | 開始遊戲 / 重新開始 | Start game / Restart |
 
 ## Game mechanics
 

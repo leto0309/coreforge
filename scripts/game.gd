@@ -47,7 +47,7 @@ func _ready() -> void:
 	defs = Defs.load_defs()
 	var problem := Defs.validate(defs)
 	if problem != "":
-		_show_fatal("無法啟動：%s\n請檢查 %s" % [problem, Defs.DEFS_PATH])
+		_show_fatal("Cannot start: %s\nPlease check %s" % [problem, Defs.DEFS_PATH])
 		return
 	for item in defs.items:
 		item_colors[item] = Color(defs.items[item].color)
@@ -59,8 +59,7 @@ func _ready() -> void:
 	add_child(hud)
 	new_game()
 	if world.error != "":
-		_show_fatal("無法建立地圖：%s
-請檢查 %s" % [world.error, Defs.DEFS_PATH])
+		_show_fatal("Cannot create the map: %s\nPlease check %s" % [world.error, Defs.DEFS_PATH])
 		return
 	hud.setup(self)
 	if _self_check_requested():
@@ -431,25 +430,25 @@ func hover_text() -> String:
 	var b := world.building_at(hover)
 	if b != null:
 		var d: Dictionary = defs.buildings[b.type]
-		var s := "%s  耐久 %d/%d" % [d.name, ceili(b.hp), int(b.max_hp)]
+		var s := "%s  HP %d/%d" % [d.name, ceili(b.hp), int(b.max_hp)]
 		match b.type:
 			"turret", "cannon":
-				s += "  彈藥 %d" % b.ammo
+				s += "  Ammo %d" % b.ammo
 			"smelter":
-				s += "  銅 %d  煤 %d  產出 %d" % [b.inv.get("copper", 0), b.inv.get("coal", 0), b.out.size()]
+				s += "  Copper %d  Coal %d  Output %d" % [b.inv.get("copper", 0), b.inv.get("coal", 0), b.out.size()]
 			"drill":
 				var item: String = World.ORE_ITEM.get(world.get_terrain(b.pos), "")
-				s += "  開採 %s" % (defs.items[item].name if item != "" else "無")
+				s += "  Mining %s" % (defs.items[item].name if item != "" else "nothing")
 			"conveyor":
-				s += "  物品 %d" % b.items.size()
+				s += "  Items %d" % b.items.size()
 		return s + "  — " + d.desc
 	var t := world.get_terrain(hover)
 	if t == World.T_ROCK:
-		return "岩石：無法建造，敵人也無法通過"
+		return "Rock: you cannot build here, and enemies cannot pass"
 	if t == World.T_COPPER:
-		return "銅礦：放鑽頭開採"
+		return "Copper ore: place a drill to mine it"
 	if t == World.T_COAL:
-		return "煤礦：放鑽頭開採"
+		return "Coal ore: place a drill to mine it"
 	return ""
 
 

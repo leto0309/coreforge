@@ -24,8 +24,6 @@ You don't need to fork.
    ```
    You should see `ALL TESTS PASSED` at the end.
 
-The in-game text is in Chinese; see the glossary in the [English README](README.en.md#glossary).
-
 ## Workflow for every change
 
 1. Create a branch from the latest `main`:
@@ -83,6 +81,7 @@ If you really need to edit the same file, tell the group first. Start your chang
 - **Ignore `.godot/`.** It's excluded by `.gitignore` and rebuilt automatically when you open the project.
 - **A few comment lines added at the top of `project.godot` are normal.** That's a header Godot adds automatically; it's fine to commit it.
 - **Scene files (`.tscn`) are hard to merge by hand.** Most of this project's UI is built in code; please keep it that way and don't have several people editing the same scene.
+- **All player-facing text must be English** (course rule). This covers names and descriptions in `defs.json`, the HUD, menus, hover info and error messages. The smoke test fails if any on-screen text contains Chinese. Code comments may be in either language.
 - **Game rules live in `world.gd`, rendering lives in `game.gd`.** Rules must not depend on rendering, which is what makes headless testing possible.
 
 ## Tests

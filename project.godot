@@ -3,8 +3,8 @@ config_version=5
 
 [application]
 
-config/name="CoreForge 核心熔爐"
-config/description="2D 自動化工廠 + 塔防期末專題"
+config/name="CoreForge"
+config/description="2D factory-automation + tower-defense final project"
 run/main_scene="res://scenes/main.tscn"
 config/features=PackedStringArray("4.7", "GL Compatibility")
 

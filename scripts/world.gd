@@ -147,7 +147,7 @@ func generate_map() -> String:
 	var cs := int(defs.buildings.core.size)
 	var core_pos := Vector2i(w - cs - 6, h / 2 - cs / 2)
 	if core_pos.x < 3 or core_pos.y < 0 or core_pos.y + cs > h:
-		return "核心尺寸 %d 放不進 %d×%d 的地圖" % [cs, w, h]
+		return "Core size %d does not fit in a %dx%d map" % [cs, w, h]
 	for i in 30:
 		var c := Vector2i(rng.randi_range(5, w - 3), rng.randi_range(0, h - 1))
 		_fill_circle(c, rng.randf_range(1.0, 2.6), T_ROCK)
@@ -174,7 +174,7 @@ func generate_map() -> String:
 	if not terrain.has(T_COAL):
 		_fill_ore(Vector2i(fallback_x, h * 3 / 4), r * 0.9, T_COAL, keep_clear)
 	if place_core(core_pos) == null:
-		return "無法放置核心"
+		return "Cannot place the core"
 	recompute_flow()
 	# 保證每個出生點都走得到核心：走不到就挖一條通道
 	for s in spawns:
@@ -235,19 +235,19 @@ func can_afford(cost: Dictionary) -> bool:
 ## 回傳空字串代表可以放置，否則回傳原因。
 func can_place(type: String, c: Vector2i) -> String:
 	if state != "playing":
-		return "遊戲已結束"
+		return "The game is over"
 	if not defs.buildings.has(type) or not defs.buildings[type].get("buildable", true):
-		return "無法建造"
+		return "This cannot be built"
 	if not in_bounds(c):
-		return "超出地圖"
+		return "Outside the map"
 	if get_terrain(c) == T_ROCK:
-		return "岩石上無法建造"
+		return "Cannot build on rock"
 	if building_at(c) != null:
-		return "這格已有建築"
+		return "This tile is already occupied"
 	if type == "drill" and not ORE_ITEM.has(get_terrain(c)):
-		return "鑽頭必須放在礦脈上"
+		return "Drills must be placed on ore"
 	if not can_afford(defs.buildings[type].cost):
-		return "資源不足"
+		return "Not enough resources"
 	return ""
 
 
