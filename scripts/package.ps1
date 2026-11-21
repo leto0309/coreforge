@@ -74,15 +74,16 @@ function Invoke-Checked([string]$Name, [string]$Exe, [string[]]$Arguments, [stri
     }
 }
 
-## Relative path -> SHA256 for every file under a folder (recursive).
+## Relative path -> SHA256 for every file, and "<dir>" for every folder, under Root
+## (recursive, hidden items included, so empty or hidden folders are compared too).
 function Get-TreeHashes([string]$Root) {
-    $map = @{}
-    $base = (Get-Item -LiteralPath $Root).FullName.TrimEnd('\', '/')
-    foreach ($f in Get-ChildItem -LiteralPath $Root -File -Recurse) {
+    $map = [System.Collections.Generic.Dictionary[string, string]]::new()
+    $base = (Get-Item -LiteralPath $Root -Force).FullName.TrimEnd('\', '/')
+    foreach ($f in Get-ChildItem -LiteralPath $Root -Recurse -Force) {
         $rel = $f.FullName.Substring($base.Length + 1).Replace('\', '/')
-        $map[$rel] = (Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash
+        $map[$rel] = if ($f.PSIsContainer) { '<dir>' } else { (Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash }
     }
-    return $map
+    return , $map
 }
 
 # 2. Build in a fresh per-run folder; nothing outside it is touched until step 5.
@@ -120,10 +121,13 @@ Space 暫停、F 兩倍速、N 提前開始下一波、H 顯示說明。
     [System.IO.Compression.ZipFile]::ExtractToDirectory($zip, $check, [System.Text.Encoding]::UTF8)
     $expected = Get-TreeHashes $export
     $actual = Get-TreeHashes $check
-    $diff = Compare-Object @($expected.Keys | Sort-Object) @($actual.Keys | Sort-Object)
+    # Typed Dictionary: .Keys is always the key collection (a file named "keys" cannot shadow it).
+    $expectedKeys = @($expected.Keys | Sort-Object)
+    $actualKeys = @($actual.Keys | Sort-Object)
+    $diff = Compare-Object $expectedKeys $actualKeys
     if ($diff) { throw "Zip contents differ from the export folder: $($diff.InputObject -join ', ')" }
-    foreach ($k in $expected.Keys) { if ($expected[$k] -ne $actual[$k]) { throw "Zipped file differs: $k" } }
-    Write-Host "Packaged files: $(@($expected.Keys | Sort-Object) -join ', ')"
+    foreach ($k in $expectedKeys) { if ($expected[$k] -ne $actual[$k]) { throw "Zipped file differs: $k" } }
+    Write-Host "Packaged files: $($expectedKeys -join ', ')"
     Invoke-Checked 'self-check of the unzipped exe' (Join-Path $check 'CoreForge.exe') @('--headless', '--', '--self-check') 'SELF-CHECK OK' $check
 
     $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -137,14 +141,24 @@ Space 暫停、F 兩倍速、N 提前開始下一波、H 顯示說明。
     $lock = [System.IO.File]::Open((Join-Path $dist ".package-v$Version.lock"), 'OpenOrCreate', 'ReadWrite', 'None')
     try {
         $pairs = @(@{ New = $zip; Final = (Join-Path $dist $zipName) }, @{ New = $sums; Final = (Join-Path $dist $sumsName) })
+        # A previous run killed mid-swap leaves "<name>.bak" files: restore that old, consistent pair first.
+        foreach ($p in $pairs) {
+            $bak = "$($p.Final).bak"
+            if (Test-Path -LiteralPath $bak -PathType Leaf) {
+                Write-Warning "Restoring $bak left by an interrupted run"
+                Move-Item -LiteralPath $bak -Destination $p.Final -Force
+            }
+        }
+        foreach ($p in $pairs) {   # never move or delete a folder that happens to have the target name
+            if (Test-Path -LiteralPath $p.Final -PathType Container) { throw "Conflict: $($p.Final) is a folder; nothing was changed." }
+        }
         $backups = @()   # old files moved aside
         $placed = @()    # new files already moved into dist/
         try {
             foreach ($p in $pairs) {   # move old files aside first (fails early if one is locked)
-                if (Test-Path -LiteralPath $p.Final) {
-                    $bak = "$($p.Final).bak-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
-                    Move-Item -LiteralPath $p.Final -Destination $bak
-                    $backups += @{ Bak = $bak; Final = $p.Final }
+                if (Test-Path -LiteralPath $p.Final -PathType Leaf) {
+                    Move-Item -LiteralPath $p.Final -Destination "$($p.Final).bak"
+                    $backups += $p.Final
                 }
             }
             foreach ($p in $pairs) {
@@ -153,12 +167,18 @@ Space 暫停、F 兩倍速、N 提前開始下一波、H 顯示說明。
             }
         }
         catch {
-            # Roll back as a unit: drop whatever new files made it in, then put the old ones back.
-            foreach ($f in $placed) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue }
-            foreach ($b in $backups) { Move-Item -LiteralPath $b.Bak -Destination $b.Final -Force }
+            # Roll back as a unit. Every step is attempted even if an earlier one fails.
+            $problems = @()
+            foreach ($f in $placed) {
+                try { Remove-Item -LiteralPath $f -Force } catch { $problems += "could not remove new $f ($_)" }
+            }
+            foreach ($f in $backups) {
+                try { Move-Item -LiteralPath "$f.bak" -Destination $f -Force } catch { $problems += "old file is still at $f.bak ($_)" }
+            }
+            if ($problems) { throw "Could not publish into dist/: $_`nRollback incomplete: $($problems -join '; ')" }
             throw "Could not publish into dist/ (previous files restored): $_"
         }
-        foreach ($b in $backups) { Remove-Item -LiteralPath $b.Bak -Force }
+        foreach ($f in $backups) { Remove-Item -LiteralPath "$f.bak" -Force }
     }
     finally {
         $lock.Dispose()
