@@ -63,11 +63,34 @@ func _ready() -> void:
 請檢查 %s" % [world.error, Defs.DEFS_PATH])
 		return
 	hud.setup(self)
+	if _self_check_requested():
+		_run_self_check()
 
 
-## 定義檔有問題：停止所有更新與輸入，只顯示錯誤訊息。
+## 發行版自檢：CoreForge.exe --headless -- --self-check
+## 經正式流程載入並驗證定義檔、建立地圖、跑 10 秒模擬；成功印出 SELF-CHECK OK 並以 0 結束。
+func _self_check_requested() -> bool:
+	return OS.get_cmdline_user_args().has("--self-check")
+
+
+func _run_self_check() -> void:
+	for i in 300:
+		world.step(World.TICK)
+	var ok := world.error == "" and world.core != null and world.state == "playing" and not world.spawns.is_empty()
+	if ok:
+		print("SELF-CHECK OK buildings=%d items=%d spawns=%d" % [defs.buildings.size(), defs.items.size(), world.spawns.size()])
+	else:
+		printerr("SELF-CHECK FAILED: world state is invalid")
+	get_tree().quit(0 if ok else 1)
+
+
+## 定義檔有問題：停止所有更新與輸入，只顯示錯誤訊息（自檢模式下以非零碼結束）。
 func _show_fatal(text: String) -> void:
 	push_error(text)
+	if _self_check_requested():
+		printerr("SELF-CHECK FAILED: " + text)
+		get_tree().quit(1)
+		return
 	set_process(false)
 	set_process_unhandled_input(false)
 	var layer := CanvasLayer.new()

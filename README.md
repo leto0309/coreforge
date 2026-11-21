@@ -24,7 +24,9 @@ pwsh scripts/test.ps1
 ## 匯出 Windows 執行檔
 
 需要和編輯器同版本的匯出範本：在 Godot 編輯器選「編輯器 → 管理匯出範本 → 下載並安裝」，
-或手動把官方 `Godot_v4.7.2-stable_export_templates.tpz` 解壓到 `%APPDATA%\Godot\export_templates\4.7.2.stable\`。
+或手動處理：官方 `Godot_v4.7.2-stable_export_templates.tpz` 是 zip 檔，裡面有一個 `templates` 資料夾，
+要把**資料夾裡的檔案**（不是資料夾本身）解壓到 `%APPDATA%\Godot\export_templates\4.7.2.stable\`。
+裝好後應該看得到 `%APPDATA%\Godot\export_templates\4.7.2.stable\windows_release_x86_64.exe` 和 `version.txt`。
 
 ```powershell
 pwsh scripts/package.ps1 -Version 0.1.0
@@ -33,8 +35,12 @@ pwsh scripts/package.ps1 -Version 0.1.0
 這個腳本會依序執行：
 1. 跑完全部測試，有任何失敗就停止。
 2. 用 `export_presets.cfg` 匯出 `build/CoreForge.exe`。資源嵌入在 exe 裡，所以只有一個檔案；`tests/` 不會打包進去。
-3. 以 headless 模式實際啟動匯出的 exe，確認它能讀到定義檔、執行時沒有錯誤。
-4. 把 exe 和 `遊玩說明.txt` 壓成 `dist/CoreForge-v<版本>-windows-x64.zip`，並產生 `SHA256SUMS.txt`。
+3. 把匯出的所有檔案和 `遊玩說明.txt` 壓成 zip，再解壓到一個空資料夾，用 `--self-check` 啟動解壓出來的 exe。
+   這會跑正式的流程：載入並驗證定義檔、建立地圖、跑 10 秒模擬，必須印出 `SELF-CHECK OK` 才算通過。
+4. 全部通過後，才把 `CoreForge-v<版本>-windows-x64.zip` 和 `CoreForge-v<版本>-SHA256SUMS.txt` 放進 `dist/`。
+   其他版本的檔案會保留；中途失敗只會刪除這次建立的暫存資料夾。
+
+想手動檢查任何一個 exe：`CoreForge.exe --headless -- --self-check`。
 
 執行檔沒有程式碼簽章，第一次執行時 Windows SmartScreen 可能會跳出警告。
 
