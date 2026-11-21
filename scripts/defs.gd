@@ -54,11 +54,13 @@ static func validate(defs: Dictionary) -> String:
 		var err := _need(d, path, fields)
 		if err != "":
 			return err
+		if float(d.hp) <= 0.0:
+			return "%s.hp 必須大於 0" % path
 		for key in ["cost", "input", "output", "ammo"]:
 			if d.has(key):
-				for item in d[key]:
-					if not defs.items.has(item):
-						return "%s.%s 引用了不存在的物品「%s」" % [path, key, item]
+				var e := _item_counts(defs, d[key], "%s.%s" % [path, key], 0 if key == "cost" else 1)
+				if e != "":
+					return e
 	for type in ["crawler", "brute"]:
 		if not defs.enemies.has(type):
 			return "缺少敵人定義 enemies.%s" % type
@@ -68,10 +70,31 @@ static func validate(defs: Dictionary) -> String:
 			return err
 		if not Color.html_is_valid(defs.enemies[type].color):
 			return "enemies.%s.color 不是合法的色碼" % type
+	var core_size: float = defs.buildings.core.size
+	if core_size != floorf(core_size) or core_size < 1 or core_size > 5:
+		return "buildings.core.size 必須是 1～5 的整數"
 	var err := _need(defs.rules, "rules", {"start_resources": TYPE_DICTIONARY, "first_wave_delay": TYPE_FLOAT, "wave_interval": TYPE_FLOAT, "max_wave": TYPE_FLOAT, "spawn_interval": TYPE_FLOAT, "max_ammo": TYPE_FLOAT, "hp_growth": TYPE_FLOAT, "waves": TYPE_DICTIONARY})
 	if err != "":
 		return err
+	err = _item_counts(defs, defs.rules.start_resources, "rules.start_resources", 0)
+	if err != "":
+		return err
+	if float(defs.rules.max_wave) < 1 or float(defs.rules.max_wave) != floorf(defs.rules.max_wave):
+		return "rules.max_wave 必須是正整數"
 	return _need(defs.rules.waves, "rules.waves", {"crawler_base": TYPE_FLOAT, "crawler_per_wave": TYPE_FLOAT, "brute_start_wave": TYPE_FLOAT, "brute_per_wave": TYPE_FLOAT, "final_bonus_brutes": TYPE_FLOAT})
+
+
+## 檢查「物品 -> 數量」字典：物品必須存在，數量必須是 >= min_count 的整數。
+static func _item_counts(defs: Dictionary, counts, path: String, min_count: int) -> String:
+	if typeof(counts) != TYPE_DICTIONARY:
+		return "%s 必須是物件" % path
+	for item in counts:
+		if not defs.items.has(item):
+			return "%s 引用了不存在的物品「%s」" % [path, item]
+		var n = counts[item]
+		if typeof(n) != TYPE_FLOAT or n != floorf(n) or n < min_count:
+			return "%s.%s 必須是 >= %d 的整數" % [path, item, min_count]
+	return ""
 
 
 ## JSON 的數字一律是 float。

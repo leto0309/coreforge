@@ -37,6 +37,7 @@ var removing := false
 var gesture_mask := 0       ## 啟動目前拖曳手勢的滑鼠鍵
 var panning := false
 var last_cell := Vector2i.ZERO
+var last_pos := Vector2.ZERO   ## 拖曳手勢上一個滑鼠位置（單位是格，帶小數）
 var message := ""
 var message_t := 0.0
 var item_colors: Dictionary = {}
@@ -57,6 +58,10 @@ func _ready() -> void:
 	hud = Hud.new()
 	add_child(hud)
 	new_game()
+	if world.error != "":
+		_show_fatal("無法建立地圖：%s
+請檢查 %s" % [world.error, Defs.DEFS_PATH])
+		return
 	hud.setup(self)
 
 
@@ -86,7 +91,8 @@ func new_game() -> void:
 	placing = false
 	removing = false
 	cam.zoom = Vector2.ONE
-	cam.position = world.core.center() * TS - Vector2(260, 0)
+	if world.core != null:
+		cam.position = world.core.center() * TS - Vector2(260, 0)
 
 
 func start_game() -> void:
@@ -140,6 +146,11 @@ func _clamp_camera() -> void:
 	cam.position = cam.position.clamp(Vector2.ZERO, map_size)
 
 
+## 滑鼠位置（單位是格，帶小數）。
+func mouse_pos() -> Vector2:
+	return get_global_mouse_position() / TS
+
+
 func mouse_cell() -> Vector2i:
 	var p := get_global_mouse_position() / TS
 	return Vector2i(floori(p.x), floori(p.y))
@@ -179,20 +190,23 @@ func try_place(c: Vector2i) -> bool:
 	return world.place(selected, c, rot)
 
 
-## 從格子 a 中心到格子 b 中心的線段依序經過的格子（四方向相連，含兩端）。
-## 剛好穿過格角時一律先走水平方向，所以一次長移動與分段移動的結果相同。
-static func line_cells(a: Vector2i, b: Vector2i) -> Array[Vector2i]:
+## 線段 p0→p1（座標單位是格，可以帶小數）依序穿過的格子，四方向相連、含兩端。
+## 依線段實際穿越格線的順序前進；剛好穿過格角時一律先走水平方向。
+## 因此同一條直線不論收到幾個滑鼠事件，經過的格子都相同。
+static func line_cells_f(p0: Vector2, p1: Vector2) -> Array[Vector2i]:
+	var a := Vector2i(floori(p0.x), floori(p0.y))
+	var b := Vector2i(floori(p1.x), floori(p1.y))
 	var cells: Array[Vector2i] = [a]
-	var d := b - a
-	var sx := signi(d.x)
-	var sy := signi(d.y)
-	var tdx := INF if d.x == 0 else 1.0 / absf(d.x)
-	var tdy := INF if d.y == 0 else 1.0 / absf(d.y)
-	var tx := tdx * 0.5
-	var ty := tdy * 0.5
+	var d := p1 - p0
+	var sx := signi(b.x - a.x)
+	var sy := signi(b.y - a.y)
+	var tdx := INF if d.x == 0.0 else 1.0 / absf(d.x)
+	var tdy := INF if d.y == 0.0 else 1.0 / absf(d.y)
+	var tx := INF if d.x == 0.0 else ((a.x + 1 - p0.x) if d.x > 0.0 else (p0.x - a.x)) * tdx
+	var ty := INF if d.y == 0.0 else ((a.y + 1 - p0.y) if d.y > 0.0 else (p0.y - a.y)) * tdy
 	var c := a
-	for i in absi(d.x) + absi(d.y):
-		if tx <= ty + 1.0e-9 and sx != 0:
+	for i in absi(b.x - a.x) + absi(b.y - a.y):
+		if sx != 0 and (sy == 0 or tx <= ty + 1.0e-9):
 			c.x += sx
 			tx += tdx
 		else:
@@ -202,11 +216,18 @@ static func line_cells(a: Vector2i, b: Vector2i) -> Array[Vector2i]:
 	return cells
 
 
+## 格子 a 中心到格子 b 中心經過的格子。
+static func line_cells(a: Vector2i, b: Vector2i) -> Array[Vector2i]:
+	return line_cells_f(Vector2(a) + Vector2(0.5, 0.5), Vector2(b) + Vector2(0.5, 0.5))
+
+
 ## 拖曳放置（只限輸送帶與牆）：沿游標經過的格子逐格放置，輸送帶會轉向拖曳方向。
 ## 碰到能收貨的建築（核心、熔爐、砲塔…）時，輸送帶接上它並結束；
 ## 碰到牆、鑽頭、岩石或資源不足就保留原方向，停在最後成功的那一格。
-func _drag_to(c: Vector2i) -> void:
-	for nxt in line_cells(last_cell, c).slice(1):
+func _drag_to(pos: Vector2) -> void:
+	var from := last_pos
+	last_pos = pos
+	for nxt in line_cells_f(from, pos).slice(1):
 		if not placing:
 			return
 		var step: Vector2i = nxt - last_cell
@@ -236,17 +257,20 @@ func _rotate_conveyor(c: Vector2i, r: int) -> void:
 
 
 ## 拖曳拆除：逐格拆除上一格到目前格之間的建築，不會漏格。
-func _demolish_to(c: Vector2i) -> void:
-	for cell in line_cells(last_cell, c).slice(1):
+func _demolish_to(pos: Vector2) -> void:
+	for cell in line_cells_f(last_pos, pos).slice(1):
 		world.demolish(cell)
-	last_cell = c
+	last_pos = pos
+	last_cell = Vector2i(floori(pos.x), floori(pos.y))
 
 
 # ---- 輸入手勢（以格子座標呼叫，方便自動測試）
 
-func press_left(c: Vector2i) -> void:
+## pos：滑鼠的連續位置（單位是格）；省略時用格子中心。
+func press_left(c: Vector2i, pos: Vector2 = Vector2(c) + Vector2(0.5, 0.5)) -> void:
 	end_gesture()
 	last_cell = c
+	last_pos = pos
 	if selected == "demolish":
 		removing = true
 		gesture_mask = MOUSE_BUTTON_MASK_LEFT
@@ -257,26 +281,27 @@ func press_left(c: Vector2i) -> void:
 			gesture_mask = MOUSE_BUTTON_MASK_LEFT
 
 
-func press_right(c: Vector2i) -> void:
+func press_right(c: Vector2i, pos: Vector2 = Vector2(c) + Vector2(0.5, 0.5)) -> void:
 	end_gesture()
 	if selected != "":
 		cancel()
 		return
 	last_cell = c
+	last_pos = pos
 	removing = true
 	gesture_mask = MOUSE_BUTTON_MASK_RIGHT
 	world.demolish(c)
 
 
 ## buttons：目前按住的滑鼠鍵（MouseButtonMask）。啟動手勢的鍵放開了就結束手勢。
-func pointer_moved(c: Vector2i, buttons: int) -> void:
+func pointer_moved(c: Vector2i, buttons: int, pos: Vector2 = Vector2(c) + Vector2(0.5, 0.5)) -> void:
 	if (placing or removing) and (buttons & gesture_mask) == 0:
 		end_gesture()
 		return
-	if placing and c != last_cell:
-		_drag_to(c)
-	elif removing and c != last_cell:
-		_demolish_to(c)
+	if placing:
+		_drag_to(pos)
+	elif removing:
+		_demolish_to(pos)
 
 
 ## 中鍵拖曳平移；中鍵其實已經放開（例如在視窗外放開）就停止平移。
@@ -321,18 +346,18 @@ func _unhandled_input(event: InputEvent) -> void:
 				panning = mb.pressed
 			MOUSE_BUTTON_LEFT:
 				if mb.pressed:
-					press_left(mouse_cell())
+					press_left(mouse_cell(), mouse_pos())
 				elif gesture_mask == MOUSE_BUTTON_MASK_LEFT:
 					end_gesture()
 			MOUSE_BUTTON_RIGHT:
 				if mb.pressed:
-					press_right(mouse_cell())
+					press_right(mouse_cell(), mouse_pos())
 				elif gesture_mask == MOUSE_BUTTON_MASK_RIGHT:
 					end_gesture()
 	elif event is InputEventMouseMotion:
 		var mm := event as InputEventMouseMotion
 		pan_moved(mm.relative, mm.button_mask)
-		pointer_moved(mouse_cell(), mm.button_mask)
+		pointer_moved(mouse_cell(), mm.button_mask, mouse_pos())
 	elif event is InputEventKey and event.pressed and not event.echo:
 		_on_key((event as InputEventKey).keycode, (event as InputEventKey).shift_pressed)
 

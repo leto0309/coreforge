@@ -43,6 +43,7 @@ func _run_all() -> void:
 		"test_diagonal_demolish_is_split_invariant",
 		"test_pan_stops_when_middle_released",
 		"test_line_cells",
+		"test_sub_cell_drag_is_split_invariant",
 	]
 	for t in tests:
 		_fresh_world()
@@ -243,3 +244,21 @@ func test_line_cells() -> void:
 	check(cells.size() == 6 + 2 + 1, "四方向相連的格數 = |dx|+|dy|+1")
 	check(not cells.has(Vector2i(7, 3)), "不經過游標沒走過的格子 %s" % [cells])
 	check(game.line_cells(Vector2i(2, 2), Vector2i(2, 2)).size() == 1, "同一格只回傳自己")
+
+
+
+## 同一直線上、但事件落在格子內不同位置時，經過的格子也要一樣。
+func test_sub_cell_drag_is_split_invariant() -> void:
+	var results: Array = []
+	for split in [false, true]:
+		_fresh_world()
+		var w = game.world
+		w.place("wall", Vector2i(5, 3))
+		w.place("wall", Vector2i(4, 4))
+		game.press_right(Vector2i(3, 3), Vector2(3.5, 3.5))
+		if split:
+			game.pointer_moved(Vector2i(4, 3), R, Vector2(4.25, 3.875))
+		game.pointer_moved(Vector2i(5, 4), R, Vector2(5.5, 4.5))
+		results.append([w.building_at(Vector2i(5, 3)) != null, w.building_at(Vector2i(4, 4)) != null])
+	check(results[0] == results[1], "一次移動與分段移動結果相同 %s" % [results])
+	check(results[0] == [true, false], "(5,3) 保留、(4,4) 被拆")

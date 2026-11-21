@@ -12,7 +12,7 @@
 1. 安裝 Godot 4.7（`winget install GodotEngine.GodotEngine` 或從 godotengine.org 下載）。
 2. 開啟 Godot → 匯入 → 選這個資料夾的 `project.godot` → 按 F5 執行。
 
-自動測試（需要 PowerShell 7）：
+自動測試（需要 PowerShell 7.2 以上）：
 
 ```powershell
 pwsh scripts/test.ps1

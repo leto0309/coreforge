@@ -39,6 +39,13 @@ func _initialize() -> void:
 		"test_merge_alternates_sources",
 		"test_ammo_delivery_independent_of_build_order",
 		"test_small_map_generation",
+		"test_three_way_merge_is_fair",
+		"test_spawn_interval_exact_ticks",
+		"test_turret_reload_exact_ticks",
+		"test_smelter_batch_respects_buffer",
+		"test_ammo_from_later_building_still_in_time",
+		"test_quantity_validation",
+		"test_core_too_big_reports_error",
 	]
 	for t in tests:
 		var before := failures
@@ -446,10 +453,13 @@ func test_wave_after_last_spawn_keeps_interval() -> void:
 func test_wave_after_idle_spawns_immediately() -> void:
 	var wd := blank_world()
 	wd.spawns = [Vector2i(1, 6)]
-	run(wd, 2.0)
+	wd.spawn_queue = [{"type": "crawler", "hp": 1.0}]
+	wd.step()
+	check(wd.spawn_queue.is_empty() and wd.spawn_timer > 0.0, "唯一一隻出生後冷卻開始")
+	run(wd, float(defs.rules.spawn_interval) + 0.2)   # 佇列空著也要繼續倒數
 	wd.start_next_wave()
 	wd.step()
-	check(wd.enemies.size() == 1, "閒置超過冷卻後開波，第一隻立刻出生")
+	check(wd.enemies.size() == 2, "閒置超過冷卻後開波，第一隻立刻出生")
 
 
 ## 銅從西邊、煤從北邊同時匯入同一條輸送帶。
@@ -522,7 +532,125 @@ func test_ammo_delivery_independent_of_build_order() -> void:
 
 
 func test_small_map_generation() -> void:
-	var wd := World.new(defs, 20, 5)
-	check(wd.h >= World.MIN_H and wd.core != null, "太小的地圖自動放大到最小尺寸 (%dx%d)" % [wd.w, wd.h])
-	for s in wd.spawns:
-		check(wd.in_bounds(s) and wd.flow_at(s) < World.INF, "出生點 %s 在界內且可到達核心" % s)
+	for size in [Vector2i(20, 5), Vector2i(16, 8), Vector2i(20, 8), Vector2i(48, 32)]:
+		var wd := World.new(defs, size.x, size.y)
+		check(wd.error == "" and wd.core != null, "%s 地圖建立成功 (%dx%d)" % [size, wd.w, wd.h])
+		check(wd.w >= World.MIN_W and wd.h >= World.MIN_H, "太小的地圖自動放大到最小尺寸")
+		for s in wd.spawns:
+			check(wd.in_bounds(s) and wd.flow_at(s) < World.INF, "出生點 %s 在界內且可到達核心" % s)
+		var copper := 0
+		var coal := 0
+		for t in wd.terrain:
+			copper += int(t == World.T_COPPER)
+			coal += int(t == World.T_COAL)
+		check(copper > 0 and coal > 0, "%s 地圖有銅礦與煤礦 (%d, %d)" % [size, copper, coal])
+
+
+
+func test_three_way_merge_is_fair() -> void:
+	var wd := blank_world()
+	wd.place("conveyor", Vector2i(4, 5), 0)   # 西
+	wd.place("conveyor", Vector2i(5, 4), 1)   # 北
+	wd.place("conveyor", Vector2i(5, 6), 3)   # 南
+	wd.place("conveyor", Vector2i(5, 5), 0)   # 匯流
+	wd.place("conveyor", Vector2i(6, 5), 0)   # 出口
+	var feeders := {Vector2i(4, 5): "copper", Vector2i(5, 4): "coal", Vector2i(5, 6): "ingot"}
+	var sink := wd.building_at(Vector2i(6, 5))
+	var got := {"copper": 0, "coal": 0, "ingot": 0}
+	for t in 450:
+		for c in feeders:
+			var f := wd.building_at(c)
+			if f.items.is_empty():
+				f.items.append({"item": feeders[c], "p": 0.9})
+		wd.step()
+		for it in sink.items:
+			got[it.item] += 1
+		sink.items.clear()
+	var lo: int = mini(got.copper, mini(got.coal, got.ingot))
+	var hi: int = maxi(got.copper, maxi(got.coal, got.ingot))
+	check(lo > 5 and hi - lo <= 1, "三路匯流輪流收貨、沒有一路餓死 %s" % [got])
+
+
+func test_spawn_interval_exact_ticks() -> void:
+	var wd := blank_world()
+	wd.spawns = [Vector2i(1, 6)]
+	wd.spawn_queue = [{"type": "crawler", "hp": 1.0}, {"type": "crawler", "hp": 1.0}]
+	wd.step()
+	check(wd.enemies.size() == 1, "第一隻在第 1 個 tick 出生")
+	var expected := int(round(float(defs.rules.spawn_interval) / World.TICK))
+	var ticks := 0
+	while wd.enemies.size() < 2 and ticks < 100:
+		wd.step()
+		ticks += 1
+	check(ticks == expected, "第二隻正好隔 %d 個 tick 出生（實際 %d）" % [expected, ticks])
+
+
+func test_turret_reload_exact_ticks() -> void:
+	var wd := blank_world()
+	wd.place("turret", Vector2i(5, 6))
+	var t := wd.building_at(Vector2i(5, 6))
+	t.ammo = 30
+	var e := wd.spawn_enemy("brute", Vector2(8.5, 6.5))
+	e.speed = 0.0
+	e.hp = 1.0e6
+	wd.step()
+	check(t.ammo == 29, "第 1 個 tick 開火")
+	var expected := int(round(float(defs.buildings.turret.reload) / World.TICK))
+	var ticks := 0
+	while t.ammo == 29 and ticks < 100:
+		wd.step()
+		ticks += 1
+	check(ticks == expected, "裝填正好 %d 個 tick（實際 %d）" % [expected, ticks])
+
+
+func test_smelter_batch_respects_buffer() -> void:
+	var d2: Dictionary = defs.duplicate(true)
+	d2.buildings.smelter.output = {"ingot": 3}
+	var wd := World.new(d2, 20, 12, 1, false)
+	wd.place_core(Vector2i(15, 5))
+	wd.wave_timer = 1.0e6
+	wd.place("smelter", Vector2i(3, 3))   # 四周沒有出口：產出全部堵住
+	var s := wd.building_at(Vector2i(3, 3))
+	for i in 40:
+		s.inv["copper"] = World.BUFFER_CAP
+		s.inv["coal"] = World.BUFFER_CAP
+		run(wd, 2.5)
+	check(s.out.size() <= World.BUFFER_CAP, "產出緩衝不超過上限 (%d)" % s.out.size())
+	check(s.out.size() == 9, "放不下整批時停工 (%d)" % s.out.size())
+
+
+## 供彈輸送帶在砲塔「之後」更新（位置排序），仍要在同一步補上彈藥並開火。
+func test_ammo_from_later_building_still_in_time() -> void:
+	var wd := blank_world()
+	wd.max_wave = 1
+	wd.wave = 1
+	wd.place("turret", Vector2i(14, 4))
+	wd.place("conveyor", Vector2i(15, 4), 2)   # 朝左供應砲塔
+	wd.building_at(Vector2i(15, 4)).items.append({"item": "copper", "p": 1.0})
+	var e := wd.spawn_enemy("brute", Vector2(14.5, 6.5))
+	e.hp = 1.0
+	wd.core.hp = 0.5
+	wd.step()
+	check(wd.state == "won" and wd.core.hp > 0.0, "物流先於戰鬥：同一步補彈就能守住核心 (%s)" % wd.state)
+
+
+func test_quantity_validation() -> void:
+	var neg: Dictionary = defs.duplicate(true)
+	neg.buildings.wall.cost.copper = -1
+	check(Defs.validate(neg).contains("buildings.wall.cost.copper"), "負的費用被拒絕：" + Defs.validate(neg))
+	var frac: Dictionary = defs.duplicate(true)
+	frac.buildings.turret.ammo.copper = 1.5
+	check(Defs.validate(frac).contains("buildings.turret.ammo.copper"), "非整數彈藥被拒絕")
+	var typo: Dictionary = defs.duplicate(true)
+	typo.rules.start_resources = {"coppre": 220}
+	check(Defs.validate(typo).contains("coppre"), "拼錯的起始資源被拒絕：" + Defs.validate(typo))
+	var big: Dictionary = defs.duplicate(true)
+	big.buildings.core.size = 10
+	check(Defs.validate(big).contains("buildings.core.size"), "核心尺寸 10 被拒絕")
+
+
+func test_core_too_big_reports_error() -> void:
+	var big: Dictionary = defs.duplicate(true)
+	big.buildings.core.size = 12
+	var wd := World.new(big, 16, 8)
+	check(wd.error != "" and wd.core == null, "核心放不下時回報錯誤而不是當掉：" + wd.error)

@@ -16,6 +16,7 @@ const CONVEYOR_CAP := 3           ## 每格輸送帶最多物品數
 const BUFFER_CAP := 10            ## 建築內部緩衝上限
 const BUILDING_PATH_COST := 14.0  ## 敵人「穿過」建築（需要先打掉）的路徑成本
 const INF := 1.0e9
+const TIME_EPS := 1.0e-6          ## 計時器歸零的容許誤差（0.7 秒 = 21 個 tick，浮點相減會留下極小餘數）
 const MIN_W := 16                 ## 地圖最小尺寸（小於此值會自動放大）
 const MIN_H := 8
 ## 能從輸送帶收貨的建築（拖曳輸送帶碰到它們會自動接上）
@@ -40,7 +41,8 @@ class Building:
 	var next_out: int = 0
 	var from_cell := Vector2i(-1, -1)  ## 分流器：目前物品的來源格
 	var recv_tick := -1                ## 分流器：收到物品的 tick（同一 tick 不再轉送）
-	var last_in := Vector2i(-1, -1)    ## 輸送帶：上一次收貨的來源格（匯流時輪流收貨）
+	var last_in_dir := 3               ## 輸送帶：上一次收貨的方向索引（匯流時輪流收貨）
+	var denied: Dictionary = {}        ## 輸送帶：來源格 -> 最近一次被拒絕的 tick
 
 	func center() -> Vector2:
 		return Vector2(pos) + Vector2(size, size) * 0.5
@@ -87,6 +89,7 @@ var time := 0.0
 var tick_no := 0
 var kills := 0
 var rng := RandomNumberGenerator.new()
+var error := ""                  ## 產生地圖失敗的原因（空字串代表正常）
 
 
 func _init(p_defs: Dictionary, width: int = 48, height: int = 32, map_seed: int = 20261121, generate: bool = true) -> void:
@@ -108,7 +111,7 @@ func _init(p_defs: Dictionary, width: int = 48, height: int = 32, map_seed: int 
 	wave_timer = float(rules.first_wave_delay)
 	rng.seed = map_seed
 	if generate:
-		generate_map()
+		error = generate_map()
 
 
 # ---------------------------------------------------------------- 地圖
@@ -138,17 +141,19 @@ func building_at(c: Vector2i) -> Building:
 	return buildings.get(id) if id != 0 else null
 
 
-func generate_map() -> void:
-	var core_pos := Vector2i(w - 9, h / 2 - 1)
+## 產生地圖。礦區位置依地圖寬高的比例計算，小地圖也一定有銅礦與煤礦。
+## 回傳空字串代表成功，否則回傳錯誤原因（例如核心放不下）。
+func generate_map() -> String:
+	var cs := int(defs.buildings.core.size)
+	var core_pos := Vector2i(w - cs - 6, h / 2 - cs / 2)
+	if core_pos.x < 3 or core_pos.y < 0 or core_pos.y + cs > h:
+		return "核心尺寸 %d 放不進 %d×%d 的地圖" % [cs, w, h]
 	for i in 30:
 		var c := Vector2i(rng.randi_range(5, w - 3), rng.randi_range(0, h - 1))
 		_fill_circle(c, rng.randf_range(1.0, 2.6), T_ROCK)
-	for c in [Vector2i(w - 15, h / 2 - 7), Vector2i(w - 16, h / 2 + 7), Vector2i(w - 23, h / 2 + 1)]:
-		_fill_circle(c, 2.4, T_COPPER)
-	for c in [Vector2i(w - 22, 4), Vector2i(w - 21, h - 5)]:
-		_fill_circle(c, 2.1, T_COAL)
-	for y in range(core_pos.y - 2, core_pos.y + 5):
-		for x in range(core_pos.x - 2, core_pos.x + 5):
+	var keep_clear := Rect2i(core_pos - Vector2i(2, 2), Vector2i(cs + 4, cs + 4))
+	for y in range(keep_clear.position.y, keep_clear.end.y):
+		for x in range(keep_clear.position.x, keep_clear.end.x):
 			set_terrain(Vector2i(x, y), T_GROUND)
 	spawns = []
 	for y in [h / 2, mini(5, h - 1), maxi(h - 6, 0)]:
@@ -156,13 +161,37 @@ func generate_map() -> void:
 			spawns.append(Vector2i(1, y))
 	for s in spawns:
 		_fill_circle(s, 2.5, T_GROUND)
-	place_core(core_pos)
+	# 礦區最後才放（不會被清空），但避開核心周圍
+	var r := clampf(minf(w, h) * 0.075, 1.2, 2.4)
+	for f in [Vector2(0.69, 0.28), Vector2(0.67, 0.72), Vector2(0.52, 0.53)]:
+		_fill_ore(Vector2i(int(w * f.x), int(h * f.y)), r, T_COPPER, keep_clear)
+	for f in [Vector2(0.54, 0.12), Vector2(0.56, 0.85)]:
+		_fill_ore(Vector2i(int(w * f.x), int(h * f.y)), r * 0.9, T_COAL, keep_clear)
+	# 小地圖的礦區可能全落在核心區被清掉：在核心區左側補一塊
+	var fallback_x := maxi(keep_clear.position.x - 3, 2)
+	if not terrain.has(T_COPPER):
+		_fill_ore(Vector2i(fallback_x, h / 4), r, T_COPPER, keep_clear)
+	if not terrain.has(T_COAL):
+		_fill_ore(Vector2i(fallback_x, h * 3 / 4), r * 0.9, T_COAL, keep_clear)
+	if place_core(core_pos) == null:
+		return "無法放置核心"
 	recompute_flow()
 	# 保證每個出生點都走得到核心：走不到就挖一條通道
 	for s in spawns:
 		if flow[idx(s)] >= INF:
-			_carve(s, core_pos + Vector2i(1, 1))
+			_carve(s, core_pos + Vector2i(cs / 2, cs / 2))
 	recompute_flow()
+	return ""
+
+
+func _fill_ore(center: Vector2i, r: float, t: int, avoid: Rect2i) -> void:
+	_fill_circle(center, r, t)
+	# 確保中心那格一定是礦（半徑很小時也一樣），並把落在核心區的礦清掉
+	set_terrain(center, t)
+	for y in range(avoid.position.y, avoid.end.y):
+		for x in range(avoid.position.x, avoid.end.x):
+			if get_terrain(Vector2i(x, y)) == t:
+				set_terrain(Vector2i(x, y), T_GROUND)
 
 
 func _fill_circle(center: Vector2i, r: float, t: int) -> void:
@@ -298,14 +327,14 @@ func offer(b: Building, item: String, from_cell: Vector2i) -> bool:
 		"conveyor":
 			if from_cell == b.pos + DIRS[b.rot]:
 				return false   # 不從前方倒灌
-			if b.items.size() >= CONVEYOR_CAP:
+			var full: bool = b.items.size() >= CONVEYOR_CAP
+			var crowded: bool = not b.items.is_empty() and b.items[-1].p < CONVEYOR_SPACING
+			if full or crowded or _someone_ahead_in_turn(b, from_cell):
+				b.denied[from_cell] = tick_no   # 記下這個來源正在等待
 				return false
-			if not b.items.is_empty() and b.items[-1].p < CONVEYOR_SPACING:
-				return false
-			if from_cell == b.last_in and _other_feeder_waiting(b, from_cell):
-				return false   # 匯流：上次收過這邊，這次讓另一邊先
 			b.items.append({"item": item, "p": 0.0})
-			b.last_in = from_cell
+			b.last_in_dir = DIRS.find(from_cell - b.pos)
+			b.denied.erase(from_cell)
 			return true
 		"core":
 			resources[item] = resources.get(item, 0) + 1
@@ -335,14 +364,19 @@ func offer(b: Building, item: String, from_cell: Vector2i) -> bool:
 	return false
 
 
-## 是否有「另一條」指向 b 的輸送帶，前端物品已到終點正在等待交貨。
-func _other_feeder_waiting(b: Building, except_cell: Vector2i) -> bool:
-	for dir in DIRS:
-		var c := b.pos + dir
-		if c == except_cell or c == b.pos + DIRS[b.rot]:
-			continue   # 前方格本來就不能送進來
-		var f := building_at(c)
-		if f != null and f.type == "conveyor" and f.pos + DIRS[f.rot] == b.pos 				and not f.items.is_empty() and f.items[0].p >= 1.0:
+## 匯流輪流規則：從「上次收貨方向的下一個方向」開始輪詢，
+## 若輪到 from_cell 之前有其他正在等待的來源（上一步或這一步被拒絕過），就讓它先。
+## 任何種類的來源（輸送帶、分流器、鑽頭、熔爐）都一視同仁，結果與更新順序無關。
+func _someone_ahead_in_turn(b: Building, from_cell: Vector2i) -> bool:
+	var from_dir := DIRS.find(from_cell - b.pos)
+	if from_dir < 0:
+		return false
+	for k in range(1, 5):
+		var dir := (b.last_in_dir + k) % 4
+		if dir == from_dir:
+			return false
+		var c := b.pos + DIRS[dir]
+		if b.denied.get(c, -10) >= tick_no - 1 and building_at(c) != null:
 			return true
 	return false
 
@@ -398,7 +432,10 @@ func _update_drill(b: Building, dt: float) -> void:
 
 func _update_smelter(b: Building, dt: float) -> void:
 	var d: Dictionary = defs.buildings.smelter
-	var ready := b.out.size() < BUFFER_CAP
+	var batch := 0
+	for item in d.output:
+		batch += int(d.output[item])
+	var ready := b.out.size() + batch <= BUFFER_CAP   # 整批產出放得下才開工
 	for item in d.input:
 		if b.inv.get(item, 0) < int(d.input[item]):
 			ready = false
@@ -418,7 +455,7 @@ func _update_smelter(b: Building, dt: float) -> void:
 
 func _update_turret(b: Building, dt: float) -> void:
 	b.cooldown = maxf(b.cooldown - dt, 0.0)
-	if b.ammo <= 0 or b.cooldown > 0.0:
+	if b.ammo <= 0 or b.cooldown > TIME_EPS:
 		return
 	var d: Dictionary = defs.buildings[b.type]
 	var c := b.center()
@@ -620,7 +657,7 @@ func _update_waves(dt: float) -> void:
 	# 出生冷卻一律隨時間遞減（佇列空的時候也是），提前開波不會縮短間隔
 	spawn_timer = maxf(spawn_timer - dt, 0.0)
 	if not spawn_queue.is_empty() and not spawns.is_empty():
-		if spawn_timer <= 0.0:
+		if spawn_timer <= TIME_EPS:
 			spawn_timer = float(rules.spawn_interval)
 			var s: Dictionary = spawn_queue.pop_front()
 			var sp: Vector2i = spawns[spawn_rr % spawns.size()]
