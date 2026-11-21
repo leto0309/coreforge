@@ -47,7 +47,7 @@ func _ready() -> void:
 	defs = Defs.load_defs()
 	var problem := Defs.validate(defs)
 	if problem != "":
-		_show_fatal("Cannot start: %s\nPlease check %s" % [problem, Defs.DEFS_PATH])
+		_show_fatal(startup_error_text(problem))
 		return
 	for item in defs.items:
 		item_colors[item] = Color(defs.items[item].color)
@@ -59,7 +59,7 @@ func _ready() -> void:
 	add_child(hud)
 	new_game()
 	if world.error != "":
-		_show_fatal("Cannot create the map: %s\nPlease check %s" % [world.error, Defs.DEFS_PATH])
+		_show_fatal(map_error_text(world.error))
 		return
 	hud.setup(self)
 	if _self_check_requested():
@@ -86,6 +86,15 @@ func _run_self_check() -> void:
 	else:
 		printerr("SELF-CHECK FAILED: world state is invalid")
 	get_tree().quit(0 if ok else 1)
+
+
+## Startup error texts (English; the smoke test checks them).
+static func startup_error_text(problem: String) -> String:
+	return "Cannot start: %s\nPlease check %s" % [problem, Defs.DEFS_PATH]
+
+
+static func map_error_text(error: String) -> String:
+	return "Cannot create the map: %s\nPlease check %s" % [error, Defs.DEFS_PATH]
 
 
 ## 定義檔有問題：停止所有更新與輸入，只顯示錯誤訊息（自檢模式下以非零碼結束）。
