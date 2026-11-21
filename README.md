@@ -34,13 +34,13 @@ pwsh scripts/package.ps1 -Version 0.1.0
 
 這個腳本會依序執行：
 1. 跑完全部測試，有任何失敗就停止。
-2. 用 `export_presets.cfg` 匯出 `build/CoreForge.exe`。資源嵌入在 exe 裡，所以只有一個檔案；`tests/` 不會打包進去。
+2. 用 `export_presets.cfg` 把 `CoreForge.exe` 匯出到這次專用的暫存資料夾 `build/run-*`（結束時自動刪除）。資源嵌入在 exe 裡，所以只有一個檔案；`tests/` 不會打包進去。
 3. 把匯出的所有檔案和 `遊玩說明.txt` 壓成 zip，再解壓到一個空資料夾，用 `--self-check` 啟動解壓出來的 exe。
    這會跑正式的流程：載入並驗證定義檔、建立地圖、跑 10 秒模擬，必須印出 `SELF-CHECK OK` 才算通過。
 4. 全部通過後，才把 `CoreForge-v<版本>-windows-x64.zip` 和 `CoreForge-v<版本>-SHA256SUMS.txt` 放進 `dist/`。
    其他版本的檔案會保留；中途失敗只會刪除這次建立的暫存資料夾。
 
-想手動檢查任何一個 exe：`CoreForge.exe --headless -- --self-check`。
+想手動檢查發行版：把 `dist/` 裡的 zip 解壓，在解壓出來的資料夾開 PowerShell，執行 `.\CoreForge.exe --headless -- --self-check`，應該會印出 `SELF-CHECK OK`。
 
 執行檔沒有程式碼簽章，第一次執行時 Windows SmartScreen 可能會跳出警告。
 

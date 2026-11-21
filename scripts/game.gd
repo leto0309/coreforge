@@ -74,9 +74,14 @@ func _self_check_requested() -> bool:
 
 
 func _run_self_check() -> void:
-	for i in 300:
+	var steps := 300
+	var t0 := world.time
+	for i in steps:
 		world.step(World.TICK)
-	var ok := world.error == "" and world.core != null and world.state == "playing" and not world.spawns.is_empty()
+	var advanced := absf(world.time - t0 - steps * World.TICK) < 1.0e-6
+	if not advanced:
+		printerr("SELF-CHECK FAILED: simulation did not advance (%.3f s)" % (world.time - t0))
+	var ok := advanced and world.error == "" and world.core != null and world.state == "playing" and not world.spawns.is_empty()
 	if ok:
 		print("SELF-CHECK OK buildings=%d items=%d spawns=%d" % [defs.buildings.size(), defs.items.size(), world.spawns.size()])
 	else:

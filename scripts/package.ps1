@@ -5,11 +5,14 @@
   exported build with its --self-check mode, then zip it with a SHA256SUMS file.
 .DESCRIPTION
   Everything is built in a fresh temporary folder under build/. Only after every step
-  succeeds are this version's files placed in dist/; other versions in dist/ are kept.
+  succeeds are this version's two files swapped into dist/ together (old ones restored
+  on failure); other versions in dist/ are kept.
 .PARAMETER Version
   Version label (ASCII digits), e.g. 0.1.0.
 .PARAMETER Godot
   Path to the Godot 4 console executable (same lookup as test.ps1).
+.PARAMETER TimeoutSec
+  Per-step timeout, also passed to test.ps1.
 .NOTES
   Needs the Godot export templates matching the editor version (see README).
 #>
@@ -20,6 +23,7 @@ param(
     [ValidateRange(10, 3600)][int]$TimeoutSec = 300
 )
 $ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.IO.Compression.FileSystem
 $project = Split-Path $PSScriptRoot -Parent
 
 if (-not $Godot) {
@@ -38,13 +42,17 @@ $Godot = (Get-Item -LiteralPath $Godot).FullName
 
 # 1. Tests in a separate process; a non-zero exit code stops packaging before anything is written.
 $pwsh = (Get-Process -Id $PID).Path
-& $pwsh -NoProfile -File (Join-Path $PSScriptRoot 'test.ps1') -Godot $Godot
+& $pwsh -NoProfile -File (Join-Path $PSScriptRoot 'test.ps1') -Godot $Godot -TimeoutSec $TimeoutSec
 if ($LASTEXITCODE -ne 0) { throw "Tests failed (exit $LASTEXITCODE); nothing was packaged." }
 
-function Invoke-Checked([string]$Name, [string]$Exe, [string[]]$Arguments, [string]$RequiredMarker = '') {
+## Runs a process with a timeout. Fails on non-zero exit, on Godot error diagnostics
+## (case-sensitive line prefixes, so resource names such as wave_failed.tscn do not match),
+## or when RequiredMarker is missing.
+function Invoke-Checked([string]$Name, [string]$Exe, [string[]]$Arguments, [string]$RequiredMarker = '', [string]$WorkingDirectory = '') {
     Write-Host "== $Name"
     $psi = [System.Diagnostics.ProcessStartInfo]::new($Exe)
     foreach ($a in $Arguments) { $psi.ArgumentList.Add($a) }
+    if ($WorkingDirectory) { $psi.WorkingDirectory = $WorkingDirectory }
     $psi.UseShellExecute = $false
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true
@@ -59,26 +67,38 @@ function Invoke-Checked([string]$Name, [string]$Exe, [string[]]$Arguments, [stri
     $output = ($outTask.Result + "`n" + $errTask.Result) -split "`r?`n" | Where-Object { $_ -ne '' }
     $output | ForEach-Object { Write-Host $_ }
     if ($timedOut) { throw "$Name timed out after $TimeoutSec s" }
-    $errors = $output | Where-Object { $_ -match 'SCRIPT ERROR|Parse Error|ERROR:|Failed to load|FAILED|No export template' }
+    $errors = $output | Where-Object { $_ -cmatch '^\s*(SCRIPT ERROR|ERROR:|Parse Error)|SELF-CHECK FAILED|No export template|Failed to load script' }
     if ($p.ExitCode -ne 0 -or $errors) { throw "$Name failed (exit $($p.ExitCode))" }
-    if ($RequiredMarker -and -not ($output | Where-Object { $_ -match [regex]::Escape($RequiredMarker) })) {
+    if ($RequiredMarker -and -not ($output | Where-Object { $_.Contains($RequiredMarker) })) {
         throw "$Name did not print '$RequiredMarker'"
     }
 }
 
-# 2. Build in a fresh per-run folder; nothing outside it is touched until the end.
+## Relative path -> SHA256 for every file under a folder (recursive).
+function Get-TreeHashes([string]$Root) {
+    $map = @{}
+    $base = (Get-Item -LiteralPath $Root).FullName.TrimEnd('\', '/')
+    foreach ($f in Get-ChildItem -LiteralPath $Root -File -Recurse) {
+        $rel = $f.FullName.Substring($base.Length + 1).Replace('\', '/')
+        $map[$rel] = (Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash
+    }
+    return $map
+}
+
+# 2. Build in a fresh per-run folder; nothing outside it is touched until step 5.
 $buildRoot = Join-Path $project 'build'
 New-Item -ItemType Directory -Path $buildRoot -Force | Out-Null
 $work = Join-Path $buildRoot ("run-$Version-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
-$export = Join-Path $work 'export'
-$check = Join-Path $work 'unzipped'
-New-Item -ItemType Directory -Path $export, $check | Out-Null
+New-Item -ItemType Directory -Path $work | Out-Null
 try {
+    $export = Join-Path $work 'export'
+    $check = Join-Path $work 'unzipped'
+    New-Item -ItemType Directory -Path $export, $check | Out-Null
     $exe = Join-Path $export 'CoreForge.exe'
     Invoke-Checked 'export' $Godot @('--headless', '--path', $project, '--export-release', 'Windows Desktop', $exe)
     if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw "Export did not produce $exe" }
 
-    # 3. Package every file the export produced (exe plus any runtime DLLs), plus the player notes.
+    # 3. Package the whole export folder (exe plus any runtime files, subfolders included) and the player notes.
     $readme = @"
 CoreForge 核心熔爐 v$Version（Windows 64 位元）
 
@@ -91,27 +111,59 @@ Space 暫停、F 兩倍速、N 提前開始下一波、H 顯示說明。
 目標：鑽頭挖礦 → 輸送帶送進核心 → 用砲塔守住核心，撐過 10 波。
 "@
     Set-Content -LiteralPath (Join-Path $export '遊玩說明.txt') -Value $readme -Encoding utf8BOM
-    $files = @(Get-ChildItem -LiteralPath $export -File | ForEach-Object { $_.FullName })
-    Write-Host "Files to package: $((Get-ChildItem -LiteralPath $export -File).Name -join ', ')"
     $zipName = "CoreForge-v$Version-windows-x64.zip"
     $zip = Join-Path $work $zipName
-    Compress-Archive -LiteralPath $files -DestinationPath $zip
+    [System.IO.Compression.ZipFile]::CreateFromDirectory($export, $zip, [System.IO.Compression.CompressionLevel]::Optimal, $false, [System.Text.Encoding]::UTF8)
 
-    # 4. Verify the build exactly as players get it: unzip into an empty folder and self-check from there.
-    Expand-Archive -LiteralPath $zip -DestinationPath $check
-    $packedExe = Join-Path $check 'CoreForge.exe'
-    if ((Get-FileHash -LiteralPath $packedExe).Hash -ne (Get-FileHash -LiteralPath $exe).Hash) { throw 'Zipped exe differs from the exported exe' }
-    Invoke-Checked 'self-check of the unzipped exe' $packedExe @('--headless', '--', '--self-check') 'SELF-CHECK OK'
+    # 4. Verify the build exactly as players get it: unzip into an empty folder, compare every file,
+    #    then self-check from there with that folder as the working directory.
+    [System.IO.Compression.ZipFile]::ExtractToDirectory($zip, $check, [System.Text.Encoding]::UTF8)
+    $expected = Get-TreeHashes $export
+    $actual = Get-TreeHashes $check
+    $diff = Compare-Object @($expected.Keys | Sort-Object) @($actual.Keys | Sort-Object)
+    if ($diff) { throw "Zip contents differ from the export folder: $($diff.InputObject -join ', ')" }
+    foreach ($k in $expected.Keys) { if ($expected[$k] -ne $actual[$k]) { throw "Zipped file differs: $k" } }
+    Write-Host "Packaged files: $(@($expected.Keys | Sort-Object) -join ', ')"
+    Invoke-Checked 'self-check of the unzipped exe' (Join-Path $check 'CoreForge.exe') @('--headless', '--', '--self-check') 'SELF-CHECK OK' $check
 
-    # 5. Publish this version's files into dist/ (other versions are kept).
     $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
     $sumsName = "CoreForge-v$Version-SHA256SUMS.txt"
     $sums = Join-Path $work $sumsName
     [System.IO.File]::WriteAllText($sums, "$hash  $zipName`n", [System.Text.UTF8Encoding]::new($false))
+
+    # 5. Swap this version's zip + checksums into dist/ as one unit, under a per-version lock.
     $dist = Join-Path $project 'dist'
     New-Item -ItemType Directory -Path $dist -Force | Out-Null
-    Move-Item -LiteralPath $zip -Destination (Join-Path $dist $zipName) -Force
-    Move-Item -LiteralPath $sums -Destination (Join-Path $dist $sumsName) -Force
+    $lock = [System.IO.File]::Open((Join-Path $dist ".package-v$Version.lock"), 'OpenOrCreate', 'ReadWrite', 'None')
+    try {
+        $pairs = @(@{ New = $zip; Final = (Join-Path $dist $zipName) }, @{ New = $sums; Final = (Join-Path $dist $sumsName) })
+        $backups = @()   # old files moved aside
+        $placed = @()    # new files already moved into dist/
+        try {
+            foreach ($p in $pairs) {   # move old files aside first (fails early if one is locked)
+                if (Test-Path -LiteralPath $p.Final) {
+                    $bak = "$($p.Final).bak-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
+                    Move-Item -LiteralPath $p.Final -Destination $bak
+                    $backups += @{ Bak = $bak; Final = $p.Final }
+                }
+            }
+            foreach ($p in $pairs) {
+                Move-Item -LiteralPath $p.New -Destination $p.Final
+                $placed += $p.Final
+            }
+        }
+        catch {
+            # Roll back as a unit: drop whatever new files made it in, then put the old ones back.
+            foreach ($f in $placed) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue }
+            foreach ($b in $backups) { Move-Item -LiteralPath $b.Bak -Destination $b.Final -Force }
+            throw "Could not publish into dist/ (previous files restored): $_"
+        }
+        foreach ($b in $backups) { Remove-Item -LiteralPath $b.Bak -Force }
+    }
+    finally {
+        $lock.Dispose()
+        Remove-Item -LiteralPath (Join-Path $dist ".package-v$Version.lock") -Force -ErrorAction SilentlyContinue
+    }
     Write-Host "PACKAGED: $(Join-Path $dist $zipName)"
     Write-Host "SHA256:   $hash"
 }
