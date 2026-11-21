@@ -1,13 +1,22 @@
 # CoreForge 核心熔爐
 
+[English](README.en.md) | **繁體中文**
+
 2D 自動化工廠 + 塔防遊戲，用 Godot 4.7（GDScript）製作的期末專題。
 挖礦、鋪輸送帶、加工合金、建造砲塔，守住核心撐過 10 波蟲群。
 
 ![遊戲畫面](docs/screenshot.png)
 
 驗收條件見 [docs/acceptance.md](docs/acceptance.md)。
+想參與開發，請先看[協作指南](CONTRIBUTING.md)。
 
-## 執行
+## 下載
+
+Windows 版在 [Releases](https://github.com/leto0309/coreforge/releases) 頁面。
+把 `CoreForge-v<版本>-windows-x64.zip` 解壓，雙擊 `CoreForge.exe` 就能玩，不需要安裝 Godot。
+執行檔沒有程式碼簽章，第一次執行時 Windows SmartScreen 可能會跳出警告，請按「其他資訊」→「仍要執行」。
+
+## 從原始碼執行
 
 1. 安裝 Godot 4.7（`winget install GodotEngine.GodotEngine` 或從 godotengine.org 下載）。
 2. 開啟 Godot → 匯入 → 選這個資料夾的 `project.godot` → 按 F5 執行。
@@ -18,7 +27,7 @@
 pwsh scripts/test.ps1
 ```
 
-測試會依序執行：匯入專案 → 模擬層規則測試（`tests/test_world.gd`）→ 輸入手勢測試（`tests/test_input.gd`）→ 主場景煙霧測試（`tests/smoke.gd`，會驗證產線真的有進貨、開波真的有出怪）。
+測試會依序執行：匯入專案 → 模擬層規則測試（`tests/test_world.gd`）→ 輸入手勢測試（`tests/test_input.gd`）→ 主場景煙霧測試（`tests/smoke.gd`，會驗證產線真的有進貨、開波真的有出怪）→ 發行版自檢模式。
 任何腳本錯誤或逾時都會讓測試失敗。
 
 ## 匯出 Windows 執行檔
@@ -92,6 +101,8 @@ scripts/hud.gd      介面：資源列、工具列、說明、標題與結束畫
 tests/test_world.gd 模擬層自動測試（headless）
 tests/test_input.gd 輸入手勢測試（拖曳放置、拖曳拆除、取消）
 tests/smoke.gd      主場景煙霧測試，也可輸出截圖
+scripts/test.ps1    執行全部測試
+scripts/package.ps1 打包發行版 zip（見「匯出 Windows 執行檔」）
 ```
 
 技術重點：
@@ -113,7 +124,7 @@ MVP 已經可以完整遊玩，剩下的時間可以這樣安排：
 | 第 1–2 天 | 讀懂 `world.gd` 與 `game.gd`，實際玩幾場 |
 | 第 3–5 天 | 調整 `defs.json` 平衡；加 1～2 個延伸功能（見下方） |
 | 第 6–8 天 | 音效（Godot 的 `AudioStreamPlayer`）、畫面細節、新手提示 |
-| 第 9–10 天 | 匯出 Windows 執行檔：編輯器 → 專案 → 匯出，第一次要下載匯出範本 |
+| 第 9–10 天 | 用 `scripts/package.ps1` 打包 Windows 發行版 |
 | 第 11–14 天 | 錄 demo 影片、寫報告、準備簡報 |
 
 延伸功能建議（由易到難）：
