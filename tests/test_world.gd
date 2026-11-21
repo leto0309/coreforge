@@ -1,0 +1,261 @@
+extends SceneTree
+## 模擬層自動測試：godot --headless --path . -s res://tests/test_world.gd
+
+const World = preload("res://scripts/world.gd")
+const Defs = preload("res://scripts/defs.gd")
+
+var defs: Dictionary
+var checks := 0
+var failures := 0
+
+
+func _initialize() -> void:
+	defs = Defs.load_defs()
+	var tests := [
+		"test_map_generation",
+		"test_placement_rules",
+		"test_drill_conveyor_to_core",
+		"test_conveyor_backflow_and_spacing",
+		"test_smelter",
+		"test_router_distribution",
+		"test_flow_field_detour",
+		"test_enemy_attacks_blocking_wall",
+		"test_enemy_damages_core_and_defeat",
+		"test_turret_needs_ammo",
+		"test_cannon_splash",
+		"test_waves_and_victory",
+	]
+	for t in tests:
+		var before := failures
+		call(t)
+		print(("PASS  " if failures == before else "FAIL  ") + t)
+	print("%d checks, %d failures" % [checks, failures])
+	quit(1 if failures > 0 else 0)
+
+
+func check(cond: bool, msg: String) -> void:
+	checks += 1
+	if not cond:
+		failures += 1
+		printerr("    ✗ " + msg)
+
+
+## 20×12 的空白地圖，核心在 (15..17, 5..7)。
+func blank_world() -> World:
+	var wd := World.new(defs, 20, 12, 1, false)
+	wd.place_core(Vector2i(15, 5))
+	wd.recompute_flow()
+	wd.wave_timer = 1.0e6   # 測試中不自動出怪
+	return wd
+
+
+func run(wd: World, seconds: float) -> void:
+	for i in int(seconds / World.TICK):
+		wd.step()
+
+
+func test_map_generation() -> void:
+	var a := World.new(defs)
+	var b := World.new(defs)
+	check(a.core != null, "核心存在")
+	check(a.terrain == b.terrain, "同一個種子產生相同地圖")
+	check(a.spawns.size() == 3, "三個出生點")
+	for s in a.spawns:
+		check(a.flow_at(s) < World.INF, "出生點 %s 可以走到核心" % s)
+	var copper := 0
+	var coal := 0
+	for t in a.terrain:
+		copper += int(t == World.T_COPPER)
+		coal += int(t == World.T_COAL)
+	check(copper > 20 and coal > 10, "地圖有銅礦與煤礦 (%d, %d)" % [copper, coal])
+
+
+func test_placement_rules() -> void:
+	var wd := blank_world()
+	wd.set_terrain(Vector2i(2, 2), World.T_ROCK)
+	wd.set_terrain(Vector2i(3, 3), World.T_COPPER)
+	check(wd.can_place("wall", Vector2i(2, 2)) == "岩石上無法建造", "岩石拒絕")
+	check(wd.can_place("drill", Vector2i(4, 4)) == "鑽頭必須放在礦脈上", "鑽頭不在礦上拒絕")
+	check(wd.can_place("wall", Vector2i(-1, 0)) == "超出地圖", "超出地圖拒絕")
+	check(wd.can_place("core", Vector2i(4, 4)) == "無法建造", "核心不能由玩家建造")
+	var copper0: int = wd.resources.copper
+	check(wd.place("drill", Vector2i(3, 3)), "鑽頭放在礦上成功")
+	check(wd.resources.copper == copper0 - 10, "扣除鑽頭費用")
+	check(wd.can_place("wall", Vector2i(3, 3)) == "這格已有建築", "已占用拒絕")
+	check(wd.demolish(Vector2i(3, 3)), "可以拆除")
+	check(wd.resources.copper == copper0, "拆除全額退費")
+	check(not wd.demolish(Vector2i(16, 6)), "核心不能拆")
+	wd.resources.copper = 0
+	check(wd.can_place("wall", Vector2i(5, 5)) == "資源不足", "資源不足拒絕")
+	wd.resources.copper = 5
+	check(wd.place("conveyor", Vector2i(5, 5), 0), "放置輸送帶")
+	var copper1: int = wd.resources.copper
+	check(wd.place("conveyor", Vector2i(5, 5), 2), "對輸送帶再放輸送帶 = 改方向")
+	check(wd.building_at(Vector2i(5, 5)).rot == 2 and wd.resources.copper == copper1, "改方向免費")
+
+
+func test_drill_conveyor_to_core() -> void:
+	var wd := blank_world()
+	wd.set_terrain(Vector2i(5, 6), World.T_COPPER)
+	check(wd.place("drill", Vector2i(5, 6)), "放鑽頭")
+	for x in range(6, 15):
+		check(wd.place("conveyor", Vector2i(x, 6), 0), "放輸送帶 %d" % x)
+	var before: int = wd.resources.copper
+	run(wd, 30.0)
+	var gained: int = wd.resources.copper - before
+	check(gained >= 15, "30 秒內銅送進核心 (+%d)" % gained)
+
+
+func test_conveyor_backflow_and_spacing() -> void:
+	var wd := blank_world()
+	wd.place("conveyor", Vector2i(5, 5), 0)
+	var b := wd.building_at(Vector2i(5, 5))
+	check(not wd.offer(b, "copper", Vector2i(6, 5)), "不接受從前方來的物品")
+	check(wd.offer(b, "copper", Vector2i(4, 5)), "接受從後方來的物品")
+	check(not wd.offer(b, "copper", Vector2i(4, 5)), "入口太擠時拒絕（間距）")
+	for i in 60:
+		wd.offer(b, "copper", Vector2i(4, 5))
+		wd.step()
+	check(b.items.size() == World.CONVEYOR_CAP, "前方被擋住時塞滿到上限 (%d)" % b.items.size())
+	for i in range(1, b.items.size()):
+		check(b.items[i - 1].p - b.items[i].p >= World.CONVEYOR_SPACING - 0.001, "物品不重疊")
+
+
+func test_smelter() -> void:
+	var wd := blank_world()
+	check(wd.place("smelter", Vector2i(14, 6)), "熔爐放在核心旁")
+	var s := wd.building_at(Vector2i(14, 6))
+	for i in 3:
+		check(wd.offer(s, "copper", Vector2i(13, 6)), "熔爐收銅")
+	check(not wd.offer(s, "ingot", Vector2i(13, 6)), "熔爐不收合金")
+	run(wd, 5.0)
+	check(wd.resources.ingot == 0, "只有銅時不產出")
+	for i in 3:
+		wd.offer(s, "coal", Vector2i(13, 6))
+	run(wd, 8.0)
+	check(wd.resources.ingot == 3, "3 銅 + 3 煤 → 3 合金送進核心 (%d)" % wd.resources.ingot)
+
+
+func test_router_distribution() -> void:
+	var wd := blank_world()
+	wd.place("conveyor", Vector2i(4, 5), 0)   # 來源，指向分流器
+	wd.place("router", Vector2i(5, 5))
+	wd.place("conveyor", Vector2i(6, 5), 0)
+	wd.place("conveyor", Vector2i(5, 6), 1)
+	wd.place("conveyor", Vector2i(5, 4), 3)
+	var src := wd.building_at(Vector2i(4, 5))
+	for i in 240:
+		wd.offer(src, "copper", Vector2i(3, 5))
+		wd.step()
+	for c in [Vector2i(6, 5), Vector2i(5, 6), Vector2i(5, 4)]:
+		check(wd.building_at(c).items.size() > 0, "分流器有送到 %s" % c)
+
+
+func test_flow_field_detour() -> void:
+	var wd := blank_world()
+	var open_cost := wd.flow_at(Vector2i(0, 6))
+	check(open_cost < World.INF, "空地可以走到核心")
+	wd.resources.copper = 10000
+	for y in range(0, 12):
+		if y != 2:
+			wd.place("wall", Vector2i(10, y))
+	wd.recompute_flow()
+	var gap_cost := wd.flow_at(Vector2i(0, 6))
+	check(gap_cost > open_cost and gap_cost < open_cost + World.BUILDING_PATH_COST, "有缺口時繞路 (%.0f→%.0f)" % [open_cost, gap_cost])
+	wd.place("wall", Vector2i(10, 2))
+	wd.step()   # step 會因 flow_dirty 自動重算
+	var blocked_cost := wd.flow_at(Vector2i(0, 6))
+	check(blocked_cost < World.INF and blocked_cost >= open_cost + World.BUILDING_PATH_COST - 1.0, "完全封死時改為穿牆路徑 (%.0f)" % blocked_cost)
+
+
+func test_enemy_attacks_blocking_wall() -> void:
+	var wd := blank_world()
+	wd.resources.copper = 10000
+	for y in range(0, 12):
+		wd.place("wall", Vector2i(10, y))
+	var e := wd.spawn_enemy("crawler", Vector2(8.5, 6.5))
+	run(wd, 6.0)
+	var damaged := false
+	for y in range(0, 12):
+		var b := wd.building_at(Vector2i(10, y))
+		if b == null or b.hp < b.max_hp:
+			damaged = true
+	check(damaged, "被擋住的敵人會攻擊牆")
+	check(e.pos.x < 10.0, "敵人沒有穿牆")
+
+
+func test_enemy_damages_core_and_defeat() -> void:
+	var wd := blank_world()
+	wd.spawn_enemy("brute", Vector2(13.5, 6.5))
+	run(wd, 3.0)
+	check(wd.core.hp < wd.core.max_hp, "敵人攻擊核心")
+	wd.core.hp = 1.0
+	run(wd, 1.0)
+	check(wd.state == "lost", "核心歸零即失敗")
+	var t := wd.time
+	wd.step()
+	check(wd.time == t, "失敗後模擬停止")
+	check(wd.can_place("wall", Vector2i(2, 2)) == "遊戲已結束", "失敗後不能建造")
+
+
+func test_turret_needs_ammo() -> void:
+	var wd := blank_world()
+	wd.place("turret", Vector2i(5, 6))
+	var t := wd.building_at(Vector2i(5, 6))
+	var e := wd.spawn_enemy("crawler", Vector2(8.5, 6.5))
+	e.speed = 0.0
+	var far := wd.spawn_enemy("crawler", Vector2(5.5, 0.5) + Vector2(-5.0, 0))
+	far.speed = 0.0
+	run(wd, 1.0)
+	check(e.hp == e.max_hp, "沒有彈藥不開火")
+	check(not wd.offer(t, "coal", Vector2i(4, 6)), "機槍塔不收煤")
+	check(wd.offer(t, "copper", Vector2i(4, 6)) and t.ammo == 3, "1 銅 = 3 發")
+	run(wd, 0.5)
+	check(e.hp < e.max_hp, "有彈藥後射擊射程內的敵人")
+	check(far.hp == far.max_hp, "不打射程外的敵人")
+	for i in 5:
+		wd.offer(t, "copper", Vector2i(4, 6))
+	run(wd, 3.0)
+	check(not wd.enemies.has(e) and wd.kills == 1, "敵人被擊殺並計數")
+
+
+func test_cannon_splash() -> void:
+	var wd := blank_world()
+	wd.resources.ingot = 100
+	check(wd.place("cannon", Vector2i(5, 6)), "放置加農砲（需要合金）")
+	var c := wd.building_at(Vector2i(5, 6))
+	check(not wd.offer(c, "copper", Vector2i(4, 6)), "加農砲不收銅")
+	check(wd.offer(c, "ingot", Vector2i(4, 6)), "加農砲收合金")
+	var a := wd.spawn_enemy("brute", Vector2(10.5, 6.5))
+	var b := wd.spawn_enemy("brute", Vector2(11.0, 7.0))
+	a.speed = 0.0
+	b.speed = 0.0
+	wd.step()
+	check(a.hp < a.max_hp and b.hp < b.max_hp, "範圍傷害同時打到兩隻")
+
+
+func test_waves_and_victory() -> void:
+	var wd := blank_world()
+	wd.spawns = [Vector2i(1, 6)]
+	wd.max_wave = 2
+	wd.wave_timer = 0.5
+	run(wd, 1.0)
+	check(wd.wave == 1, "倒數結束開始第 1 波")
+	run(wd, 10.0)
+	check(wd.spawn_queue.is_empty() and wd.enemies.size() == 5, "第 1 波出生 5 隻 (%d)" % wd.enemies.size())
+	var copper0: int = wd.resources.copper
+	for e in wd.enemies:
+		e.hp = 0.0
+	wd.step()
+	check(wd.kills == 5 and wd.resources.copper == copper0 + 10, "擊殺給予銅獎勵")
+	wd.start_next_wave()
+	check(wd.wave == 2, "可以提前開始下一波")
+	wd.start_next_wave()
+	check(wd.wave == 2, "不超過最大波數")
+	run(wd, 10.0)
+	check(wd.state == "playing", "敵人還在時不算勝利")
+	for e in wd.enemies:
+		e.hp = 0.0
+	wd.step()
+	wd.step()
+	check(wd.state == "won", "最後一波清空即勝利")
