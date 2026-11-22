@@ -218,7 +218,13 @@ func flash(text: String) -> void:
 
 func try_place(c: Vector2i) -> bool:
 	var existing := world.building_at(c)
-	if selected == "conveyor" and existing != null and existing.type == "conveyor":
+	if selected == "router" and existing != null and existing.type == "conveyor":
+		world.demolish(c)
+		return world.place("router", c, rot)
+	elif selected == "conveyor" and existing != null and existing.type == "router":
+		world.demolish(c)
+		return world.place("conveyor", c, rot)
+	elif selected == "conveyor" and existing != null and existing.type == "conveyor":
 		return world.place("conveyor", c, rot)
 	var reason := world.can_place(selected, c)
 	if reason != "":

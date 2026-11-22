@@ -254,6 +254,10 @@ func can_place(type: String, c: Vector2i) -> String:
 		return "Outside the map"
 	if get_terrain(c) == T_ROCK:
 		return "Cannot build on rock"
+	if building_at(c)!=null and building_at(c).type == "conveyor" and type == "router":
+		return ""
+	if building_at(c)!=null and building_at(c).type == "router" and type == "conveyor":
+		return ""
 	if building_at(c) != null:
 		return "This tile is already occupied"
 	if type == "drill" and not ORE_ITEM.has(get_terrain(c)):
