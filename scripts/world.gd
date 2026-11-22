@@ -83,7 +83,8 @@ var resources: Dictionary = {}
 var enemies: Array = []
 var projectiles: Array = []      ## 敵人子彈 [{pos, from, tid, dmg, kind}]，給畫面繪製
 var effects: Array = []          ## 給畫面用的短暫特效
-var flow: PackedFloat32Array     ## Flow Field：每格到核心的路徑成本
+var flow: PackedFloat32Array     ## Flow Field：每格到核心的路徑成本（建築可打穿）
+var flow_open: PackedFloat32Array ## Flow Field：建築當牆壁；有值代表走得到核心而不必破牆
 var flow_dirty := true
 var spawns: Array[Vector2i] = []
 var wave := 0
@@ -111,6 +112,8 @@ func _init(p_defs: Dictionary, width: int = 48, height: int = 32, map_seed: int 
 	cell_bld.fill(0)
 	flow.resize(w * h)
 	flow.fill(INF)
+	flow_open.resize(w * h)
+	flow_open.fill(INF)
 	for item in defs.items:
 		resources[item] = 0
 	for item in rules.start_resources:
@@ -499,19 +502,29 @@ func nearest_enemy(from: Vector2, max_range: float) -> Enemy:
 
 # ---------------------------------------------------------------- Flow Field
 
-func _cell_cost(c: Vector2i) -> float:
+## through_buildings = true：建築可以「打穿」，成本 BUILDING_PATH_COST；
+## false：建築視為牆壁（核心除外），用來找出不必開火就能走到核心的缺口。
+func _cell_cost(c: Vector2i, through_buildings: bool = true) -> float:
 	if get_terrain(c) == T_ROCK:
 		return INF
 	var b := building_at(c)
 	if b != null and b != core:
-		return BUILDING_PATH_COST
+		return BUILDING_PATH_COST if through_buildings else INF
 	return 1.0
 
 
-## Dijkstra：從核心往外擴散，算出每格走到核心的最小成本。
+## 兩張 Flow Field：
+##   flow      建築可打穿（成本 14），沒有缺口時敵人照它走並開火破牆
+##   flow_open 建築當牆壁，只要有缺口就會有值，敵人繞過去不停下
 func recompute_flow() -> void:
-	flow.fill(INF)
 	flow_dirty = false
+	_dijkstra(flow, true)
+	_dijkstra(flow_open, false)
+
+
+## Dijkstra：從核心往外擴散，算出每格走到核心的最小成本。
+func _dijkstra(field: PackedFloat32Array, through_buildings: bool) -> void:
+	field.fill(INF)
 	if core == null:
 		return
 	var heap_p: Array[float] = []
@@ -519,31 +532,48 @@ func recompute_flow() -> void:
 	for y in core.size:
 		for x in core.size:
 			var i := idx(core.pos + Vector2i(x, y))
-			flow[i] = 0.0
+			field[i] = 0.0
 			_heap_push(heap_p, heap_i, 0.0, i)
 	while not heap_i.is_empty():
 		var top := _heap_pop(heap_p, heap_i)
 		var d: float = top[0]
 		var ci: int = top[1]
-		if d > flow[ci]:
+		if d > field[ci]:
 			continue
 		var c := Vector2i(ci % w, ci / w)
 		for dir in DIRS:
 			var n := c + dir
 			if not in_bounds(n):
 				continue
-			var cost := _cell_cost(n)
+			var cost := _cell_cost(n, through_buildings)
 			if cost >= INF:
 				continue
 			var nd := d + cost
 			var ni := idx(n)
-			if nd < flow[ni]:
-				flow[ni] = nd
+			if nd < field[ni]:
+				field[ni] = nd
 				_heap_push(heap_p, heap_i, nd, ni)
 
 
 func flow_at(c: Vector2i) -> float:
 	return flow[idx(c)] if in_bounds(c) else INF
+
+
+func flow_open_at(c: Vector2i) -> float:
+	return flow_open[idx(c)] if in_bounds(c) else INF
+
+
+## 在 field 上挑出周圍四格中成本最低的格子（都沒有更低就回傳原格）。
+func _best_neighbor(cell: Vector2i, field_at: Callable) -> Vector2i:
+	var best := cell
+	var best_v: float = field_at.call(cell)
+	for dir in DIRS:
+		var n := cell + dir
+		var v: float = field_at.call(n)
+		if v < best_v:
+			best_v = v
+			best = n
+	return best
 
 
 func _heap_push(hp: Array[float], hi: Array[int], p: float, i: int) -> void:
@@ -605,7 +635,7 @@ func spawn_enemy(type: String, pos: Vector2, hp_scale: float = 1.0) -> Enemy:
 	e.dps = float(d.dps)
 	e.radius = float(d.radius)
 	e.reward = int(d.reward)
-	e.attack_range = float(d.get("range", ENEMY_DEFAULT_RANGE)+randf_range(-0.5,0.5))
+	e.attack_range = float(d.get("range", ENEMY_DEFAULT_RANGE)+rng.randf_range(-0.5,0.5))
 	e.reload = maxf(float(d.get("reload", ENEMY_DEFAULT_RELOAD)), TICK)
 	e.shot_damage = float(d.get("damage", e.dps * e.reload))
 	e.offset = Vector2(rng.randf_range(-0.22, 0.22), rng.randf_range(-0.22, 0.22))
@@ -621,19 +651,23 @@ func _update_enemy(e: Enemy, dt: float) -> void:
 	if here != null:
 		_enemy_shoot(e, here)
 		return
-	# 射程內有建築：停下來開火，打掉之後才繼續往核心走
+	# 有缺口（不必破牆就走得到核心）：繞過去，不停下；射程內有建築就順便開火
+	if flow_open_at(cell) < INF:
+		var passing := nearest_building(e.pos, e.attack_range)
+		if passing != null:
+			_enemy_shoot(e, passing)
+		var next := _best_neighbor(cell, flow_open_at)
+		if next == cell:
+			_move_toward(e, Vector2(cell) + Vector2(0.5, 0.5), dt)
+		else:
+			_move_toward(e, Vector2(next) + Vector2(0.5, 0.5) + e.offset, dt)
+		return
+	# 沒有缺口（被牆擋住）：射程內有建築就停下來開火，打穿之後才繼續走
 	var in_range := nearest_building(e.pos, e.attack_range)
 	if in_range != null:
 		_enemy_shoot(e, in_range)
 		return
-	var best := cell
-	var best_v := flow_at(cell)
-	for dir in DIRS:
-		var n := cell + dir
-		var v := flow_at(n)
-		if v < best_v:
-			best_v = v
-			best = n
+	var best := _best_neighbor(cell, flow_at)
 	if best == cell:
 		_move_toward(e, Vector2(cell) + Vector2(0.5, 0.5), dt)
 		return

@@ -637,6 +637,14 @@ func _draw_effects() -> void:
 				draw_circle(fx.a * TS, fx.r * TS * (1.2 - a * 0.2), Color(0.6, 0.9, 1, a * 0.35))
 			"boom":
 				draw_arc(fx.a * TS, TS * (0.2 + (1.0 - a) * 0.6), 0, TAU, 20, Color(1, 0.6, 0.3, a), 3.0)
+			"muzzle":
+				# 敵人開火：一團很快縮小的亮點
+				draw_circle(fx.a * TS, TS * 0.28 * a + 2.0, Color(1, 0.9, 0.5, a))
+			"hit":
+				# 子彈命中建築：向外擴散的橘色圓環加一點亮光
+				var r := TS * (0.12 + (1.0 - a) * 0.38)
+				draw_circle(fx.a * TS, r, Color(1, 0.7, 0.3, a * 0.35))
+				draw_arc(fx.a * TS, r, 0, TAU, 16, Color(1, 0.6, 0.3, a), 2.0)
 
 
 func _draw_ghost() -> void:
@@ -673,4 +681,3 @@ func _draw_projectile()->void:
 		draw_line(tail, head, color, 3.0 if big else 2.0)
 		draw_circle(head, 3.5 if big else 2.5, color)
 	pass
-	
