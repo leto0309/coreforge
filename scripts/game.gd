@@ -48,7 +48,7 @@ func _ready() -> void:
 	defs = Defs.load_defs()
 	var problem := Defs.validate(defs)
 	if problem != "":
-		_show_fatal("無法啟動：%s\n請檢查 %s" % [problem, Defs.DEFS_PATH])
+		_show_fatal(startup_error_text(problem))
 		return
 	for item in defs.items:
 		item_colors[item] = Color(defs.items[item].color)
@@ -60,15 +60,51 @@ func _ready() -> void:
 	add_child(hud)
 	new_game()
 	if world.error != "":
-		_show_fatal("無法建立地圖：%s
-請檢查 %s" % [world.error, Defs.DEFS_PATH])
+		_show_fatal(map_error_text(world.error))
 		return
 	hud.setup(self)
+	if _self_check_requested():
+		_run_self_check()
 
 
-## 定義檔有問題：停止所有更新與輸入，只顯示錯誤訊息。
+## 發行版自檢：CoreForge.exe --headless -- --self-check
+## 經正式流程載入並驗證定義檔、建立地圖、跑 10 秒模擬；成功印出 SELF-CHECK OK 並以 0 結束。
+func _self_check_requested() -> bool:
+	return OS.get_cmdline_user_args().has("--self-check")
+
+
+func _run_self_check() -> void:
+	var steps := 300
+	var t0 := world.time
+	for i in steps:
+		world.step(World.TICK)
+	var advanced := absf(world.time - t0 - steps * World.TICK) < 1.0e-6
+	if not advanced:
+		printerr("SELF-CHECK FAILED: simulation did not advance (%.3f s)" % (world.time - t0))
+	var ok := advanced and world.error == "" and world.core != null and world.state == "playing" and not world.spawns.is_empty()
+	if ok:
+		print("SELF-CHECK OK buildings=%d items=%d spawns=%d" % [defs.buildings.size(), defs.items.size(), world.spawns.size()])
+	else:
+		printerr("SELF-CHECK FAILED: world state is invalid")
+	get_tree().quit(0 if ok else 1)
+
+
+## Startup error texts (English; the smoke test checks them).
+static func startup_error_text(problem: String) -> String:
+	return "Cannot start: %s\nPlease check %s" % [problem, Defs.DEFS_PATH]
+
+
+static func map_error_text(error: String) -> String:
+	return "Cannot create the map: %s\nPlease check %s" % [error, Defs.DEFS_PATH]
+
+
+## 定義檔有問題：停止所有更新與輸入，只顯示錯誤訊息（自檢模式下以非零碼結束）。
 func _show_fatal(text: String) -> void:
 	push_error(text)
+	if _self_check_requested():
+		printerr("SELF-CHECK FAILED: " + text)
+		get_tree().quit(1)
+		return
 	set_process(false)
 	set_process_unhandled_input(false)
 	var layer := CanvasLayer.new()
@@ -404,25 +440,25 @@ func hover_text() -> String:
 	var b := world.building_at(hover)
 	if b != null:
 		var d: Dictionary = defs.buildings[b.type]
-		var s := "%s  耐久 %d/%d" % [d.name, ceili(b.hp), int(b.max_hp)]
+		var s := "%s  HP %d/%d" % [d.name, ceili(b.hp), int(b.max_hp)]
 		match b.type:
 			"turret", "cannon":
-				s += "  彈藥 %d" % b.ammo
+				s += "  Ammo %d" % b.ammo
 			"smelter":
-				s += "  銅 %d  煤 %d  產出 %d" % [b.inv.get("copper", 0), b.inv.get("coal", 0), b.out.size()]
+				s += "  Copper %d  Coal %d  Output %d" % [b.inv.get("copper", 0), b.inv.get("coal", 0), b.out.size()]
 			"drill":
 				var item: String = World.ORE_ITEM.get(world.get_terrain(b.pos), "")
-				s += "  開採 %s" % (defs.items[item].name if item != "" else "無")
+				s += "  Mining %s" % (defs.items[item].name if item != "" else "nothing")
 			"conveyor":
-				s += "  物品 %d" % b.items.size()
+				s += "  Items %d" % b.items.size()
 		return s + "  — " + d.desc
 	var t := world.get_terrain(hover)
 	if t == World.T_ROCK:
-		return "岩石：無法建造，敵人也無法通過"
+		return "Rock: you cannot build here, and enemies cannot pass"
 	if t == World.T_COPPER:
-		return "銅礦：放鑽頭開採"
+		return "Copper ore: place a drill to mine it"
 	if t == World.T_COAL:
-		return "煤礦：放鑽頭開採"
+		return "Coal ore: place a drill to mine it"
 	return ""
 
 

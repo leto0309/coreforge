@@ -1,0 +1,135 @@
+# CoreForge
+
+**English** | [繁體中文](README.md)
+
+A 2D factory-automation + tower-defense game, built with Godot 4.7 (GDScript) as a final project.
+Mine ore, lay conveyor belts, smelt alloy, build turrets, and protect your core through 10 waves of bugs.
+
+![Gameplay](docs/screenshot.png)
+
+The acceptance criteria are in [docs/acceptance.md](docs/acceptance.md) (Chinese).
+Want to help? Read the [contributing guide](CONTRIBUTING.en.md).
+
+The game's interface is in English: the course requires the final project's slides, video and demo to be presented in English.
+
+## Download
+
+The Windows build is on the [Releases](https://github.com/leto0309/coreforge/releases) page.
+Unzip `CoreForge-v<version>-windows-x64.zip` and double-click `CoreForge.exe`; Godot does not need to be installed.
+The exe is not code-signed, so Windows SmartScreen may warn you the first time: click **More info → Run anyway**.
+
+## Run from source
+
+1. Install Godot 4.7 (`winget install GodotEngine.GodotEngine`, or download it from godotengine.org).
+2. Open Godot → **Import** → pick `project.godot` in this folder → press **F5**.
+
+Automated tests (requires PowerShell 7.2 or later):
+
+```powershell
+pwsh scripts/test.ps1
+```
+
+The tests run in this order: import the project → simulation rule tests (`tests/test_world.gd`) → input gesture tests (`tests/test_input.gd`) → main-scene smoke test (`tests/smoke.gd`, which checks that a production line really delivers ore and that a wave really spawns enemies) → release self-check mode.
+Any script error or timeout fails the run.
+
+## Export a Windows build
+
+You need export templates that match the editor version. In the Godot editor, choose **Editor → Manage Export Templates → Download and Install**.
+Or install them by hand: the official `Godot_v4.7.2-stable_export_templates.tpz` is a zip file that contains a `templates` folder.
+Extract **the files inside that folder** (not the folder itself) into `%APPDATA%\Godot\export_templates\4.7.2.stable\`.
+When you're done, `%APPDATA%\Godot\export_templates\4.7.2.stable\windows_release_x86_64.exe` and `version.txt` should exist.
+
+```powershell
+pwsh scripts/package.ps1 -Version 0.1.0
+```
+
+The script does the following, in order:
+1. Runs every test and stops if any of them fails.
+2. Uses `export_presets.cfg` to export `CoreForge.exe` into a temporary per-run folder, `build/run-*` (deleted at the end). Resources are embedded in the exe, so it is a single file; `tests/` is not included.
+3. Zips everything the export produced together with `README.txt` (player notes), unzips it into an empty folder, and starts the unzipped exe with `--self-check`.
+   This runs the real startup path: it loads and validates the definitions file, builds the map, and simulates 10 seconds. It passes only if it prints `SELF-CHECK OK`.
+4. Only after all of that passes, it places `CoreForge-v<version>-windows-x64.zip` and `CoreForge-v<version>-SHA256SUMS.txt` in `dist/`.
+   Files for other versions are kept. If anything fails, only the temporary folder from this run is deleted.
+
+To check a release by hand: unzip the zip from `dist/`, open PowerShell in the unzipped folder, and run `.\CoreForge.exe --headless -- --self-check`. It should print `SELF-CHECK OK`.
+
+## Controls
+
+| Key | Action |
+|---|---|
+| WASD / arrow keys / middle-mouse drag | Move the camera |
+| Mouse wheel | Zoom |
+| 1–7 | Select a building (conveyor, drill, router, smelter, turret, cannon, wall) |
+| R (Shift+R) | Rotate |
+| Left click | Place. Hold and drag to place conveyors and walls in a line (conveyors turn to follow the drag and connect automatically when dragged into the core or another building; the drag stops at rock or when you run out of resources) |
+| Right click | Cancel the current selection; with nothing selected, demolish (drag to demolish several) |
+| X | Demolish tool (full refund) |
+| Space / P | Pause |
+| F | Toggle 1x / 2x speed |
+| N | Start the next wave early |
+| G | Show the enemy path field (flow field) |
+| H / F1 | Show or hide the help panel |
+
+## Game mechanics
+
+- **Resources**: a drill placed on copper or coal ore produces ore and pushes it into neighboring buildings. Items that reach the core become usable resources.
+- **Conveyors**: move items in the direction of the arrow, hold at most 3 items per tile, and never accept items from the tile in front of them.
+- **Router**: sends the items it receives to the other three directions in turn.
+- **Smelter**: 1 copper + 1 coal → 1 alloy. Cannons need alloy to build.
+- **Turrets**: the machine-gun turret uses copper as ammo (1 copper = 3 shots); the cannon uses alloy (1 alloy = 4 shots, splash damage). A turret with no ammo flashes a red outline.
+- **Enemies**: spawn from the three red circles on the left edge and follow the flow field to the core. They choose the path with the lowest **total cost**: an empty tile costs 1 and a building tile costs 14. If a gap is nearby they walk around, but if the detour costs more than breaking through, they attack the building in their way.
+- **Win/lose**: survive wave 10 and clear every enemy to win; you lose if the core's HP reaches zero.
+
+All numbers live in [data/defs.json](data/defs.json). Edit that file to rebalance the game; no code changes needed:
+
+- `buildings`: cost, HP, range, fire rate, damage, ammo, smelter recipe
+- `enemies`: HP, speed, damage per second, kill reward
+- `rules`: starting resources, first-wave countdown `first_wave_delay`, time between waves, total waves `max_wave`, spawn interval, HP growth per wave
+- `rules.waves`: enemies per wave. Crawlers = `crawler_base + wave × crawler_per_wave`.
+  Brutes start at wave `brute_start_wave`, with `brute_per_wave` more each wave after that, plus `final_bonus_brutes` extra in the final wave.
+
+The title screen and help panel read these settings. If the definitions file is missing or has bad fields, the game shows an error message instead of crashing.
+
+## Code structure
+
+```
+data/defs.json      Data definitions for buildings, items, enemies and rules (data-driven)
+scripts/defs.gd     Loading and validating definitions, font helper
+scripts/world.gd    Pure simulation: grid map, logistics, flow field, enemies, waves (no rendering)
+scripts/game.gd     Rendering and input: drawing, camera, turning mouse/keyboard into build commands
+scripts/hud.gd      UI: resource bar, toolbar, help, title and end screens
+tests/test_world.gd Simulation tests (headless)
+tests/test_input.gd Input gesture tests (drag placing, drag demolishing, cancelling)
+tests/smoke.gd      Main-scene smoke test; can also save a screenshot
+scripts/test.ps1    Runs every test
+scripts/package.ps1 Builds a release zip (see "Export a Windows build")
+```
+
+Key techniques:
+
+1. **Simulation separated from rendering**: `world.gd` holds only data and rules, so it can be tested without a window; `game.gd` only reads that state to draw it.
+2. **Fixed-step simulation**: `world.step()` runs 30 times per second, independent of the frame rate. 2x speed just runs more steps per frame, so results are consistent and reproducible. At most 8 steps are caught up per frame, so a slow computer makes the game slower instead of freezing it.
+3. **Conveyor model**: items are not nodes, just `{item, p}` data (`p` from 0 to 1 is the progress across the tile). Each tick has two phases: items first move within their tile (keeping a minimum gap), then cross into the next tile, so the result does not depend on build order. All items are drawn in one pass, so large numbers of them stay fast.
+4. **Flow-field pathfinding**: Dijkstra (with a hand-written binary heap) spreads out from the core and computes each tile's cost to reach it. All enemies share this one table, which is recomputed only when buildings change. Building tiles cost 14, so enemies weigh walking around against breaking through.
+5. **Data-driven**: existing buildings, enemies and waves are tuned purely in JSON, and fields and types are validated at startup.
+   A **brand-new kind** of building still needs code: `offer()` (what it accepts), `step()` (what it does each tick) and `ACCEPTORS` (whether conveyors connect to it) in `world.gd`, plus `_draw_building()` (how it looks) in `game.gd`.
+6. **Fixed update order**: buildings update sorted by position (row, then column), logistics before combat. The same layout gives the same result no matter the build order, and two conveyors merging into one take turns.
+
+## Two-week plan
+
+The MVP is fully playable. One way to use the remaining time:
+
+| Days | Work |
+|---|---|
+| 1–2 | Read `world.gd` and `game.gd`, play a few rounds |
+| 3–5 | Rebalance `defs.json`; add one or two extension features (see below) |
+| 6–8 | Sound (Godot's `AudioStreamPlayer`), visual polish, tutorial hints |
+| 9–10 | Build the Windows release with `scripts/package.ps1` |
+| 11–14 | Record a demo video, write the report, prepare the presentation |
+
+Extension ideas (easiest first):
+
+- New enemy type: add an enemy to `defs.json`, then add its spawn rule to `start_next_wave()` in `world.gd`.
+- Save/load: convert `terrain`, `buildings` and `resources` into a Dictionary and write it to a file with `JSON.stringify`.
+- Power: add generators with a power radius; turrets and smelters stop working without power.
+- Tech tree: start with only some buildings unlocked and spend alloy to unlock the rest.

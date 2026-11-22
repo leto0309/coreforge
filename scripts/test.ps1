@@ -43,6 +43,7 @@ function Invoke-GodotStep([string]$Name, [string[]]$GodotArgs) {
     $p.WaitForExit()
     $output = ($outTask.Result + "`n" + $errTask.Result) -split "`r?`n" | Where-Object { $_ -ne '' }
     $output | ForEach-Object { Write-Host $_ }
+    $script:lastOutput = $output
     $errors = $output | Where-Object { $_ -match 'SCRIPT ERROR|Parse Error|ERROR:|Failed to load script|FAILED' }
     if ($timedOut) { throw "$Name timed out after $TimeoutSec s" }
     if ($p.ExitCode -ne 0 -or $errors) { throw "$Name failed (exit $($p.ExitCode))" }
@@ -52,4 +53,6 @@ Invoke-GodotStep 'import' @('--headless', '--path', $project, '--import')
 Invoke-GodotStep 'simulation tests' @('--headless', '--path', $project, '-s', 'res://tests/test_world.gd')
 Invoke-GodotStep 'input tests' @('--headless', '--path', $project, '-s', 'res://tests/test_input.gd')
 Invoke-GodotStep 'main scene smoke test' @('--headless', '--path', $project, '-s', 'res://tests/smoke.gd')
+Invoke-GodotStep 'release self-check mode' @('--headless', '--path', $project, '--', '--self-check')
+if (-not ($script:lastOutput | Where-Object { $_ -match 'SELF-CHECK OK' })) { throw 'self-check did not print SELF-CHECK OK' }
 Write-Host 'ALL TESTS PASSED'

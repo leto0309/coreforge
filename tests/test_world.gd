@@ -96,19 +96,19 @@ func test_placement_rules() -> void:
 	var wd := blank_world()
 	wd.set_terrain(Vector2i(2, 2), World.T_ROCK)
 	wd.set_terrain(Vector2i(3, 3), World.T_COPPER)
-	check(wd.can_place("wall", Vector2i(2, 2)) == "岩石上無法建造", "岩石拒絕")
-	check(wd.can_place("drill", Vector2i(4, 4)) == "鑽頭必須放在礦脈上", "鑽頭不在礦上拒絕")
-	check(wd.can_place("wall", Vector2i(-1, 0)) == "超出地圖", "超出地圖拒絕")
-	check(wd.can_place("core", Vector2i(4, 4)) == "無法建造", "核心不能由玩家建造")
+	check(wd.can_place("wall", Vector2i(2, 2)) == "Cannot build on rock", "岩石拒絕")
+	check(wd.can_place("drill", Vector2i(4, 4)) == "Drills must be placed on ore", "鑽頭不在礦上拒絕")
+	check(wd.can_place("wall", Vector2i(-1, 0)) == "Outside the map", "超出地圖拒絕")
+	check(wd.can_place("core", Vector2i(4, 4)) == "This cannot be built", "核心不能由玩家建造")
 	var copper0: int = wd.resources.copper
 	check(wd.place("drill", Vector2i(3, 3)), "鑽頭放在礦上成功")
 	check(wd.resources.copper == copper0 - 10, "扣除鑽頭費用")
-	check(wd.can_place("wall", Vector2i(3, 3)) == "這格已有建築", "已占用拒絕")
+	check(wd.can_place("wall", Vector2i(3, 3)) == "This tile is already occupied", "已占用拒絕")
 	check(wd.demolish(Vector2i(3, 3)), "可以拆除")
 	check(wd.resources.copper == copper0, "拆除全額退費")
 	check(not wd.demolish(Vector2i(16, 6)), "核心不能拆")
 	wd.resources.copper = 0
-	check(wd.can_place("wall", Vector2i(5, 5)) == "資源不足", "資源不足拒絕")
+	check(wd.can_place("wall", Vector2i(5, 5)) == "Not enough resources", "資源不足拒絕")
 	wd.resources.copper = 5
 	check(wd.place("conveyor", Vector2i(5, 5), 0), "放置輸送帶")
 	var copper1: int = wd.resources.copper
@@ -224,7 +224,7 @@ func test_enemy_damages_core_and_defeat() -> void:
 	var t := wd.time
 	wd.step()
 	check(wd.time == t, "失敗後模擬停止")
-	check(wd.can_place("wall", Vector2i(2, 2)) == "遊戲已結束", "失敗後不能建造")
+	check(wd.can_place("wall", Vector2i(2, 2)) == "The game is over", "失敗後不能建造")
 
 
 func test_turret_needs_ammo() -> void:

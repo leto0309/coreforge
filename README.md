@@ -1,13 +1,24 @@
 # CoreForge 核心熔爐
 
+[English](README.en.md) | **繁體中文**
+
 2D 自動化工廠 + 塔防遊戲，用 Godot 4.7（GDScript）製作的期末專題。
 挖礦、鋪輸送帶、加工合金、建造砲塔，守住核心撐過 10 波蟲群。
 
 ![遊戲畫面](docs/screenshot.png)
 
 驗收條件見 [docs/acceptance.md](docs/acceptance.md)。
+想參與開發，請先看[協作指南](CONTRIBUTING.md)。
 
-## 執行
+遊戲介面是英文：課程規定期末專案的簡報、影片和 Demo 都要用英文呈現。
+
+## 下載
+
+Windows 版在 [Releases](https://github.com/leto0309/coreforge/releases) 頁面。
+把 `CoreForge-v<版本>-windows-x64.zip` 解壓，雙擊 `CoreForge.exe` 就能玩，不需要安裝 Godot。
+執行檔沒有程式碼簽章，第一次執行時 Windows SmartScreen 可能會跳出警告，請按「其他資訊」→「仍要執行」。
+
+## 從原始碼執行
 
 1. 安裝 Godot 4.7（`winget install GodotEngine.GodotEngine` 或從 godotengine.org 下載）。
 2. 開啟 Godot → 匯入 → 選這個資料夾的 `project.godot` → 按 F5 執行。
@@ -18,8 +29,31 @@
 pwsh scripts/test.ps1
 ```
 
-測試會依序執行：匯入專案 → 模擬層規則測試（`tests/test_world.gd`）→ 輸入手勢測試（`tests/test_input.gd`）→ 主場景煙霧測試（`tests/smoke.gd`，會驗證產線真的有進貨、開波真的有出怪）。
+測試會依序執行：匯入專案 → 模擬層規則測試（`tests/test_world.gd`）→ 輸入手勢測試（`tests/test_input.gd`）→ 主場景煙霧測試（`tests/smoke.gd`，會驗證產線真的有進貨、開波真的有出怪）→ 發行版自檢模式。
 任何腳本錯誤或逾時都會讓測試失敗。
+
+## 匯出 Windows 執行檔
+
+需要和編輯器同版本的匯出範本：在 Godot 編輯器選「編輯器 → 管理匯出範本 → 下載並安裝」，
+或手動處理：官方 `Godot_v4.7.2-stable_export_templates.tpz` 是 zip 檔，裡面有一個 `templates` 資料夾，
+要把**資料夾裡的檔案**（不是資料夾本身）解壓到 `%APPDATA%\Godot\export_templates\4.7.2.stable\`。
+裝好後應該看得到 `%APPDATA%\Godot\export_templates\4.7.2.stable\windows_release_x86_64.exe` 和 `version.txt`。
+
+```powershell
+pwsh scripts/package.ps1 -Version 0.1.0
+```
+
+這個腳本會依序執行：
+1. 跑完全部測試，有任何失敗就停止。
+2. 用 `export_presets.cfg` 把 `CoreForge.exe` 匯出到這次專用的暫存資料夾 `build/run-*`（結束時自動刪除）。資源嵌入在 exe 裡，所以只有一個檔案；`tests/` 不會打包進去。
+3. 把匯出的所有檔案和 `README.txt`（英文遊玩說明）壓成 zip，再解壓到一個空資料夾，用 `--self-check` 啟動解壓出來的 exe。
+   這會跑正式的流程：載入並驗證定義檔、建立地圖、跑 10 秒模擬，必須印出 `SELF-CHECK OK` 才算通過。
+4. 全部通過後，才把 `CoreForge-v<版本>-windows-x64.zip` 和 `CoreForge-v<版本>-SHA256SUMS.txt` 放進 `dist/`。
+   其他版本的檔案會保留；中途失敗只會刪除這次建立的暫存資料夾。
+
+想手動檢查發行版：把 `dist/` 裡的 zip 解壓，在解壓出來的資料夾開 PowerShell，執行 `.\CoreForge.exe --headless -- --self-check`，應該會印出 `SELF-CHECK OK`。
+
+執行檔沒有程式碼簽章，第一次執行時 Windows SmartScreen 可能會跳出警告。
 
 ## 操作
 
@@ -69,6 +103,8 @@ scripts/hud.gd      介面：資源列、工具列、說明、標題與結束畫
 tests/test_world.gd 模擬層自動測試（headless）
 tests/test_input.gd 輸入手勢測試（拖曳放置、拖曳拆除、取消）
 tests/smoke.gd      主場景煙霧測試，也可輸出截圖
+scripts/test.ps1    執行全部測試
+scripts/package.ps1 打包發行版 zip（見「匯出 Windows 執行檔」）
 ```
 
 技術重點：
@@ -90,7 +126,7 @@ MVP 已經可以完整遊玩，剩下的時間可以這樣安排：
 | 第 1–2 天 | 讀懂 `world.gd` 與 `game.gd`，實際玩幾場 |
 | 第 3–5 天 | 調整 `defs.json` 平衡；加 1～2 個延伸功能（見下方） |
 | 第 6–8 天 | 音效（Godot 的 `AudioStreamPlayer`）、畫面細節、新手提示 |
-| 第 9–10 天 | 匯出 Windows 執行檔：編輯器 → 專案 → 匯出，第一次要下載匯出範本 |
+| 第 9–10 天 | 用 `scripts/package.ps1` 打包 Windows 發行版 |
 | 第 11–14 天 | 錄 demo 影片、寫報告、準備簡報 |
 
 延伸功能建議（由易到難）：

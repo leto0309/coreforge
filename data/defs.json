@@ -1,33 +1,33 @@
 {
   "items": {
-    "copper": { "name": "銅", "color": "#e08a3c" },
-    "coal": { "name": "煤", "color": "#2e2e33" },
-    "ingot": { "name": "合金", "color": "#8fd8ff" }
+    "copper": { "name": "Copper", "color": "#e08a3c" },
+    "coal": { "name": "Coal", "color": "#2e2e33" },
+    "ingot": { "name": "Alloy", "color": "#8fd8ff" }
   },
   "buildings": {
-    "conveyor": { "name": "輸送帶", "key": 1, "cost": { "copper": 1 }, "hp": 30, "speed": 3.0,
-      "desc": "依箭頭方向搬運物品。拖曳可連續鋪設。" },
-    "drill": { "name": "鑽頭", "key": 2, "cost": { "copper": 10 }, "hp": 60, "time": 1.4,
-      "desc": "放在礦脈上，定時產出礦物並送往相鄰建築。" },
-    "router": { "name": "分流器", "key": 3, "cost": { "copper": 3 }, "hp": 40,
-      "desc": "把收到的物品輪流送往其他方向。" },
-    "smelter": { "name": "熔爐", "key": 4, "cost": { "copper": 30 }, "hp": 120, "time": 2.0,
+    "conveyor": { "name": "Conveyor", "key": 1, "cost": { "copper": 1 }, "hp": 30, "speed": 3.0,
+      "desc": "Moves items in the direction of its arrow. Drag to lay a line." },
+    "drill": { "name": "Drill", "key": 2, "cost": { "copper": 10 }, "hp": 60, "time": 1.4,
+      "desc": "Place on ore. Produces ore and pushes it into neighboring buildings." },
+    "router": { "name": "Router", "key": 3, "cost": { "copper": 3 }, "hp": 40,
+      "desc": "Sends the items it receives to the other directions in turn." },
+    "smelter": { "name": "Smelter", "key": 4, "cost": { "copper": 30 }, "hp": 120, "time": 2.0,
       "input": { "copper": 1, "coal": 1 }, "output": { "ingot": 1 },
-      "desc": "1 銅 + 1 煤 → 1 合金。" },
-    "turret": { "name": "機槍塔", "key": 5, "cost": { "copper": 25 }, "hp": 150,
+      "desc": "1 copper + 1 coal → 1 alloy." },
+    "turret": { "name": "Turret", "key": 5, "cost": { "copper": 25 }, "hp": 150,
       "range": 6.0, "reload": 0.3, "damage": 8, "ammo": { "copper": 3 },
-      "desc": "以銅為彈藥，快速射擊射程內最近的敵人。" },
-    "cannon": { "name": "加農砲", "key": 6, "cost": { "copper": 20, "ingot": 15 }, "hp": 250,
+      "desc": "Uses copper as ammo and rapidly fires at the nearest enemy in range." },
+    "cannon": { "name": "Cannon", "key": 6, "cost": { "copper": 20, "ingot": 15 }, "hp": 250,
       "range": 8.5, "reload": 1.2, "damage": 40, "splash": 1.3, "ammo": { "ingot": 4 },
-      "desc": "以合金為彈藥，造成範圍傷害。" },
-    "wall": { "name": "牆", "key": 7, "cost": { "copper": 6 }, "hp": 400,
-      "desc": "高耐久度，用來阻擋敵人。" },
-    "core": { "name": "核心", "size": 3, "hp": 1500, "buildable": false,
-      "desc": "存放所有資源。被摧毀就輸了。" }
+      "desc": "Uses alloy as ammo and deals splash damage." },
+    "wall": { "name": "Wall", "key": 7, "cost": { "copper": 6 }, "hp": 400,
+      "desc": "High HP. Use it to block enemies." },
+    "core": { "name": "Core", "size": 3, "hp": 1500, "buildable": false,
+      "desc": "Stores all resources. If it is destroyed, you lose." }
   },
   "enemies": {
-    "crawler": { "name": "爬蟲", "hp": 30, "speed": 1.6, "dps": 10, "radius": 0.28, "reward": 2, "color": "#ff5a5a" },
-    "brute": { "name": "甲蟲", "hp": 140, "speed": 0.9, "dps": 30, "radius": 0.4, "reward": 8, "color": "#b768ff" }
+    "crawler": { "name": "Crawler", "hp": 30, "speed": 1.6, "dps": 10, "radius": 0.28, "reward": 2, "color": "#ff5a5a" },
+    "brute": { "name": "Brute", "hp": 140, "speed": 0.9, "dps": 30, "radius": 0.4, "reward": 8, "color": "#b768ff" }
   },
   "rules": {
     "start_resources": { "copper": 220 },
