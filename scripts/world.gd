@@ -15,6 +15,7 @@ const CONVEYOR_SPACING := 0.34    ## 同一條輸送帶上物品的最小間距�
 const CONVEYOR_CAP := 3           ## 每格輸送帶最多物品數
 const BUFFER_CAP := 10            ## 建築內部緩衝上限
 const BUILDING_PATH_COST := 14.0  ## 敵人「穿過」建築（需要先打掉）的路徑成本
+const DETOUR_SLACK := 14.0        ## 繞路成本最多可以比破牆成本多這麼多，超過就改成破牆
 const INF := 1.0e9
 const TIME_EPS := 1.0e-6          ## 計時器歸零的容許誤差（0.7 秒 = 21 個 tick，浮點相減會留下極小餘數）
 const ENEMY_BULLET_SPEED := 9.0   ## 敵人子彈飛行速度（格/秒）
@@ -651,8 +652,9 @@ func _update_enemy(e: Enemy, dt: float) -> void:
 	if here != null:
 		_enemy_shoot(e, here)
 		return
-	# 有缺口（不必破牆就走得到核心）：繞過去，不停下；射程內有建築就順便開火
-	if flow_open_at(cell) < INF:
+	# 有缺口，且繞路成本 <= 破牆成本 + DETOUR_SLACK：繞過去，不停下；射程內有建築就順便開火
+	var open_cost := flow_open_at(cell)
+	if open_cost < INF and open_cost <= flow_at(cell) + DETOUR_SLACK:
 		var passing := nearest_building(e.pos, e.attack_range)
 		if passing != null:
 			_enemy_shoot(e, passing)
@@ -662,7 +664,7 @@ func _update_enemy(e: Enemy, dt: float) -> void:
 		else:
 			_move_toward(e, Vector2(next) + Vector2(0.5, 0.5) + e.offset, dt)
 		return
-	# 沒有缺口（被牆擋住）：射程內有建築就停下來開火，打穿之後才繼續走
+	# 沒有缺口，或繞路太遠：射程內有建築就停下來開火，打穿之後才繼續走
 	var in_range := nearest_building(e.pos, e.attack_range)
 	if in_range != null:
 		_enemy_shoot(e, in_range)

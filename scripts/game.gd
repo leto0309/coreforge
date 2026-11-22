@@ -18,7 +18,7 @@ const C_GROUND_B := Color("2a2e36")
 const C_ROCK := Color("4a4f59")
 const C_ROCK_EDGE := Color("5c626d")
 const C_GRID := Color(1, 1, 1, 0.035)
-const CELL := 32
+
 
 var defs: Dictionary
 var world: World
@@ -670,11 +670,11 @@ func _draw_ghost() -> void:
 		draw_arc(c, float(d.range) * TS, 0, TAU, 64, Color(1, 1, 1, 0.35), 1.5)
 func _draw_projectile()->void:
 	for p in world.projectiles:
-		var head :Vector2= p.pos * CELL
+		var head :Vector2= p.pos * TS
 		var target = world.buildings.get(p.tid)
 		var dir :=Vector2.RIGHT
 		if target!=null:
-			dir = (target.center()*CELL-head).normalized()
+			dir = (target.center()*TS-head).normalized()
 		var big: bool = p.kind == "brute"
 		var color:=Color(1.0,0.45,0.2) if big else Color(1.0,0.85,0.3)
 		var tail := head - dir * (14.0 if big else 2.0)
