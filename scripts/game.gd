@@ -19,6 +19,7 @@ const C_ROCK := Color("4a4f59")
 const C_ROCK_EDGE := Color("5c626d")
 const C_GRID := Color(1, 1, 1, 0.035)
 
+
 var defs: Dictionary
 var world: World
 var font: Font
@@ -479,6 +480,7 @@ func _draw() -> void:
 		_draw_building(b)
 	for e in world.enemies:
 		_draw_enemy(e)
+	_draw_projectile()
 	_draw_effects()
 	_draw_ghost()
 	draw_rect(Rect2(Vector2.ZERO, Vector2(world.w, world.h) * TS), Color(1, 1, 1, 0.25), false, 2.0)
@@ -635,6 +637,14 @@ func _draw_effects() -> void:
 				draw_circle(fx.a * TS, fx.r * TS * (1.2 - a * 0.2), Color(0.6, 0.9, 1, a * 0.35))
 			"boom":
 				draw_arc(fx.a * TS, TS * (0.2 + (1.0 - a) * 0.6), 0, TAU, 20, Color(1, 0.6, 0.3, a), 3.0)
+			"muzzle":
+				# 敵人開火：一團很快縮小的亮點
+				draw_circle(fx.a * TS, TS * 0.28 * a + 2.0, Color(1, 0.9, 0.5, a))
+			"hit":
+				# 子彈命中建築：向外擴散的橘色圓環加一點亮光
+				var r := TS * (0.12 + (1.0 - a) * 0.38)
+				draw_circle(fx.a * TS, r, Color(1, 0.7, 0.3, a * 0.35))
+				draw_arc(fx.a * TS, r, 0, TAU, 16, Color(1, 0.6, 0.3, a), 2.0)
 
 
 func _draw_ghost() -> void:
@@ -658,3 +668,16 @@ func _draw_ghost() -> void:
 	var d: Dictionary = defs.buildings[selected]
 	if d.has("range"):
 		draw_arc(c, float(d.range) * TS, 0, TAU, 64, Color(1, 1, 1, 0.35), 1.5)
+func _draw_projectile()->void:
+	for p in world.projectiles:
+		var head :Vector2= p.pos * TS
+		var target = world.buildings.get(p.tid)
+		var dir :=Vector2.RIGHT
+		if target!=null:
+			dir = (target.center()*TS-head).normalized()
+		var big: bool = p.kind == "brute"
+		var color:=Color(1.0,0.45,0.2) if big else Color(1.0,0.85,0.3)
+		var tail := head - dir * (14.0 if big else 2.0)
+		draw_line(tail, head, color, 3.0 if big else 2.0)
+		draw_circle(head, 3.5 if big else 2.5, color)
+	pass

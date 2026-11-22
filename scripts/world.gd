@@ -15,8 +15,12 @@ const CONVEYOR_SPACING := 0.34    ## 同一條輸送帶上物品的最小間距�
 const CONVEYOR_CAP := 3           ## 每格輸送帶最多物品數
 const BUFFER_CAP := 10            ## 建築內部緩衝上限
 const BUILDING_PATH_COST := 14.0  ## 敵人「穿過」建築（需要先打掉）的路徑成本
+const DETOUR_SLACK := 14.0        ## 繞路成本最多可以比破牆成本多這麼多，超過就改成破牆
 const INF := 1.0e9
 const TIME_EPS := 1.0e-6          ## 計時器歸零的容許誤差（0.7 秒 = 21 個 tick，浮點相減會留下極小餘數）
+const ENEMY_BULLET_SPEED := 9.0   ## 敵人子彈飛行速度（格/秒）
+const ENEMY_DEFAULT_RANGE := 2.0  ## 敵人攻擊射程（格），defs 可用 range 覆寫
+const ENEMY_DEFAULT_RELOAD := 0.8 ## 敵人射擊間隔（秒），defs 可用 reload 覆寫
 const MIN_W := 16                 ## 地圖最小尺寸（小於此值會自動放大）
 const MIN_H := 8
 ## 能從輸送帶收貨的建築（拖曳輸送帶碰到它們會自動接上）
@@ -59,6 +63,10 @@ class Enemy:
 	var radius: float
 	var reward: int
 	var offset: Vector2   ## 讓同一路徑上的敵人稍微錯開
+	var attack_range: float = 2.0
+	var reload: float = 0.8
+	var shot_damage: float = 0.0   ## 每發子彈傷害 = dps * reload，總輸出與舊版持續傷害相同
+	var cooldown: float = 0.0
 
 
 var defs: Dictionary
@@ -74,8 +82,10 @@ var next_id := 1
 var core: Building
 var resources: Dictionary = {}
 var enemies: Array = []
+var projectiles: Array = []      ## 敵人子彈 [{pos, from, tid, dmg, kind}]，給畫面繪製
 var effects: Array = []          ## 給畫面用的短暫特效
-var flow: PackedFloat32Array     ## Flow Field：每格到核心的路徑成本
+var flow: PackedFloat32Array     ## Flow Field：每格到核心的路徑成本（建築可打穿）
+var flow_open: PackedFloat32Array ## Flow Field：建築當牆壁；有值代表走得到核心而不必破牆
 var flow_dirty := true
 var spawns: Array[Vector2i] = []
 var wave := 0
@@ -103,6 +113,8 @@ func _init(p_defs: Dictionary, width: int = 48, height: int = 32, map_seed: int 
 	cell_bld.fill(0)
 	flow.resize(w * h)
 	flow.fill(INF)
+	flow_open.resize(w * h)
+	flow_open.fill(INF)
 	for item in defs.items:
 		resources[item] = 0
 	for item in rules.start_resources:
@@ -491,19 +503,29 @@ func nearest_enemy(from: Vector2, max_range: float) -> Enemy:
 
 # ---------------------------------------------------------------- Flow Field
 
-func _cell_cost(c: Vector2i) -> float:
+## through_buildings = true：建築可以「打穿」，成本 BUILDING_PATH_COST；
+## false：建築視為牆壁（核心除外），用來找出不必開火就能走到核心的缺口。
+func _cell_cost(c: Vector2i, through_buildings: bool = true) -> float:
 	if get_terrain(c) == T_ROCK:
 		return INF
 	var b := building_at(c)
 	if b != null and b != core:
-		return BUILDING_PATH_COST
+		return BUILDING_PATH_COST if through_buildings else INF
 	return 1.0
 
 
-## Dijkstra：從核心往外擴散，算出每格走到核心的最小成本。
+## 兩張 Flow Field：
+##   flow      建築可打穿（成本 14），沒有缺口時敵人照它走並開火破牆
+##   flow_open 建築當牆壁，只要有缺口就會有值，敵人繞過去不停下
 func recompute_flow() -> void:
-	flow.fill(INF)
 	flow_dirty = false
+	_dijkstra(flow, true)
+	_dijkstra(flow_open, false)
+
+
+## Dijkstra：從核心往外擴散，算出每格走到核心的最小成本。
+func _dijkstra(field: PackedFloat32Array, through_buildings: bool) -> void:
+	field.fill(INF)
 	if core == null:
 		return
 	var heap_p: Array[float] = []
@@ -511,31 +533,48 @@ func recompute_flow() -> void:
 	for y in core.size:
 		for x in core.size:
 			var i := idx(core.pos + Vector2i(x, y))
-			flow[i] = 0.0
+			field[i] = 0.0
 			_heap_push(heap_p, heap_i, 0.0, i)
 	while not heap_i.is_empty():
 		var top := _heap_pop(heap_p, heap_i)
 		var d: float = top[0]
 		var ci: int = top[1]
-		if d > flow[ci]:
+		if d > field[ci]:
 			continue
 		var c := Vector2i(ci % w, ci / w)
 		for dir in DIRS:
 			var n := c + dir
 			if not in_bounds(n):
 				continue
-			var cost := _cell_cost(n)
+			var cost := _cell_cost(n, through_buildings)
 			if cost >= INF:
 				continue
 			var nd := d + cost
 			var ni := idx(n)
-			if nd < flow[ni]:
-				flow[ni] = nd
+			if nd < field[ni]:
+				field[ni] = nd
 				_heap_push(heap_p, heap_i, nd, ni)
 
 
 func flow_at(c: Vector2i) -> float:
 	return flow[idx(c)] if in_bounds(c) else INF
+
+
+func flow_open_at(c: Vector2i) -> float:
+	return flow_open[idx(c)] if in_bounds(c) else INF
+
+
+## 在 field 上挑出周圍四格中成本最低的格子（都沒有更低就回傳原格）。
+func _best_neighbor(cell: Vector2i, field_at: Callable) -> Vector2i:
+	var best := cell
+	var best_v: float = field_at.call(cell)
+	for dir in DIRS:
+		var n := cell + dir
+		var v: float = field_at.call(n)
+		if v < best_v:
+			best_v = v
+			best = n
+	return best
 
 
 func _heap_push(hp: Array[float], hi: Array[int], p: float, i: int) -> void:
@@ -597,6 +636,9 @@ func spawn_enemy(type: String, pos: Vector2, hp_scale: float = 1.0) -> Enemy:
 	e.dps = float(d.dps)
 	e.radius = float(d.radius)
 	e.reward = int(d.reward)
+	e.attack_range = float(d.get("range", ENEMY_DEFAULT_RANGE)+rng.randf_range(-0.5,0.5))
+	e.reload = maxf(float(d.get("reload", ENEMY_DEFAULT_RELOAD)), TICK)
+	e.shot_damage = float(d.get("damage", e.dps * e.reload))
 	e.offset = Vector2(rng.randf_range(-0.22, 0.22), rng.randf_range(-0.22, 0.22))
 	enemies.append(e)
 	return e
@@ -604,28 +646,91 @@ func spawn_enemy(type: String, pos: Vector2, hp_scale: float = 1.0) -> Enemy:
 
 func _update_enemy(e: Enemy, dt: float) -> void:
 	var cell := Vector2i(floori(e.pos.x), floori(e.pos.y))
-	# 建築蓋在敵人腳下：直接攻擊它
+	e.cooldown = maxf(e.cooldown - dt, 0.0)
+	# 建築蓋在敵人腳下：朝它開火
 	var here := building_at(cell)
 	if here != null:
-		damage_building(here, e.dps * dt)
+		_enemy_shoot(e, here)
 		return
-	var best := cell
-	var best_v := flow_at(cell)
-	for dir in DIRS:
-		var n := cell + dir
-		var v := flow_at(n)
-		if v < best_v:
-			best_v = v
-			best = n
+	# 有缺口，且繞路成本 <= 破牆成本 + DETOUR_SLACK：繞過去，不停下；射程內有建築就順便開火
+	var open_cost := flow_open_at(cell)
+	if open_cost < INF and open_cost <= flow_at(cell) + DETOUR_SLACK:
+		var passing := nearest_building(e.pos, e.attack_range)
+		if passing != null:
+			_enemy_shoot(e, passing)
+		var next := _best_neighbor(cell, flow_open_at)
+		if next == cell:
+			_move_toward(e, Vector2(cell) + Vector2(0.5, 0.5), dt)
+		else:
+			_move_toward(e, Vector2(next) + Vector2(0.5, 0.5) + e.offset, dt)
+		return
+	# 沒有缺口，或繞路太遠：射程內有建築就停下來開火，打穿之後才繼續走
+	var in_range := nearest_building(e.pos, e.attack_range)
+	if in_range != null:
+		_enemy_shoot(e, in_range)
+		return
+	var best := _best_neighbor(cell, flow_at)
 	if best == cell:
 		_move_toward(e, Vector2(cell) + Vector2(0.5, 0.5), dt)
 		return
 	var target_b := building_at(best)
 	if target_b != null:
-		damage_building(target_b, e.dps * dt)
+		# 前方有建築擋路：優先打擋路的那棟
+		_enemy_shoot(e, target_b)
 		_move_toward(e, Vector2(cell) + Vector2(0.5, 0.5) + e.offset, dt)
 	else:
 		_move_toward(e, Vector2(best) + Vector2(0.5, 0.5) + e.offset, dt)
+
+
+## 找出離 from 最近、且在 max_range 格內的建築（距離從建築中心算，同距離時取先掃到的，結果固定）。
+func nearest_building(from: Vector2, max_range: float) -> Building:
+	var ri := int(ceil(max_range)) + 1
+	var cx := floori(from.x)
+	var cy := floori(from.y)
+	var best: Building = null
+	var best_d := INF
+	for y in range(cy - ri, cy + ri + 1):
+		for x in range(cx - ri, cx + ri + 1):
+			var b := building_at(Vector2i(x, y))
+			if b == null or b == best:
+				continue
+			var dist := from.distance_to(b.center())
+			if dist <= max_range + float(b.size) * 0.5 and dist < best_d:
+				best_d = dist
+				best = b
+	return best
+
+
+## 敵人朝建築 b 發射一顆子彈（冷卻結束且在射程內才會發射）。
+func _enemy_shoot(e: Enemy, b: Building) -> void:
+	if e.cooldown > TIME_EPS:
+		return
+	var tc := b.center()
+	if e.pos.distance_to(tc) > e.attack_range + float(b.size) * 0.5:
+		return
+	e.cooldown = e.reload
+	projectiles.append({"pos": e.pos, "from": e.pos, "tid": b.id, "dmg": e.shot_damage, "kind": e.type})
+	effects.append({"type": "muzzle", "a": e.pos, "t": 0.06, "max": 0.06})
+
+
+## 子彈追著目標建築飛行；抵達時造成傷害，目標已被拆掉則子彈消失。
+func _update_projectiles(dt: float) -> void:
+	var live: Array = []
+	for p in projectiles:
+		var b: Building = buildings.get(p.tid)
+		if b == null:
+			continue
+		var tc := b.center()
+		var step_len := ENEMY_BULLET_SPEED * dt
+		if p.pos.distance_to(tc) <= step_len:
+			effects.append({"type": "hit", "a": tc, "t": 0.12, "max": 0.12})
+			damage_building(b, p.dmg)
+			if state != "playing":
+				break
+		else:
+			p.pos = p.pos.move_toward(tc, step_len)
+			live.append(p)
+	projectiles = live
 
 
 func _move_toward(e: Enemy, target: Vector2, dt: float) -> void:
@@ -705,6 +810,8 @@ func step(dt: float = TICK) -> void:
 		_update_enemy(e, dt)
 		if state != "playing":
 			break
+	if state == "playing":
+		_update_projectiles(dt)
 	var alive: Array = []
 	for e in enemies:
 		if e.hp > 0.0:
