@@ -18,6 +18,7 @@ const C_GROUND_B := Color("2a2e36")
 const C_ROCK := Color("4a4f59")
 const C_ROCK_EDGE := Color("5c626d")
 const C_GRID := Color(1, 1, 1, 0.035)
+const CELL := 32
 
 var defs: Dictionary
 var world: World
@@ -443,6 +444,7 @@ func _draw() -> void:
 		_draw_building(b)
 	for e in world.enemies:
 		_draw_enemy(e)
+	_draw_projectile()
 	_draw_effects()
 	_draw_ghost()
 	draw_rect(Rect2(Vector2.ZERO, Vector2(world.w, world.h) * TS), Color(1, 1, 1, 0.25), false, 2.0)
@@ -622,3 +624,17 @@ func _draw_ghost() -> void:
 	var d: Dictionary = defs.buildings[selected]
 	if d.has("range"):
 		draw_arc(c, float(d.range) * TS, 0, TAU, 64, Color(1, 1, 1, 0.35), 1.5)
+func _draw_projectile()->void:
+	for p in world.projectiles:
+		var head :Vector2= p.pos * CELL
+		var target = world.buildings.get(p.tid)
+		var dir :=Vector2.RIGHT
+		if target!=null:
+			dir = (target.center()*CELL-head).normalized()
+		var big: bool = p.kind == "brute"
+		var color:=Color(1.0,0.45,0.2) if big else Color(1.0,0.85,0.3)
+		var tail := head - dir * (14.0 if big else 2.0)
+		draw_line(tail, head, color, 3.0 if big else 2.0)
+		draw_circle(head, 3.5 if big else 2.5, color)
+	pass
+	

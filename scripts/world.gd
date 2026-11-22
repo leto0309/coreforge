@@ -17,6 +17,9 @@ const BUFFER_CAP := 10            ## 建築內部緩衝上限
 const BUILDING_PATH_COST := 14.0  ## 敵人「穿過」建築（需要先打掉）的路徑成本
 const INF := 1.0e9
 const TIME_EPS := 1.0e-6          ## 計時器歸零的容許誤差（0.7 秒 = 21 個 tick，浮點相減會留下極小餘數）
+const ENEMY_BULLET_SPEED := 9.0   ## 敵人子彈飛行速度（格/秒）
+const ENEMY_DEFAULT_RANGE := 2.0  ## 敵人攻擊射程（格），defs 可用 range 覆寫
+const ENEMY_DEFAULT_RELOAD := 0.8 ## 敵人射擊間隔（秒），defs 可用 reload 覆寫
 const MIN_W := 16                 ## 地圖最小尺寸（小於此值會自動放大）
 const MIN_H := 8
 ## 能從輸送帶收貨的建築（拖曳輸送帶碰到它們會自動接上）
@@ -59,6 +62,10 @@ class Enemy:
 	var radius: float
 	var reward: int
 	var offset: Vector2   ## 讓同一路徑上的敵人稍微錯開
+	var attack_range: float = 2.0
+	var reload: float = 0.8
+	var shot_damage: float = 0.0   ## 每發子彈傷害 = dps * reload，總輸出與舊版持續傷害相同
+	var cooldown: float = 0.0
 
 
 var defs: Dictionary
@@ -74,6 +81,7 @@ var next_id := 1
 var core: Building
 var resources: Dictionary = {}
 var enemies: Array = []
+var projectiles: Array = []      ## 敵人子彈 [{pos, from, tid, dmg, kind}]，給畫面繪製
 var effects: Array = []          ## 給畫面用的短暫特效
 var flow: PackedFloat32Array     ## Flow Field：每格到核心的路徑成本
 var flow_dirty := true
@@ -597,6 +605,9 @@ func spawn_enemy(type: String, pos: Vector2, hp_scale: float = 1.0) -> Enemy:
 	e.dps = float(d.dps)
 	e.radius = float(d.radius)
 	e.reward = int(d.reward)
+	e.attack_range = float(d.get("range", ENEMY_DEFAULT_RANGE)+randf_range(-0.5,0.5))
+	e.reload = maxf(float(d.get("reload", ENEMY_DEFAULT_RELOAD)), TICK)
+	e.shot_damage = float(d.get("damage", e.dps * e.reload))
 	e.offset = Vector2(rng.randf_range(-0.22, 0.22), rng.randf_range(-0.22, 0.22))
 	enemies.append(e)
 	return e
@@ -604,10 +615,16 @@ func spawn_enemy(type: String, pos: Vector2, hp_scale: float = 1.0) -> Enemy:
 
 func _update_enemy(e: Enemy, dt: float) -> void:
 	var cell := Vector2i(floori(e.pos.x), floori(e.pos.y))
-	# 建築蓋在敵人腳下：直接攻擊它
+	e.cooldown = maxf(e.cooldown - dt, 0.0)
+	# 建築蓋在敵人腳下：朝它開火
 	var here := building_at(cell)
 	if here != null:
-		damage_building(here, e.dps * dt)
+		_enemy_shoot(e, here)
+		return
+	# 射程內有建築：停下來開火，打掉之後才繼續往核心走
+	var in_range := nearest_building(e.pos, e.attack_range)
+	if in_range != null:
+		_enemy_shoot(e, in_range)
 		return
 	var best := cell
 	var best_v := flow_at(cell)
@@ -622,10 +639,62 @@ func _update_enemy(e: Enemy, dt: float) -> void:
 		return
 	var target_b := building_at(best)
 	if target_b != null:
-		damage_building(target_b, e.dps * dt)
+		# 前方有建築擋路：優先打擋路的那棟
+		_enemy_shoot(e, target_b)
 		_move_toward(e, Vector2(cell) + Vector2(0.5, 0.5) + e.offset, dt)
 	else:
 		_move_toward(e, Vector2(best) + Vector2(0.5, 0.5) + e.offset, dt)
+
+
+## 找出離 from 最近、且在 max_range 格內的建築（距離從建築中心算，同距離時取先掃到的，結果固定）。
+func nearest_building(from: Vector2, max_range: float) -> Building:
+	var ri := int(ceil(max_range)) + 1
+	var cx := floori(from.x)
+	var cy := floori(from.y)
+	var best: Building = null
+	var best_d := INF
+	for y in range(cy - ri, cy + ri + 1):
+		for x in range(cx - ri, cx + ri + 1):
+			var b := building_at(Vector2i(x, y))
+			if b == null or b == best:
+				continue
+			var dist := from.distance_to(b.center())
+			if dist <= max_range + float(b.size) * 0.5 and dist < best_d:
+				best_d = dist
+				best = b
+	return best
+
+
+## 敵人朝建築 b 發射一顆子彈（冷卻結束且在射程內才會發射）。
+func _enemy_shoot(e: Enemy, b: Building) -> void:
+	if e.cooldown > TIME_EPS:
+		return
+	var tc := b.center()
+	if e.pos.distance_to(tc) > e.attack_range + float(b.size) * 0.5:
+		return
+	e.cooldown = e.reload
+	projectiles.append({"pos": e.pos, "from": e.pos, "tid": b.id, "dmg": e.shot_damage, "kind": e.type})
+	effects.append({"type": "muzzle", "a": e.pos, "t": 0.06, "max": 0.06})
+
+
+## 子彈追著目標建築飛行；抵達時造成傷害，目標已被拆掉則子彈消失。
+func _update_projectiles(dt: float) -> void:
+	var live: Array = []
+	for p in projectiles:
+		var b: Building = buildings.get(p.tid)
+		if b == null:
+			continue
+		var tc := b.center()
+		var step_len := ENEMY_BULLET_SPEED * dt
+		if p.pos.distance_to(tc) <= step_len:
+			effects.append({"type": "hit", "a": tc, "t": 0.12, "max": 0.12})
+			damage_building(b, p.dmg)
+			if state != "playing":
+				break
+		else:
+			p.pos = p.pos.move_toward(tc, step_len)
+			live.append(p)
+	projectiles = live
 
 
 func _move_toward(e: Enemy, target: Vector2, dt: float) -> void:
@@ -705,6 +774,8 @@ func step(dt: float = TICK) -> void:
 		_update_enemy(e, dt)
 		if state != "playing":
 			break
+	if state == "playing":
+		_update_projectiles(dt)
 	var alive: Array = []
 	for e in enemies:
 		if e.hp > 0.0:
