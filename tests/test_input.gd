@@ -44,6 +44,7 @@ func _run_all() -> void:
 		"test_pan_stops_when_middle_released",
 		"test_line_cells",
 		"test_sub_cell_drag_is_split_invariant",
+		"test_belt_point_geometry",
 	]
 	for t in tests:
 		_fresh_world()
@@ -262,3 +263,25 @@ func test_sub_cell_drag_is_split_invariant() -> void:
 		results.append([w.building_at(Vector2i(5, 3)) != null, w.building_at(Vector2i(4, 4)) != null])
 	check(results[0] == results[1], "一次移動與分段移動結果相同 %s" % [results])
 	check(results[0] == [true, false], "(5,3) 保留、(4,4) 被拆")
+
+
+## 輸送帶物品位置（issue #3）：轉角從側邊中點沿四分之一圓走到前方邊中點，和相鄰輸送帶接得起來。
+func test_belt_point_geometry() -> void:
+	var G = load("res://scripts/game.gd")
+	var ts: float = G.TS
+	var c := Vector2(100, 100)
+	for d in [Vector2.RIGHT, Vector2.DOWN, Vector2.LEFT, Vector2.UP]:
+		var left_side := Vector2(d.y, -d.x)
+		check(G.belt_point("straight", c, d, 0.0).is_equal_approx(c - d * ts * 0.5), "直的：從後方邊中點進入 %s" % d)
+		check(G.belt_point("straight", c, d, 1.0).is_equal_approx(c + d * ts * 0.5), "直的：從前方邊中點離開 %s" % d)
+		for shape in ["left", "right"]:
+			var side := left_side if shape == "left" else -left_side
+			var corner: Vector2 = c + (side + d) * ts * 0.5
+			check(G.belt_point(shape, c, d, 0.0).is_equal_approx(c + side * ts * 0.5), "%s 轉角：從側邊中點進入 %s" % [shape, d])
+			check(G.belt_point(shape, c, d, 1.0).is_equal_approx(c + d * ts * 0.5), "%s 轉角：從前方邊中點離開 %s" % [shape, d])
+			var mid: Vector2 = G.belt_point(shape, c, d, 0.5)
+			check(absf(mid.distance_to(corner) - ts * 0.5) < 0.01, "%s 轉角：中途在四分之一圓上 %s" % [shape, d])
+			check(mid.distance_to(c) < ts * 0.5, "%s 轉角：中途在格子內 %s" % [shape, d])
+			# 和上游（側邊那格、朝向這格）的直輸送帶接得起來
+			var upstream_exit: Vector2 = G.belt_point("straight", c + side * ts, -side, 1.0)
+			check(upstream_exit.is_equal_approx(G.belt_point(shape, c, d, 0.0)), "%s 轉角和上游輸送帶接得起來 %s" % [shape, d])

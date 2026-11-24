@@ -46,6 +46,7 @@ func _initialize() -> void:
 		"test_ammo_from_later_building_still_in_time",
 		"test_quantity_validation",
 		"test_core_too_big_reports_error",
+		"test_conveyor_shape",
 	]
 	for t in tests:
 		var before := failures
@@ -654,3 +655,36 @@ func test_core_too_big_reports_error() -> void:
 	big.buildings.core.size = 12
 	var wd := World.new(big, 16, 8)
 	check(wd.error != "" and wd.core == null, "核心放不下時回報錯誤而不是當掉：" + wd.error)
+
+
+## 輸送帶外觀形狀（issue #3）：只有側邊輸入、後方沒有輸入時才是轉角。
+func test_conveyor_shape() -> void:
+	var cases := [
+		# [名稱, 會放的輸送帶 [位置, 方向]..., 期望形狀]；目標輸送帶在 (5,5) 朝右
+		["沒有輸入", [], "straight"],
+		["從後方輸入", [[Vector2i(4, 5), 0]], "straight"],
+		["從左側（上方）輸入", [[Vector2i(5, 4), 1]], "left"],
+		["從右側（下方）輸入", [[Vector2i(5, 6), 3]], "right"],
+		["後方加側邊（T 字）", [[Vector2i(4, 5), 0], [Vector2i(5, 4), 1]], "straight"],
+		["兩側同時輸入", [[Vector2i(5, 4), 1], [Vector2i(5, 6), 3]], "straight"],
+		["側邊輸送帶沒有指向這格", [[Vector2i(5, 4), 0]], "straight"],
+	]
+	for case in cases:
+		var wd := blank_world()
+		wd.place("conveyor", Vector2i(5, 5), 0)
+		for f in case[1]:
+			wd.place("conveyor", f[0], f[1])
+		check(wd.conveyor_shape(wd.building_at(Vector2i(5, 5))) == case[2], "%s -> %s" % [case[0], case[2]])
+	var wd := blank_world()
+	wd.place("router", Vector2i(5, 4))
+	wd.place("conveyor", Vector2i(5, 5), 0)
+	check(wd.conveyor_shape(wd.building_at(Vector2i(5, 5))) == "straight", "分流器不算輸送帶輸入")
+	# 朝下的輸送帶：面向南方時左手邊是東方
+	var down := blank_world()
+	down.place("conveyor", Vector2i(10, 5), 1)
+	down.place("conveyor", Vector2i(11, 5), 2)
+	check(down.conveyor_shape(down.building_at(Vector2i(10, 5))) == "left", "朝下時從東邊輸入是 left")
+	# 朝上的輸送帶：面向北方時右手邊是東方
+	down.place("conveyor", Vector2i(14, 8), 3)
+	down.place("conveyor", Vector2i(15, 8), 2)
+	check(down.conveyor_shape(down.building_at(Vector2i(14, 8))) == "right", "朝上時從東邊輸入是 right")

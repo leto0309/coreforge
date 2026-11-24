@@ -411,6 +411,30 @@ func _push_out(b: Building) -> void:
 			return
 
 
+## 輸送帶的外觀形狀（只影響畫面，不影響模擬）：
+##   "left" / "right"：只有一條輸送帶從左側／右側（相對於輸送方向）送進來，後方沒有 → 畫成轉角
+##   "straight"：其他情況（沒有輸入、從後方輸入、後方加側邊、兩側同時輸入）
+## 只把「指向這一格的輸送帶」當成輸入。
+func conveyor_shape(b: Building) -> String:
+	if b.type != "conveyor":
+		return "straight"
+	var d: Vector2i = DIRS[b.rot]
+	var left := Vector2i(d.y, -d.x)    # 畫面座標 y 朝下：面向右時，左側是上方
+	var right := -left
+	var fed_back := _feeds_into(b.pos - d, b.pos)
+	var fed_left := _feeds_into(b.pos + left, b.pos)
+	var fed_right := _feeds_into(b.pos + right, b.pos)
+	if fed_back or fed_left == fed_right:
+		return "straight"
+	return "left" if fed_left else "right"
+
+
+## from 格上的輸送帶是否指向 to 格。
+func _feeds_into(from: Vector2i, to: Vector2i) -> bool:
+	var f := building_at(from)
+	return f != null and f.type == "conveyor" and f.pos + DIRS[f.rot] == to
+
+
 ## 第一階段：只在格內推進物品，不跨格。
 func _move_conveyor(b: Building, dt: float) -> void:
 	var move: float = float(defs.buildings.conveyor.speed) * dt

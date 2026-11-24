@@ -546,25 +546,131 @@ func _draw_arrow(center: Vector2, dir: Vector2, size: float, color: Color, width
 	]), color, width)
 
 
+const C_BELT := Color("353a43")
+const C_RAIL := Color("4b515c")
+const C_BELT_ARROW := Color(0.6, 0.65, 0.72, 0.55)
+const FIRE_FLASH_TIME := 0.12   ## 開火閃光／後座力持續秒數
+
+
+## 輸送帶：直的或轉角（轉角畫成四分之一圓，物品沿弧線移動）。只影響畫面。
+func _draw_conveyor(b: World.Building, r: Rect2, c: Vector2) -> void:
+	draw_rect(r.grow(-1.5), C_BELT)
+	var dir := Vector2(World.DIRS[b.rot])
+	var shape := world.conveyor_shape(b)
+	var phase := fmod(world.time * 1.6, 1.0)
+	if shape == "straight":
+		var perp := Vector2(-dir.y, dir.x)
+		draw_line(c - dir * TS * 0.5 + perp * TS * 0.38, c + dir * TS * 0.5 + perp * TS * 0.38, C_RAIL, 2.0)
+		draw_line(c - dir * TS * 0.5 - perp * TS * 0.38, c + dir * TS * 0.5 - perp * TS * 0.38, C_RAIL, 2.0)
+		for k in 2:
+			var t := fmod(phase + k * 0.5, 1.0) - 0.5
+			_draw_arrow(c + dir * t * TS * 0.7, dir, 8.0, C_BELT_ARROW)
+		for it in b.items:
+			_draw_item(belt_point(shape, c, dir, float(it.p)), it.item)
+		return
+	var arc := _corner_arc(shape, c, dir)
+	var corner: Vector2 = arc[0]
+	var a0: float = arc[1]
+	var sweep: float = arc[2]
+	for radius in [TS * 0.12, TS * 0.88]:
+		draw_arc(corner, radius, a0, a0 + sweep, 12, C_RAIL, 2.0)
+	for k in 2:
+		var u := 0.15 + 0.7 * fmod(phase + k * 0.5, 1.0)
+		var ang := a0 + sweep * u
+		_draw_arrow(corner + Vector2.from_angle(ang) * TS * 0.5, Vector2.from_angle(ang + signf(sweep) * PI * 0.5), 8.0, C_BELT_ARROW)
+	for it in b.items:
+		_draw_item(belt_point(shape, c, dir, float(it.p)), it.item)
+
+
+## 轉角弧線：[圓心（輸入邊與輸出邊交會的格子角落）, 起始角（輸入邊中點）, 掃過角度（±90°）]。
+static func _corner_arc(shape: String, c: Vector2, dir: Vector2) -> Array:
+	var side := Vector2(dir.y, -dir.x) if shape == "left" else Vector2(-dir.y, dir.x)   # 指向輸入那一側
+	var a0 := (-dir).angle()
+	return [c + (side + dir) * TS * 0.5, a0, wrapf((-side).angle() - a0, -PI, PI)]
+
+
+## 輸送帶上進度 p（0 = 進入，1 = 離開）的物品位置。直的從後方邊中點走到前方邊中點；
+## 轉角從側邊中點沿四分之一圓走到前方邊中點，所以和相鄰輸送帶的物品位置會接得起來。
+static func belt_point(shape: String, c: Vector2, dir: Vector2, p: float) -> Vector2:
+	if shape == "straight":
+		return c + dir * (p - 0.5) * TS
+	var arc := _corner_arc(shape, c, dir)
+	return arc[0] + Vector2.from_angle(arc[1] + arc[2] * p) * TS * 0.5
+
+
+func _draw_item(pos: Vector2, item: String) -> void:
+	var ic: Color = item_colors[item]
+	draw_circle(pos, 6.0, ic)
+	draw_arc(pos, 6.0, 0, TAU, 12, ic.lightened(0.5), 1.5)
+
+
+## 剛開火時為 1，FIRE_FLASH_TIME 秒內降到 0（用於閃光與後座力）。
+func _fire_amount(b: World.Building) -> float:
+	if b.cooldown <= 0.0:
+		return 0.0
+	var since := float(defs.buildings[b.type].reload) - b.cooldown
+	return clampf(1.0 - since / FIRE_FLASH_TIME, 0.0, 1.0)
+
+
+## 彈藥條用該砲塔彈藥的顏色；沒彈藥時紅框閃爍。
+func _draw_ammo(b: World.Building, r: Rect2) -> void:
+	var ammo_item: String = defs.buildings[b.type].ammo.keys()[0]
+	var full := Rect2(r.position + Vector2(3, TS - 5), Vector2(TS - 6, 3))
+	draw_rect(full, Color(0, 0, 0, 0.45))
+	var frac := float(b.ammo) / float(defs.rules.max_ammo)
+	draw_rect(Rect2(full.position, Vector2(full.size.x * frac, full.size.y)), item_colors[ammo_item])
+	if b.ammo <= 0 and fmod(world.time, 1.0) < 0.5:
+		draw_rect(r.grow(-1), Color("ff5555"), false, 2.0)
+
+
+## 機槍塔：小方底座、銅色機身、兩根細砲管輪流開火。
+func _draw_turret(b: World.Building, r: Rect2, c: Vector2) -> void:
+	var accent: Color = item_colors["copper"]
+	draw_rect(r.grow(-3), Color("3a3f49"))
+	draw_rect(r.grow(-3), accent.darkened(0.35), false, 2.0)
+	draw_circle(c, 8.5, accent.darkened(0.15))
+	draw_arc(c, 8.5, 0, TAU, 16, accent.darkened(0.5), 1.5)
+	var bv := Vector2.from_angle(b.aim)
+	var perp := Vector2(-bv.y, bv.x)
+	var fire := _fire_amount(b)
+	for k in 2:
+		var off := perp * (3.2 if k == 0 else -3.2)
+		var tip := c + off + bv * 15.0
+		draw_line(c + off, tip, Color("e6d3a3"), 3.0)
+		if fire > 0.0 and k == b.ammo % 2:   # 兩根砲管輪流閃光
+			draw_circle(tip + bv * 2.0, 4.0 * fire, Color(1, 0.9, 0.45, fire))
+	_draw_ammo(b, r)
+
+
+## 加農砲：大八角底座、淡藍機身、一根粗短砲管，開火時有後座力。
+func _draw_cannon(b: World.Building, r: Rect2, c: Vector2) -> void:
+	var accent: Color = item_colors["ingot"]
+	var octagon := PackedVector2Array()
+	for k in 8:
+		octagon.append(c + Vector2.from_angle(PI / 8.0 + k * PI / 4.0) * 15.5)
+	draw_colored_polygon(octagon, Color("2b3a4d"))
+	octagon.append(octagon[0])
+	draw_polyline(octagon, accent.darkened(0.45), 2.0)
+	draw_circle(c, 11.0, accent.darkened(0.2))
+	draw_arc(c, 11.0, 0, TAU, 20, accent.darkened(0.55), 2.0)
+	var bv := Vector2.from_angle(b.aim)
+	var fire := _fire_amount(b)
+	var recoil := 3.0 * fire
+	var start := c - bv * recoil
+	var tip := c + bv * (17.0 - recoil)
+	draw_line(start, tip, Color("c8dbe8"), 9.0)
+	draw_line(tip - bv * 3.0, tip, Color("1d2733"), 9.0)    # 砲口
+	if fire > 0.0:
+		draw_circle(tip + bv * 4.0, 6.0 * fire, Color(0.65, 0.9, 1.0, fire))
+	_draw_ammo(b, r)
+
+
 func _draw_building(b: World.Building) -> void:
 	var r := Rect2(Vector2(b.pos) * TS, Vector2(b.size, b.size) * TS)
 	var c := r.get_center()
 	match b.type:
 		"conveyor":
-			draw_rect(r.grow(-1.5), Color("353a43"))
-			var dir := Vector2(World.DIRS[b.rot])
-			var perp := Vector2(-dir.y, dir.x)
-			draw_line(c - dir * TS * 0.5 + perp * TS * 0.38, c + dir * TS * 0.5 + perp * TS * 0.38, Color("4b515c"), 2.0)
-			draw_line(c - dir * TS * 0.5 - perp * TS * 0.38, c + dir * TS * 0.5 - perp * TS * 0.38, Color("4b515c"), 2.0)
-			var phase := fmod(world.time * 1.6, 1.0)
-			for k in 2:
-				var t := fmod(phase + k * 0.5, 1.0) - 0.5
-				_draw_arrow(c + dir * t * TS * 0.7, dir, 8.0, Color(0.6, 0.65, 0.72, 0.55))
-			for it in b.items:
-				var ip: Vector2 = c + dir * (float(it.p) - 0.5) * TS
-				var ic: Color = item_colors[it.item]
-				draw_circle(ip, 6.0, ic)
-				draw_arc(ip, 6.0, 0, TAU, 12, ic.lightened(0.5), 1.5)
+			_draw_conveyor(b, r, c)
 		"drill":
 			draw_rect(r.grow(-2), Color("7a5a33"))
 			draw_rect(r.grow(-2), Color("a57b45"), false, 2.0)
@@ -588,17 +694,10 @@ func _draw_building(b: World.Building) -> void:
 			draw_rect(r.grow(-1), Color("8c4a3f"), false, 2.0)
 			if not b.out.is_empty():
 				draw_circle(r.position + Vector2(TS - 7, 7), 4.0, item_colors[b.out[0]])
-		"turret", "cannon":
-			var big := b.type == "cannon"
-			draw_rect(r.grow(-1), Color("3c4250") if not big else Color("2f3a4a"))
-			draw_circle(c, 11.0 if not big else 13.0, Color("8a93a3") if not big else Color("9fb4c8"))
-			var bv := Vector2.from_angle(b.aim)
-			draw_line(c, c + bv * (15.0 if not big else 17.0), Color("d7dde6"), 5.0 if not big else 8.0)
-			var max_ammo := float(defs.rules.max_ammo)
-			var ab := Rect2(r.position + Vector2(3, TS - 5), Vector2((TS - 6) * b.ammo / max_ammo, 3))
-			draw_rect(ab, Color("ffd34d") if b.ammo > 0 else Color("ff4d4d"))
-			if b.ammo <= 0 and fmod(world.time, 1.0) < 0.5:
-				draw_rect(r.grow(-1), Color("ff5555"), false, 2.0)   # 沒彈藥：紅框閃爍
+		"turret":
+			_draw_turret(b, r, c)
+		"cannon":
+			_draw_cannon(b, r, c)
 		"wall":
 			draw_rect(r.grow(-1), Color("56657a"))
 			draw_rect(r.grow(-5), Color("6d7f97"))
