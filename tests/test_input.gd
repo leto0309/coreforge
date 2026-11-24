@@ -48,6 +48,7 @@ func _run_all() -> void:
 		"test_item_point_follows_entry",
 		"test_turret_muzzles",
 		"test_rotated_belt_and_centered_shot",
+		"test_click_router_onto_conveyor",
 	]
 	for t in tests:
 		_fresh_world()
@@ -356,3 +357,17 @@ func test_rotated_belt_and_centered_shot() -> void:
 	var fx := {"type": "shot", "kind": "turret", "a": Vector2(3.5, 3.5), "b": Vector2(3.5, 3.5), "barrel": 1, "aim": PI / 2.0}
 	var expected: Vector2 = G.turret_muzzle(fx.a * ts, Vector2.DOWN, 1)
 	check(G.shot_start(fx).is_equal_approx(expected), "目標在塔心時曳光線起點是砲口 %s" % [G.shot_start(fx)])
+
+
+## 在遊戲裡點擊：選分流器點在輸送帶上就取代；資源不足時輸送帶保留並顯示原因。
+func test_click_router_onto_conveyor() -> void:
+	var w = game.world
+	w.place("conveyor", Vector2i(5, 5), 0)
+	w.place("conveyor", Vector2i(6, 5), 0)
+	game.select("router")
+	game.press_left(Vector2i(5, 5))
+	check(w.building_at(Vector2i(5, 5)).type == "router", "點擊後輸送帶被分流器取代")
+	w.resources.copper = 1
+	game.press_left(Vector2i(6, 5))
+	check(w.building_at(Vector2i(6, 5)).type == "conveyor", "資源不足時輸送帶保留")
+	check(game.message == "Not enough resources", "顯示資源不足 (%s)" % game.message)

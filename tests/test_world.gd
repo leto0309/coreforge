@@ -51,6 +51,10 @@ func _initialize() -> void:
 		"test_turret_barrels_alternate",
 		"test_empty_ammo_rejected",
 		"test_shot_records_aim",
+		"test_router_replaces_conveyor",
+		"test_conveyor_replaces_router",
+		"test_swap_refused_without_resources",
+		"test_only_router_conveyor_swap",
 	]
 	for t in tests:
 		var before := failures
@@ -751,3 +755,73 @@ func test_shot_records_aim() -> void:
 			shot = fx
 	check(not shot.is_empty() and shot.has("barrel"), "開火特效有 barrel")
 	check(shot.has("aim") and absf(angle_difference(float(shot.aim), PI / 2.0)) < 0.01, "開火特效記下朝下的瞄準角度 (%s)" % [shot.get("aim")])
+
+
+func _count(wd: World, type: String) -> int:
+	var n := 0
+	for b in wd.buildings.values():
+		n += int(b.type == type)
+	return n
+
+
+## Issue #4：分流器直接取代輸送帶。付新建築費用、退回舊建築費用；舊建築上的物品清除（組內決定）。
+func test_router_replaces_conveyor() -> void:
+	var wd := blank_world()
+	wd.place("conveyor", Vector2i(5, 5), 0)
+	wd.place("router", Vector2i(6, 5))   # 舊輸送帶出口的下游，可以收貨
+	var belt := wd.building_at(Vector2i(5, 5))
+	belt.items = [{"item": "copper", "p": 1.0}, {"item": "coal", "p": 0.4}]
+	wd.ordered_buildings()   # 先建立更新順序快取，確認取代後快取也會更新
+	wd.resources.copper = 10
+	check(wd.can_place("router", Vector2i(5, 5)) == "", "可以把分流器放在輸送帶上")
+	check(wd.place("router", Vector2i(5, 5)), "取代成功")
+	var r := wd.building_at(Vector2i(5, 5))
+	check(r != null and r.type == "router", "這格變成分流器")
+	check(wd.resources.copper == 10 - 3 + 1, "付 3 銅、退 1 銅 (%d)" % wd.resources.copper)
+	check(_count(wd, "conveyor") == 0 and _count(wd, "router") == 2, "舊輸送帶已移除，這格只剩分流器")
+	check(not wd.buildings.has(belt.id), "舊輸送帶不在建築清單")
+	wd.step()
+	check(wd.building_at(Vector2i(6, 5)).out.is_empty(), "舊輸送帶在模擬裡也不再運作：沒有把物品送到下游")
+	check(r.out.is_empty(), "舊輸送帶上的物品被清除")
+	check(wd.resources.coal == 0, "物品沒有被退回核心（組內決定：直接清除）")
+	wd.step()   # 取代後模擬正常運作，不會出錯
+
+
+func test_conveyor_replaces_router() -> void:
+	var wd := blank_world()
+	wd.place("router", Vector2i(5, 5))
+	wd.building_at(Vector2i(5, 5)).out = ["copper"]
+	wd.resources.copper = 10
+	check(wd.place("conveyor", Vector2i(5, 5), 1), "把輸送帶放在分流器上")
+	var b := wd.building_at(Vector2i(5, 5))
+	check(b.type == "conveyor" and b.rot == 1, "這格變成朝下的輸送帶")
+	check(wd.resources.copper == 10 - 1 + 3, "付 1 銅、退 3 銅 (%d)" % wd.resources.copper)
+	check(_count(wd, "router") == 0 and _count(wd, "conveyor") == 1, "只剩一個建築")
+	check(b.items.is_empty(), "分流器裡的物品被清除")
+
+
+## 資源不夠時完全不變：原本的建築和它上面的物品都保留，資源也不會變負數。
+func test_swap_refused_without_resources() -> void:
+	var wd := blank_world()
+	wd.place("conveyor", Vector2i(5, 5), 0)
+	var belt := wd.building_at(Vector2i(5, 5))
+	belt.items = [{"item": "copper", "p": 0.5}]
+	wd.resources.copper = 2   # 新建築要 3 銅
+	check(wd.can_place("router", Vector2i(5, 5)) == "Not enough resources", "資源不足被拒絕")
+	check(not wd.place("router", Vector2i(5, 5)), "place() 也拒絕")
+	check(wd.building_at(Vector2i(5, 5)) == belt and belt.items.size() == 1, "原本的輸送帶和物品都保留")
+	check(wd.resources.copper == 2 and _count(wd, "router") == 0, "資源不變、沒有多出分流器")
+	wd.resources.copper = 0
+	check(not wd.place("router", Vector2i(5, 5)) and wd.resources.copper == 0, "0 銅時不會變負數")
+
+
+## 只有分流器和輸送帶可以互相取代；其他組合照舊拒絕。
+func test_only_router_conveyor_swap() -> void:
+	var wd := blank_world()
+	wd.resources.copper = 1000
+	wd.place("conveyor", Vector2i(5, 5), 0)
+	wd.place("wall", Vector2i(6, 5))
+	wd.place("router", Vector2i(7, 5))
+	for case in [["wall", Vector2i(5, 5)], ["turret", Vector2i(5, 5)], ["router", Vector2i(6, 5)],
+			["conveyor", Vector2i(6, 5)], ["router", Vector2i(7, 5)], ["wall", Vector2i(7, 5)]]:
+		check(wd.can_place(case[0], case[1]) == "This tile is already occupied", "%s 不能取代 %s" % [case[0], case[1]])
