@@ -254,11 +254,13 @@ func can_place(type: String, c: Vector2i) -> String:
 		return "Outside the map"
 	if get_terrain(c) == T_ROCK:
 		return "Cannot build on rock"
-	if building_at(c)!=null and building_at(c).type == "conveyor" and type == "router":
+	var existing := building_at(c)
+	if is_swap(existing, type):
+		# 輸送帶與分流器可以互相取代：手上資源要夠付新建築的成本，否則不能換
+		if not can_afford(defs.buildings[type].cost):
+			return "Not enough resources"
 		return ""
-	if building_at(c)!=null and building_at(c).type == "router" and type == "conveyor":
-		return ""
-	if building_at(c) != null:
+	if existing != null:
 		return "This tile is already occupied"
 	if type == "drill" and not ORE_ITEM.has(get_terrain(c)):
 		return "Drills must be placed on ore"
@@ -267,7 +269,16 @@ func can_place(type: String, c: Vector2i) -> String:
 	return ""
 
 
+## existing 是否可以被新建築 type 直接取代（輸送帶 <-> 分流器）。
+func is_swap(existing: Building, type: String) -> bool:
+	if existing == null:
+		return false
+	return (existing.type == "conveyor" and type == "router") or (existing.type == "router" and type == "conveyor")
+
+
 ## 放置建築。對既有輸送帶再放輸送帶 = 免費改方向。
+## 輸送帶與分流器互相取代時：先付新建築的成本，再全額退回舊建築的成本；
+## 舊建築上的物品會消失。
 func place(type: String, c: Vector2i, rot: int = 0) -> bool:
 	if state != "playing":
 		return false
@@ -280,6 +291,11 @@ func place(type: String, c: Vector2i, rot: int = 0) -> bool:
 	var cost: Dictionary = defs.buildings[type].cost
 	for item in cost:
 		resources[item] -= int(cost[item])
+	if existing != null:
+		var refund: Dictionary = defs.buildings[existing.type].cost
+		for item in refund:
+			resources[item] = resources.get(item, 0) + int(refund[item])
+		_remove_building(existing)
 	_add_building(type, c, 1, posmod(rot, 4))
 	return true
 
