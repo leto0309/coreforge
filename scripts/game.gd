@@ -566,7 +566,7 @@ func _draw_conveyor(b: World.Building, r: Rect2, c: Vector2) -> void:
 			var t := fmod(phase + k * 0.5, 1.0) - 0.5
 			_draw_arrow(c + dir * t * TS * 0.7, dir, 8.0, C_BELT_ARROW)
 		for it in b.items:
-			_draw_item(belt_point(shape, c, dir, float(it.p)), it.item)
+			_draw_item(item_point(b.rot, it, c), it.item)
 		return
 	var arc := _corner_arc(shape, c, dir)
 	var corner: Vector2 = arc[0]
@@ -579,7 +579,22 @@ func _draw_conveyor(b: World.Building, r: Rect2, c: Vector2) -> void:
 		var ang := a0 + sweep * u
 		_draw_arrow(corner + Vector2.from_angle(ang) * TS * 0.5, Vector2.from_angle(ang + signf(sweep) * PI * 0.5), 8.0, C_BELT_ARROW)
 	for it in b.items:
-		_draw_item(belt_point(shape, c, dir, float(it.p)), it.item)
+		_draw_item(item_point(b.rot, it, c), it.item)
+
+
+## 物品的位置依它自己的入口決定：從後方進來走直線，從左／右側進來走對應的弧線。
+## 所以同一格同時有側邊輸送帶和後方鑽頭供貨時，兩種物品都從正確的一邊出現。
+static func item_point(rot: int, it: Dictionary, c: Vector2) -> Vector2:
+	var d: Vector2i = World.DIRS[rot]
+	var from: int = it.get("from", -1)
+	var entry := "straight"
+	if from >= 0:
+		var f: Vector2i = World.DIRS[from]
+		if f == Vector2i(d.y, -d.x):
+			entry = "left"
+		elif f == Vector2i(-d.y, d.x):
+			entry = "right"
+	return belt_point(entry, c, Vector2(d), float(it.p))
 
 
 ## 轉角弧線：[圓心（輸入邊與輸出邊交會的格子角落）, 起始角（輸入邊中點）, 掃過角度（±90°）]。
@@ -614,13 +629,30 @@ func _fire_amount(b: World.Building) -> float:
 
 ## 彈藥條用該砲塔彈藥的顏色；沒彈藥時紅框閃爍。
 func _draw_ammo(b: World.Building, r: Rect2) -> void:
-	var ammo_item: String = defs.buildings[b.type].ammo.keys()[0]
+	var ammo_def: Dictionary = defs.buildings[b.type].ammo
 	var full := Rect2(r.position + Vector2(3, TS - 5), Vector2(TS - 6, 3))
 	draw_rect(full, Color(0, 0, 0, 0.45))
 	var frac := float(b.ammo) / float(defs.rules.max_ammo)
-	draw_rect(Rect2(full.position, Vector2(full.size.x * frac, full.size.y)), item_colors[ammo_item])
+	if not ammo_def.is_empty():
+		draw_rect(Rect2(full.position, Vector2(full.size.x * frac, full.size.y)), item_colors[ammo_def.keys()[0]])
 	if b.ammo <= 0 and fmod(world.time, 1.0) < 0.5:
 		draw_rect(r.grow(-1), Color("ff5555"), false, 2.0)
+
+
+const TURRET_BARREL_OFFSET := 3.2
+const TURRET_BARREL_LENGTH := 15.0
+
+
+## 第 shots 發（1 起算）用的砲管：0、1 輪流。還沒開火時回傳 -1。
+static func turret_barrel(shots: int) -> int:
+	return (shots - 1) % 2 if shots > 0 else -1
+
+
+## 機槍塔 barrel 號砲管的砲口位置（像素）；aim 是瞄準方向。
+static func turret_muzzle(center: Vector2, aim: Vector2, barrel: int) -> Vector2:
+	var bv := aim.normalized()
+	var perp := Vector2(-bv.y, bv.x)
+	return center + perp * (TURRET_BARREL_OFFSET if barrel == 0 else -TURRET_BARREL_OFFSET) + bv * TURRET_BARREL_LENGTH
 
 
 ## 機槍塔：小方底座、銅色機身、兩根細砲管輪流開火。
@@ -631,13 +663,11 @@ func _draw_turret(b: World.Building, r: Rect2, c: Vector2) -> void:
 	draw_circle(c, 8.5, accent.darkened(0.15))
 	draw_arc(c, 8.5, 0, TAU, 16, accent.darkened(0.5), 1.5)
 	var bv := Vector2.from_angle(b.aim)
-	var perp := Vector2(-bv.y, bv.x)
 	var fire := _fire_amount(b)
 	for k in 2:
-		var off := perp * (3.2 if k == 0 else -3.2)
-		var tip := c + off + bv * 15.0
-		draw_line(c + off, tip, Color("e6d3a3"), 3.0)
-		if fire > 0.0 and k == b.ammo % 2:   # 兩根砲管輪流閃光
+		var tip := turret_muzzle(c, bv, k)
+		draw_line(tip - bv * TURRET_BARREL_LENGTH, tip, Color("e6d3a3"), 3.0)
+		if fire > 0.0 and k == turret_barrel(b.shots):   # 兩根砲管輪流閃光
 			draw_circle(tip + bv * 2.0, 4.0 * fire, Color(1, 0.9, 0.45, fire))
 	_draw_ammo(b, r)
 
@@ -731,7 +761,10 @@ func _draw_effects() -> void:
 		match fx.type:
 			"shot":
 				var col := Color(1, 0.9, 0.4, a) if fx.kind == "turret" else Color(0.6, 0.9, 1, a)
-				draw_line(fx.a * TS, fx.b * TS, col, 2.0 if fx.kind == "turret" else 4.0)
+				var start: Vector2 = fx.a * TS
+				if fx.kind == "turret" and fx.has("barrel"):   # 從開火那根砲管的砲口畫出
+					start = turret_muzzle(start, fx.b * TS - start, fx.barrel)
+				draw_line(start, fx.b * TS, col, 2.0 if fx.kind == "turret" else 4.0)
 			"splash":
 				draw_circle(fx.a * TS, fx.r * TS * (1.2 - a * 0.2), Color(0.6, 0.9, 1, a * 0.35))
 			"boom":

@@ -56,6 +56,8 @@ static func validate(defs: Dictionary) -> String:
 			return err
 		if float(d.hp) <= 0.0:
 			return "%s.hp must be greater than 0" % path
+		if d.has("ammo") and typeof(d.ammo) == TYPE_DICTIONARY and d.ammo.is_empty():
+			return "%s.ammo must list at least one item" % path
 		for key in ["cost", "input", "output", "ammo"]:
 			if d.has(key):
 				var e := _item_counts(defs, d[key], "%s.%s" % [path, key], 0 if key == "cost" else 1)

@@ -45,6 +45,8 @@ func _run_all() -> void:
 		"test_line_cells",
 		"test_sub_cell_drag_is_split_invariant",
 		"test_belt_point_geometry",
+		"test_item_point_follows_entry",
+		"test_turret_muzzles",
 	]
 	for t in tests:
 		_fresh_world()
@@ -285,3 +287,30 @@ func test_belt_point_geometry() -> void:
 			# 和上游（側邊那格、朝向這格）的直輸送帶接得起來
 			var upstream_exit: Vector2 = G.belt_point("straight", c + side * ts, -side, 1.0)
 			check(upstream_exit.is_equal_approx(G.belt_point(shape, c, d, 0.0)), "%s 轉角和上游輸送帶接得起來 %s" % [shape, d])
+
+
+## 物品依自己的入口移動：後方進來走直線、側邊進來走弧線（同一格混合供貨時也正確）。
+func test_item_point_follows_entry() -> void:
+	var G = load("res://scripts/game.gd")
+	var ts: float = G.TS
+	var c := Vector2(100, 100)
+	var from_back := {"item": "copper", "p": 0.0, "from": World.DIRS.find(Vector2i(-1, 0))}
+	var from_top := {"item": "copper", "p": 0.0, "from": World.DIRS.find(Vector2i(0, -1))}
+	var from_bottom := {"item": "copper", "p": 0.0, "from": World.DIRS.find(Vector2i(0, 1))}
+	var unknown := {"item": "copper", "p": 0.0}
+	check(G.item_point(0, from_back, c).is_equal_approx(c + Vector2(-ts * 0.5, 0)), "後方物品從西邊中點出現")
+	check(G.item_point(0, from_top, c).is_equal_approx(c + Vector2(0, -ts * 0.5)), "上方物品從北邊中點出現")
+	check(G.item_point(0, from_bottom, c).is_equal_approx(c + Vector2(0, ts * 0.5)), "下方物品從南邊中點出現")
+	check(G.item_point(0, unknown, c).is_equal_approx(c + Vector2(-ts * 0.5, 0)), "沒記錄入口的物品當作從後方進來")
+	for it in [from_back, from_top, from_bottom]:
+		it.p = 1.0
+		check(G.item_point(0, it, c).is_equal_approx(c + Vector2(ts * 0.5, 0)), "不論入口，都從前方邊中點離開")
+
+
+func test_turret_muzzles() -> void:
+	var G = load("res://scripts/game.gd")
+	check([G.turret_barrel(0), G.turret_barrel(1), G.turret_barrel(2), G.turret_barrel(3)] == [-1, 0, 1, 0], "砲管輪替 -1/0/1/0")
+	var c := Vector2(50, 50)
+	var m0: Vector2 = G.turret_muzzle(c, Vector2.RIGHT * 7.0, 0)
+	var m1: Vector2 = G.turret_muzzle(c, Vector2.RIGHT * 7.0, 1)
+	check(m0.is_equal_approx(c + Vector2(15, 3.2)) and m1.is_equal_approx(c + Vector2(15, -3.2)), "兩個砲口在瞄準方向兩側 %s %s" % [m0, m1])

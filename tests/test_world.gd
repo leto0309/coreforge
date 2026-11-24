@@ -47,6 +47,9 @@ func _initialize() -> void:
 		"test_quantity_validation",
 		"test_core_too_big_reports_error",
 		"test_conveyor_shape",
+		"test_items_remember_entry",
+		"test_turret_barrels_alternate",
+		"test_empty_ammo_rejected",
 	]
 	for t in tests:
 		var before := failures
@@ -688,3 +691,44 @@ func test_conveyor_shape() -> void:
 	down.place("conveyor", Vector2i(14, 8), 3)
 	down.place("conveyor", Vector2i(15, 8), 2)
 	check(down.conveyor_shape(down.building_at(Vector2i(14, 8))) == "right", "朝上時從東邊輸入是 right")
+
+
+## 物品記住從哪一邊進入輸送帶（畫面用來決定走直線還是弧線）。
+func test_items_remember_entry() -> void:
+	var wd := blank_world()
+	wd.place("conveyor", Vector2i(5, 5), 0)
+	var b := wd.building_at(Vector2i(5, 5))
+	check(wd.offer(b, "copper", Vector2i(4, 5)), "從後方收貨")
+	for t in 5:
+		wd.step()
+	check(wd.offer(b, "coal", Vector2i(5, 4)), "從左側（上方）收貨")
+	check(b.items[0].from == World.DIRS.find(Vector2i(-1, 0)), "後方物品記下 from = 西")
+	check(b.items[1].from == World.DIRS.find(Vector2i(0, -1)), "側邊物品記下 from = 北")
+
+
+## 機槍塔兩根砲管輪流開火；兩發之間補彈不會打亂順序。
+func test_turret_barrels_alternate() -> void:
+	var wd := blank_world()
+	wd.place("turret", Vector2i(5, 6))
+	var t := wd.building_at(Vector2i(5, 6))
+	t.ammo = 3
+	var e := wd.spawn_enemy("brute", Vector2(8.5, 6.5))
+	e.speed = 0.0
+	e.hp = 1.0e6
+	var barrels: Array = []
+	for i in 40:
+		wd.step()
+		if i == 1:
+			wd.offer(t, "copper", Vector2i(4, 6))   # 第一發之後馬上補彈
+		for fx in wd.effects:
+			if fx.type == "shot" and fx.t >= fx.max - World.TICK - 1.0e-6:
+				barrels.append(fx.barrel)
+	check(barrels.size() >= 3, "開了至少 3 發 (%d)" % barrels.size())
+	check(barrels.slice(0, 3) == [0, 1, 0], "砲管依序 0、1、0 %s" % [barrels])
+	check(t.shots == barrels.size(), "shots 計數等於開火次數")
+
+
+func test_empty_ammo_rejected() -> void:
+	var d: Dictionary = defs.duplicate(true)
+	d.buildings.turret.ammo = {}
+	check(Defs.validate(d).contains("buildings.turret.ammo"), "空的 ammo 被拒絕：" + Defs.validate(d))

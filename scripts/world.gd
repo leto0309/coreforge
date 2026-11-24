@@ -46,6 +46,7 @@ class Building:
 	var from_cell := Vector2i(-1, -1)  ## 分流器：目前物品的來源格
 	var recv_tick := -1                ## 分流器：收到物品的 tick（同一 tick 不再轉送）
 	var last_in_dir := 3               ## 輸送帶：上一次收貨的方向索引（匯流時輪流收貨）
+	var shots := 0                     ## 砲塔：已開火次數（畫面用來讓機槍塔兩根砲管輪流）
 	var denied: Dictionary = {}        ## 輸送帶：來源格 -> 最近一次被拒絕的 tick
 
 	func center() -> Vector2:
@@ -344,7 +345,8 @@ func offer(b: Building, item: String, from_cell: Vector2i) -> bool:
 			if full or crowded or _someone_ahead_in_turn(b, from_cell):
 				b.denied[from_cell] = tick_no   # 記下這個來源正在等待
 				return false
-			b.items.append({"item": item, "p": 0.0})
+			# from：物品從哪個方向進入這格（DIRS 索引），只給畫面決定物品的移動路徑
+			b.items.append({"item": item, "p": 0.0, "from": DIRS.find(from_cell - b.pos)})
 			b.last_in_dir = DIRS.find(from_cell - b.pos)
 			b.denied.erase(from_cell)
 			return true
@@ -501,6 +503,7 @@ func _update_turret(b: Building, dt: float) -> void:
 	b.aim = (target.pos - c).angle()
 	b.cooldown = float(d.reload)
 	b.ammo -= 1
+	b.shots += 1
 	if d.has("splash"):
 		var r := float(d.splash)
 		for e in enemies:
@@ -509,7 +512,8 @@ func _update_turret(b: Building, dt: float) -> void:
 		effects.append({"type": "splash", "a": target.pos, "r": r, "t": 0.25, "max": 0.25})
 	else:
 		target.hp -= float(d.damage)
-	effects.append({"type": "shot", "a": c, "b": target.pos, "kind": b.type, "t": 0.08, "max": 0.08})
+	effects.append({"type": "shot", "a": c, "b": target.pos, "kind": b.type, "barrel": (b.shots - 1) % 2,
+			"t": 0.08, "max": 0.08})
 
 
 func nearest_enemy(from: Vector2, max_range: float) -> Enemy:
