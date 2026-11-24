@@ -271,7 +271,13 @@ func place(type: String, c: Vector2i, rot: int = 0) -> bool:
 		return false
 	var existing := building_at(c)
 	if type == "conveyor" and existing != null and existing.type == "conveyor":
-		existing.rot = posmod(rot, 4)
+		var new_rot := posmod(rot, 4)
+		if new_rot != existing.rot:
+			# 轉向時記下每個物品目前畫在哪（anchor），之後從那裡平滑走到新的出口，畫面不會跳格
+			for it in existing.items:
+				it["anchor"] = item_offset(existing.rot, it)
+				it["p0"] = float(it.p)
+		existing.rot = new_rot
 		return true
 	if can_place(type, c) != "":
 		return false
@@ -430,6 +436,49 @@ func conveyor_shape(b: Building) -> String:
 	if fed_back or fed_left == fed_right:
 		return "straight"
 	return "left" if fed_left else "right"
+
+
+## ---- 輸送帶物品的畫面位置（單位：格，相對於格子中心）。只給畫面用，不影響模擬。
+
+## 物品從哪一邊進入：後方 "straight"、左側 "left"、右側 "right"、出口那一側 "front"（收貨後輸送帶被轉向）。
+static func item_entry(rot: int, it: Dictionary) -> String:
+	var from: int = it.get("from", -1)
+	if from < 0:
+		return "straight"
+	var d: Vector2i = DIRS[rot]
+	var f: Vector2i = DIRS[from]
+	if f == Vector2i(d.y, -d.x):
+		return "left"
+	if f == Vector2i(-d.y, d.x):
+		return "right"
+	if f == d:
+		return "front"
+	return "straight"
+
+
+## 依入口在格內的路徑：直線從後方邊中點到前方邊中點；轉角沿四分之一圓從側邊中點到前方邊中點；
+## "front" 從出口中點走到格子中心再折回。p = 0 是入口，p = 1 是出口。
+static func belt_offset(entry: String, d: Vector2, p: float) -> Vector2:
+	if entry == "straight":
+		return d * (p - 0.5)
+	if entry == "front":
+		var edge := d * 0.5
+		return edge.lerp(Vector2.ZERO, p * 2.0) if p < 0.5 else Vector2.ZERO.lerp(edge, (p - 0.5) * 2.0)
+	var side := Vector2(d.y, -d.x) if entry == "left" else Vector2(-d.y, d.x)
+	var a0 := (-d).angle()
+	var sweep := wrapf((-side).angle() - a0, -PI, PI)
+	return (side + d) * 0.5 + Vector2.from_angle(a0 + sweep * p) * 0.5
+
+
+## 物品目前的畫面位置。輸送帶轉向過的物品，從轉向當下的位置（anchor）直線走到新出口；
+## 轉向時已經停在出口（p0 = 1）的物品留在原地，直到被送走。
+static func item_offset(rot: int, it: Dictionary) -> Vector2:
+	var d := Vector2(DIRS[rot])
+	if it.has("anchor"):
+		var p0: float = it.p0
+		var t := 0.0 if p0 >= 1.0 else clampf((float(it.p) - p0) / (1.0 - p0), 0.0, 1.0)
+		return (it.anchor as Vector2).lerp(d * 0.5, t)
+	return belt_offset(item_entry(rot, it), d, float(it.p))
 
 
 ## from 格上的輸送帶是否指向 to 格。

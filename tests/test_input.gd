@@ -333,7 +333,26 @@ func test_rotated_belt_and_centered_shot() -> void:
 	var it_end: Dictionary = b.items[0].duplicate()
 	it_end.p = 1.0
 	check(G.item_point(b.rot, it_end, c).is_equal_approx(c + Vector2(0, -ts * 0.5)), "最後從北邊（新出口）離開")
+	# 物品已經走到 p = 0.9 才把輸送帶反轉：轉向瞬間位置連續，之後走到新出口
+	w.place("conveyor", Vector2i(7, 5), 0)
+	var b2 = w.building_at(Vector2i(7, 5))
+	check(w.offer(b2, "copper", Vector2i(6, 5)), "從西邊收貨")
+	b2.items[0].p = 0.9
+	var c2 := (Vector2(b2.pos) + Vector2(0.5, 0.5)) * ts
+	var pos_before: Vector2 = G.item_point(b2.rot, b2.items[0], c2)
+	w.place("conveyor", Vector2i(7, 5), 2)   # 反轉成朝西
+	check(G.item_point(b2.rot, b2.items[0], c2).is_equal_approx(pos_before), "p = 0.9 時反轉，位置不跳")
+	b2.items[0].p = 1.0
+	check(G.item_point(b2.rot, b2.items[0], c2).is_equal_approx(c2 + Vector2(-ts * 0.5, 0)), "之後走到新出口（西邊）")
+	# 物品堵在舊出口（p = 1）時反轉：留在原地，不會瞬移一整格
+	w.place("conveyor", Vector2i(9, 5), 0)
+	var b3 = w.building_at(Vector2i(9, 5))
+	b3.items.append({"item": "coal", "p": 1.0, "from": World.DIRS.find(Vector2i(-1, 0))})
+	var c3 := (Vector2(b3.pos) + Vector2(0.5, 0.5)) * ts
+	var stuck: Vector2 = G.item_point(b3.rot, b3.items[0], c3)
+	w.place("conveyor", Vector2i(9, 5), 2)
+	check(G.item_point(b3.rot, b3.items[0], c3).is_equal_approx(stuck), "堵在出口的物品反轉後留在原地")
 	# 目標在塔心：曳光線仍從開火砲管的砲口畫出
-	var fx := {"type": "shot", "kind": "turret", "a": Vector2(3.5, 3.5), "b": Vector2(3.5, 3.5), "barrel": 1, "aim": 0.0}
-	var expected: Vector2 = G.turret_muzzle(fx.a * ts, Vector2.RIGHT, 1)
+	var fx := {"type": "shot", "kind": "turret", "a": Vector2(3.5, 3.5), "b": Vector2(3.5, 3.5), "barrel": 1, "aim": PI / 2.0}
+	var expected: Vector2 = G.turret_muzzle(fx.a * ts, Vector2.DOWN, 1)
 	check(G.shot_start(fx).is_equal_approx(expected), "目標在塔心時曳光線起點是砲口 %s" % [G.shot_start(fx)])

@@ -582,24 +582,10 @@ func _draw_conveyor(b: World.Building, r: Rect2, c: Vector2) -> void:
 		_draw_item(item_point(b.rot, it, c), it.item)
 
 
-## 物品的位置依它自己的入口決定：從後方進來走直線，從左／右側進來走對應的弧線。
-## 所以同一格同時有側邊輸送帶和後方鑽頭供貨時，兩種物品都從正確的一邊出現。
+## 物品的位置（像素）：依物品自己的入口走直線或弧線；輸送帶轉向過的物品從轉向時的位置平滑接到新出口。
+## 幾何在 World.item_offset()（單位：格）。
 static func item_point(rot: int, it: Dictionary, c: Vector2) -> Vector2:
-	var d: Vector2i = World.DIRS[rot]
-	var from: int = it.get("from", -1)
-	var p := float(it.p)
-	var entry := "straight"
-	if from >= 0:
-		var f: Vector2i = World.DIRS[from]
-		if f == Vector2i(d.y, -d.x):
-			entry = "left"
-		elif f == Vector2i(-d.y, d.x):
-			entry = "right"
-		elif f == d:
-			# 收貨後輸送帶被轉向，入口剛好變成出口那一側：從該側中點走到格子中心再折回，不會跳格
-			var edge := c + Vector2(d) * TS * 0.5
-			return edge.lerp(c, p * 2.0) if p < 0.5 else c.lerp(edge, (p - 0.5) * 2.0)
-	return belt_point(entry, c, Vector2(d), p)
+	return c + World.item_offset(rot, it) * TS
 
 
 ## 轉角弧線：[圓心（輸入邊與輸出邊交會的格子角落）, 起始角（輸入邊中點）, 掃過角度（±90°）]。
@@ -612,10 +598,7 @@ static func _corner_arc(shape: String, c: Vector2, dir: Vector2) -> Array:
 ## 輸送帶上進度 p（0 = 進入，1 = 離開）的物品位置。直的從後方邊中點走到前方邊中點；
 ## 轉角從側邊中點沿四分之一圓走到前方邊中點，所以和相鄰輸送帶的物品位置會接得起來。
 static func belt_point(shape: String, c: Vector2, dir: Vector2, p: float) -> Vector2:
-	if shape == "straight":
-		return c + dir * (p - 0.5) * TS
-	var arc := _corner_arc(shape, c, dir)
-	return arc[0] + Vector2.from_angle(arc[1] + arc[2] * p) * TS * 0.5
+	return c + World.belt_offset(shape, dir, p) * TS
 
 
 func _draw_item(pos: Vector2, item: String) -> void:

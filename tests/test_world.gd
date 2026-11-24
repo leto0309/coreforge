@@ -741,8 +741,7 @@ func test_shot_records_aim() -> void:
 	wd.place("turret", Vector2i(5, 6))
 	var t := wd.building_at(Vector2i(5, 6))
 	t.ammo = 3
-	t.aim = 1.0
-	var e := wd.spawn_enemy("crawler", Vector2(5.5, 6.5))   # 目標就在塔心
+	var e := wd.spawn_enemy("crawler", Vector2(5.5, 9.5))   # 目標在正下方
 	e.speed = 0.0
 	e.hp = 1.0e6
 	wd.step()
@@ -750,4 +749,5 @@ func test_shot_records_aim() -> void:
 	for fx in wd.effects:
 		if fx.type == "shot":
 			shot = fx
-	check(not shot.is_empty() and shot.has("aim") and shot.has("barrel"), "開火特效有 aim 與 barrel")
+	check(not shot.is_empty() and shot.has("barrel"), "開火特效有 barrel")
+	check(shot.has("aim") and absf(angle_difference(float(shot.aim), PI / 2.0)) < 0.01, "開火特效記下朝下的瞄準角度 (%s)" % [shot.get("aim")])
