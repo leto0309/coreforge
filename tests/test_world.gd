@@ -768,16 +768,20 @@ func _count(wd: World, type: String) -> int:
 func test_router_replaces_conveyor() -> void:
 	var wd := blank_world()
 	wd.place("conveyor", Vector2i(5, 5), 0)
+	wd.place("router", Vector2i(6, 5))   # 舊輸送帶出口的下游，可以收貨
 	var belt := wd.building_at(Vector2i(5, 5))
-	belt.items = [{"item": "copper", "p": 0.9}, {"item": "coal", "p": 0.4}]
+	belt.items = [{"item": "copper", "p": 1.0}, {"item": "coal", "p": 0.4}]
+	wd.ordered_buildings()   # 先建立更新順序快取，確認取代後快取也會更新
 	wd.resources.copper = 10
 	check(wd.can_place("router", Vector2i(5, 5)) == "", "可以把分流器放在輸送帶上")
 	check(wd.place("router", Vector2i(5, 5)), "取代成功")
 	var r := wd.building_at(Vector2i(5, 5))
 	check(r != null and r.type == "router", "這格變成分流器")
 	check(wd.resources.copper == 10 - 3 + 1, "付 3 銅、退 1 銅 (%d)" % wd.resources.copper)
-	check(_count(wd, "conveyor") == 0 and _count(wd, "router") == 1, "舊輸送帶已移除，只剩一個建築")
-	check(not wd.buildings.has(belt.id), "舊輸送帶不再更新")
+	check(_count(wd, "conveyor") == 0 and _count(wd, "router") == 2, "舊輸送帶已移除，這格只剩分流器")
+	check(not wd.buildings.has(belt.id), "舊輸送帶不在建築清單")
+	wd.step()
+	check(wd.building_at(Vector2i(6, 5)).out.is_empty(), "舊輸送帶在模擬裡也不再運作：沒有把物品送到下游")
 	check(r.out.is_empty(), "舊輸送帶上的物品被清除")
 	check(wd.resources.coal == 0, "物品沒有被退回核心（組內決定：直接清除）")
 	wd.step()   # 取代後模擬正常運作，不會出錯
