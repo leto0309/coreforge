@@ -587,6 +587,7 @@ func _draw_conveyor(b: World.Building, r: Rect2, c: Vector2) -> void:
 static func item_point(rot: int, it: Dictionary, c: Vector2) -> Vector2:
 	var d: Vector2i = World.DIRS[rot]
 	var from: int = it.get("from", -1)
+	var p := float(it.p)
 	var entry := "straight"
 	if from >= 0:
 		var f: Vector2i = World.DIRS[from]
@@ -594,7 +595,11 @@ static func item_point(rot: int, it: Dictionary, c: Vector2) -> Vector2:
 			entry = "left"
 		elif f == Vector2i(-d.y, d.x):
 			entry = "right"
-	return belt_point(entry, c, Vector2(d), float(it.p))
+		elif f == d:
+			# 收貨後輸送帶被轉向，入口剛好變成出口那一側：從該側中點走到格子中心再折回，不會跳格
+			var edge := c + Vector2(d) * TS * 0.5
+			return edge.lerp(c, p * 2.0) if p < 0.5 else c.lerp(edge, (p - 0.5) * 2.0)
+	return belt_point(entry, c, Vector2(d), p)
 
 
 ## 轉角弧線：[圓心（輸入邊與輸出邊交會的格子角落）, 起始角（輸入邊中點）, 掃過角度（±90°）]。
@@ -653,6 +658,15 @@ static func turret_muzzle(center: Vector2, aim: Vector2, barrel: int) -> Vector2
 	var bv := aim.normalized()
 	var perp := Vector2(-bv.y, bv.x)
 	return center + perp * (TURRET_BARREL_OFFSET if barrel == 0 else -TURRET_BARREL_OFFSET) + bv * TURRET_BARREL_LENGTH
+
+
+## 曳光線起點（像素）：機槍塔從開火那根砲管的砲口畫出，方向用開火當下的瞄準角度
+## （目標剛好在塔心時也正確）；其他砲塔從塔心畫出。
+static func shot_start(fx: Dictionary) -> Vector2:
+	var center: Vector2 = fx.a * TS
+	if fx.kind == "turret" and fx.has("barrel") and fx.has("aim"):
+		return turret_muzzle(center, Vector2.from_angle(fx.aim), fx.barrel)
+	return center
 
 
 ## 機槍塔：小方底座、銅色機身、兩根細砲管輪流開火。
@@ -761,10 +775,7 @@ func _draw_effects() -> void:
 		match fx.type:
 			"shot":
 				var col := Color(1, 0.9, 0.4, a) if fx.kind == "turret" else Color(0.6, 0.9, 1, a)
-				var start: Vector2 = fx.a * TS
-				if fx.kind == "turret" and fx.has("barrel"):   # 從開火那根砲管的砲口畫出
-					start = turret_muzzle(start, fx.b * TS - start, fx.barrel)
-				draw_line(start, fx.b * TS, col, 2.0 if fx.kind == "turret" else 4.0)
+				draw_line(shot_start(fx), fx.b * TS, col, 2.0 if fx.kind == "turret" else 4.0)
 			"splash":
 				draw_circle(fx.a * TS, fx.r * TS * (1.2 - a * 0.2), Color(0.6, 0.9, 1, a * 0.35))
 			"boom":

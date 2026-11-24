@@ -47,6 +47,7 @@ func _run_all() -> void:
 		"test_belt_point_geometry",
 		"test_item_point_follows_entry",
 		"test_turret_muzzles",
+		"test_rotated_belt_and_centered_shot",
 	]
 	for t in tests:
 		_fresh_world()
@@ -314,3 +315,25 @@ func test_turret_muzzles() -> void:
 	var m0: Vector2 = G.turret_muzzle(c, Vector2.RIGHT * 7.0, 0)
 	var m1: Vector2 = G.turret_muzzle(c, Vector2.RIGHT * 7.0, 1)
 	check(m0.is_equal_approx(c + Vector2(15, 3.2)) and m1.is_equal_approx(c + Vector2(15, -3.2)), "兩個砲口在瞄準方向兩側 %s %s" % [m0, m1])
+
+
+func test_rotated_belt_and_centered_shot() -> void:
+	var G = load("res://scripts/game.gd")
+	var ts: float = G.TS
+	var w = game.world
+	# 朝東的輸送帶從北邊收貨，接著被轉成朝北：物品不能跳格
+	w.place("conveyor", Vector2i(5, 5), 0)
+	var b = w.building_at(Vector2i(5, 5))
+	check(w.offer(b, "copper", Vector2i(5, 4)), "從北邊收貨")
+	var c := (Vector2(b.pos) + Vector2(0.5, 0.5)) * ts
+	var before: Vector2 = G.item_point(b.rot, b.items[0], c)
+	w.place("conveyor", Vector2i(5, 5), 3)
+	var after: Vector2 = G.item_point(b.rot, b.items[0], c)
+	check(before.is_equal_approx(after), "轉向後物品位置不變 %s -> %s" % [before, after])
+	var it_end: Dictionary = b.items[0].duplicate()
+	it_end.p = 1.0
+	check(G.item_point(b.rot, it_end, c).is_equal_approx(c + Vector2(0, -ts * 0.5)), "最後從北邊（新出口）離開")
+	# 目標在塔心：曳光線仍從開火砲管的砲口畫出
+	var fx := {"type": "shot", "kind": "turret", "a": Vector2(3.5, 3.5), "b": Vector2(3.5, 3.5), "barrel": 1, "aim": 0.0}
+	var expected: Vector2 = G.turret_muzzle(fx.a * ts, Vector2.RIGHT, 1)
+	check(G.shot_start(fx).is_equal_approx(expected), "目標在塔心時曳光線起點是砲口 %s" % [G.shot_start(fx)])

@@ -37,7 +37,8 @@ class Building:
 	var max_hp: float
 	var inv: Dictionary = {}   ## 熔爐的輸入庫存 item -> 數量
 	var out: Array = []        ## 等待送出的物品
-	var items: Array = []      ## 輸送帶上的物品 [{item, p}]，p = 0..1，索引 0 在最前面
+	var items: Array = []      ## 輸送帶上的物品 [{item, p, from}]，p = 0..1，索引 0 在最前面；
+	                           ## from = 從這格指向來源格的 DIRS 索引（只給畫面用；省略時當作從後方進來）
 	var progress: float = 0.0
 	var ammo: int = 0
 	var cooldown: float = 0.0
@@ -512,7 +513,7 @@ func _update_turret(b: Building, dt: float) -> void:
 		effects.append({"type": "splash", "a": target.pos, "r": r, "t": 0.25, "max": 0.25})
 	else:
 		target.hp -= float(d.damage)
-	effects.append({"type": "shot", "a": c, "b": target.pos, "kind": b.type, "barrel": (b.shots - 1) % 2,
+	effects.append({"type": "shot", "a": c, "b": target.pos, "kind": b.type, "barrel": (b.shots - 1) % 2, "aim": b.aim,
 			"t": 0.08, "max": 0.08})
 
 

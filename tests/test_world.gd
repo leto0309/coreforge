@@ -50,6 +50,7 @@ func _initialize() -> void:
 		"test_items_remember_entry",
 		"test_turret_barrels_alternate",
 		"test_empty_ammo_rejected",
+		"test_shot_records_aim",
 	]
 	for t in tests:
 		var before := failures
@@ -711,7 +712,7 @@ func test_turret_barrels_alternate() -> void:
 	var wd := blank_world()
 	wd.place("turret", Vector2i(5, 6))
 	var t := wd.building_at(Vector2i(5, 6))
-	t.ammo = 3
+	t.ammo = 1   # 只夠一發，第二、三發一定要用補進來的彈藥
 	var e := wd.spawn_enemy("brute", Vector2(8.5, 6.5))
 	e.speed = 0.0
 	e.hp = 1.0e6
@@ -719,7 +720,7 @@ func test_turret_barrels_alternate() -> void:
 	for i in 40:
 		wd.step()
 		if i == 1:
-			wd.offer(t, "copper", Vector2i(4, 6))   # 第一發之後馬上補彈
+			check(t.ammo == 0 and wd.offer(t, "copper", Vector2i(4, 6)), "第一發打完後補彈成功")
 		for fx in wd.effects:
 			if fx.type == "shot" and fx.t >= fx.max - World.TICK - 1.0e-6:
 				barrels.append(fx.barrel)
@@ -732,3 +733,21 @@ func test_empty_ammo_rejected() -> void:
 	var d: Dictionary = defs.duplicate(true)
 	d.buildings.turret.ammo = {}
 	check(Defs.validate(d).contains("buildings.turret.ammo"), "空的 ammo 被拒絕：" + Defs.validate(d))
+
+
+## 開火特效記下當下的瞄準角度（目標剛好在塔心時，畫面仍能算出砲口方向）。
+func test_shot_records_aim() -> void:
+	var wd := blank_world()
+	wd.place("turret", Vector2i(5, 6))
+	var t := wd.building_at(Vector2i(5, 6))
+	t.ammo = 3
+	t.aim = 1.0
+	var e := wd.spawn_enemy("crawler", Vector2(5.5, 6.5))   # 目標就在塔心
+	e.speed = 0.0
+	e.hp = 1.0e6
+	wd.step()
+	var shot: Dictionary = {}
+	for fx in wd.effects:
+		if fx.type == "shot":
+			shot = fx
+	check(not shot.is_empty() and shot.has("aim") and shot.has("barrel"), "開火特效有 aim 與 barrel")
