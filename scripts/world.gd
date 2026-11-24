@@ -1,0 +1,929 @@
+extends RefCounted
+## 純模擬層：格子地圖、建築、物流、敵人、波次。
+## 不依賴任何節點或畫面，可以在 headless 自動測試中直接呼叫 step()。
+## 座標單位是「格」：格子 (x, y) 的中心點是 Vector2(x + 0.5, y + 0.5)。
+
+const DIRS: Array[Vector2i] = [Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 0), Vector2i(0, -1)]
+const T_GROUND := 0
+const T_ROCK := 1
+const T_COPPER := 2
+const T_COAL := 3
+const ORE_ITEM := {T_COPPER: "copper", T_COAL: "coal"}
+
+const TICK := 1.0 / 30.0          ## 固定模擬步長（秒）
+const CONVEYOR_SPACING := 0.34    ## 同一條輸送帶上物品的最小間距（格）
+const CONVEYOR_CAP := 3           ## 每格輸送帶最多物品數
+const BUFFER_CAP := 10            ## 建築內部緩衝上限
+const BUILDING_PATH_COST := 14.0  ## 敵人「穿過」建築（需要先打掉）的路徑成本
+const DETOUR_SLACK := 14.0        ## 繞路成本最多可以比破牆成本多這麼多，超過就改成破牆
+const INF := 1.0e9
+const TIME_EPS := 1.0e-6          ## 計時器歸零的容許誤差（0.7 秒 = 21 個 tick，浮點相減會留下極小餘數）
+const ENEMY_BULLET_SPEED := 9.0   ## 敵人子彈飛行速度（格/秒）
+const ENEMY_DEFAULT_RANGE := 2.0  ## 敵人攻擊射程（格），defs 可用 range 覆寫
+const ENEMY_DEFAULT_RELOAD := 0.8 ## 敵人射擊間隔（秒），defs 可用 reload 覆寫
+const MIN_W := 16                 ## 地圖最小尺寸（小於此值會自動放大）
+const MIN_H := 8
+## 能從輸送帶收貨的建築（拖曳輸送帶碰到它們會自動接上）
+const ACCEPTORS := ["conveyor", "core", "router", "smelter", "turret", "cannon"]
+
+
+class Building:
+	var id: int
+	var type: String
+	var pos: Vector2i      ## 左上角格子
+	var size: int = 1
+	var rot: int = 0       ## 0 右、1 下、2 左、3 上
+	var hp: float
+	var max_hp: float
+	var inv: Dictionary = {}   ## 熔爐的輸入庫存 item -> 數量
+	var out: Array = []        ## 等待送出的物品
+	var items: Array = []      ## 輸送帶上的物品 [{item, p, from}]，p = 0..1，索引 0 在最前面；
+							   ## from = 從這格指向來源格的 DIRS 索引（只給畫面用；省略時當作從後方進來）
+	var progress: float = 0.0
+	var ammo: int = 0
+	var cooldown: float = 0.0
+	var aim: float = 0.0
+	var next_out: int = 0
+	var from_cell := Vector2i(-1, -1)  ## 分流器：目前物品的來源格
+	var recv_tick := -1                ## 分流器：收到物品的 tick（同一 tick 不再轉送）
+	var last_in_dir := 3               ## 輸送帶：上一次收貨的方向索引（匯流時輪流收貨）
+	var shots := 0                     ## 砲塔：已開火次數（畫面用來讓機槍塔兩根砲管輪流）
+	var denied: Dictionary = {}        ## 輸送帶：來源格 -> 最近一次被拒絕的 tick
+
+	func center() -> Vector2:
+		return Vector2(pos) + Vector2(size, size) * 0.5
+
+
+class Enemy:
+	var id: int
+	var type: String
+	var pos: Vector2
+	var hp: float
+	var max_hp: float
+	var speed: float
+	var dps: float
+	var radius: float
+	var reward: int
+	var offset: Vector2   ## 讓同一路徑上的敵人稍微錯開
+	var attack_range: float = 2.0
+	var reload: float = 0.8
+	var shot_damage: float = 0.0   ## 每發子彈傷害 = dps * reload，總輸出與舊版持續傷害相同
+	var cooldown: float = 0.0
+
+
+var defs: Dictionary
+var rules: Dictionary
+var w: int
+var h: int
+var terrain: PackedByteArray
+var cell_bld: PackedInt32Array
+var buildings: Dictionary = {}   ## id -> Building
+var _ordered: Array = []         ## 依位置（列、行）排序的建築，更新順序與建造順序無關
+var _order_dirty := true
+var next_id := 1
+var core: Building
+var resources: Dictionary = {}
+var enemies: Array = []
+var projectiles: Array = []      ## 敵人子彈 [{pos, from, tid, dmg, kind}]，給畫面繪製
+var effects: Array = []          ## 給畫面用的短暫特效
+var flow: PackedFloat32Array     ## Flow Field：每格到核心的路徑成本（建築可打穿）
+var flow_open: PackedFloat32Array ## Flow Field：建築當牆壁；有值代表走得到核心而不必破牆
+var flow_dirty := true
+var spawns: Array[Vector2i] = []
+var wave := 0
+var max_wave := 10
+var wave_timer := 0.0
+var spawn_queue: Array = []
+var spawn_timer := 0.0
+var spawn_rr := 0
+var state := "playing"           ## playing / won / lost
+var time := 0.0
+var tick_no := 0
+var kills := 0
+var rng := RandomNumberGenerator.new()
+var error := ""                  ## 產生地圖失敗的原因（空字串代表正常）
+
+
+func _init(p_defs: Dictionary, width: int = 48, height: int = 32, map_seed: int = 20261121, generate: bool = true) -> void:
+	defs = p_defs
+	rules = defs.rules
+	w = maxi(width, MIN_W)
+	h = maxi(height, MIN_H)
+	terrain.resize(w * h)
+	terrain.fill(T_GROUND)
+	cell_bld.resize(w * h)
+	cell_bld.fill(0)
+	flow.resize(w * h)
+	flow.fill(INF)
+	flow_open.resize(w * h)
+	flow_open.fill(INF)
+	for item in defs.items:
+		resources[item] = 0
+	for item in rules.start_resources:
+		resources[item] = int(rules.start_resources[item])
+	max_wave = int(rules.max_wave)
+	wave_timer = float(rules.first_wave_delay)
+	rng.seed = map_seed
+	if generate:
+		error = generate_map()
+
+
+# ---------------------------------------------------------------- 地圖
+
+func idx(c: Vector2i) -> int:
+	return c.y * w + c.x
+
+
+func in_bounds(c: Vector2i) -> bool:
+	return c.x >= 0 and c.y >= 0 and c.x < w and c.y < h
+
+
+func get_terrain(c: Vector2i) -> int:
+	return terrain[idx(c)] if in_bounds(c) else T_ROCK
+
+
+func set_terrain(c: Vector2i, t: int) -> void:
+	if in_bounds(c):
+		terrain[idx(c)] = t
+		flow_dirty = true
+
+
+func building_at(c: Vector2i) -> Building:
+	if not in_bounds(c):
+		return null
+	var id := cell_bld[idx(c)]
+	return buildings.get(id) if id != 0 else null
+
+
+## 產生地圖。礦區位置依地圖寬高的比例計算，小地圖也一定有銅礦與煤礦。
+## 回傳空字串代表成功，否則回傳錯誤原因（例如核心放不下）。
+func generate_map() -> String:
+	var cs := int(defs.buildings.core.size)
+	var core_pos := Vector2i(w - cs - 6, h / 2 - cs / 2)
+	if core_pos.x < 3 or core_pos.y < 0 or core_pos.y + cs > h:
+		return "Core size %d does not fit in a %dx%d map" % [cs, w, h]
+	for i in 30:
+		var c := Vector2i(rng.randi_range(5, w - 3), rng.randi_range(0, h - 1))
+		_fill_circle(c, rng.randf_range(1.0, 2.6), T_ROCK)
+	var keep_clear := Rect2i(core_pos - Vector2i(2, 2), Vector2i(cs + 4, cs + 4))
+	for y in range(keep_clear.position.y, keep_clear.end.y):
+		for x in range(keep_clear.position.x, keep_clear.end.x):
+			set_terrain(Vector2i(x, y), T_GROUND)
+	spawns = []
+	for y in [h / 2, mini(5, h - 1), maxi(h - 6, 0)]:
+		if not spawns.has(Vector2i(1, y)):
+			spawns.append(Vector2i(1, y))
+	for s in spawns:
+		_fill_circle(s, 2.5, T_GROUND)
+	# 礦區最後才放（不會被清空），但避開核心周圍
+	var r := clampf(minf(w, h) * 0.075, 1.2, 2.4)
+	for f in [Vector2(0.69, 0.28), Vector2(0.67, 0.72), Vector2(0.52, 0.53)]:
+		_fill_ore(Vector2i(int(w * f.x), int(h * f.y)), r, T_COPPER, keep_clear)
+	for f in [Vector2(0.54, 0.12), Vector2(0.56, 0.85)]:
+		_fill_ore(Vector2i(int(w * f.x), int(h * f.y)), r * 0.9, T_COAL, keep_clear)
+	# 小地圖的礦區可能全落在核心區被清掉：在核心區左側補一塊
+	var fallback_x := maxi(keep_clear.position.x - 3, 2)
+	if not terrain.has(T_COPPER):
+		_fill_ore(Vector2i(fallback_x, h / 4), r, T_COPPER, keep_clear)
+	if not terrain.has(T_COAL):
+		_fill_ore(Vector2i(fallback_x, h * 3 / 4), r * 0.9, T_COAL, keep_clear)
+	if place_core(core_pos) == null:
+		return "Cannot place the core"
+	recompute_flow()
+	# 保證每個出生點都走得到核心：走不到就挖一條通道
+	for s in spawns:
+		if flow[idx(s)] >= INF:
+			_carve(s, core_pos + Vector2i(cs / 2, cs / 2))
+	recompute_flow()
+	return ""
+
+
+func _fill_ore(center: Vector2i, r: float, t: int, avoid: Rect2i) -> void:
+	_fill_circle(center, r, t)
+	# 確保中心那格一定是礦（半徑很小時也一樣），並把落在核心區的礦清掉
+	set_terrain(center, t)
+	for y in range(avoid.position.y, avoid.end.y):
+		for x in range(avoid.position.x, avoid.end.x):
+			if get_terrain(Vector2i(x, y)) == t:
+				set_terrain(Vector2i(x, y), T_GROUND)
+
+
+func _fill_circle(center: Vector2i, r: float, t: int) -> void:
+	var ri := int(ceil(r))
+	for y in range(center.y - ri, center.y + ri + 1):
+		for x in range(center.x - ri, center.x + ri + 1):
+			if Vector2(x - center.x, y - center.y).length() <= r:
+				set_terrain(Vector2i(x, y), t)
+
+
+func _carve(from: Vector2i, to: Vector2i) -> void:
+	var c := from
+	while c != to:
+		var d := to - c
+		c += Vector2i(signi(d.x), 0) if abs(d.x) >= abs(d.y) else Vector2i(0, signi(d.y))
+		if get_terrain(c) == T_ROCK:
+			set_terrain(c, T_GROUND)
+
+
+## 放置核心；占地超出地圖或與其他建築重疊時回傳 null，且不改變任何狀態。
+func place_core(pos: Vector2i) -> Building:
+	var size := int(defs.buildings.core.size)
+	for y in size:
+		for x in size:
+			var c := pos + Vector2i(x, y)
+			if not in_bounds(c) or building_at(c) != null:
+				return null
+	core = _add_building("core", pos, size, 0)
+	return core
+
+
+# ---------------------------------------------------------------- 建造
+
+func can_afford(cost: Dictionary) -> bool:
+	for item in cost:
+		if resources.get(item, 0) < int(cost[item]):
+			return false
+	return true
+
+
+## 回傳空字串代表可以放置，否則回傳原因。
+func can_place(type: String, c: Vector2i) -> String:
+	if state != "playing":
+		return "The game is over"
+	if not defs.buildings.has(type) or not defs.buildings[type].get("buildable", true):
+		return "This cannot be built"
+	if not in_bounds(c):
+		return "Outside the map"
+	if get_terrain(c) == T_ROCK:
+		return "Cannot build on rock"
+	var existing := building_at(c)
+	if is_swap(existing, type):
+		# 輸送帶與分流器可以互相取代：手上資源要夠付新建築的成本，否則不能換
+		if not can_afford(defs.buildings[type].cost):
+			return "Not enough resources"
+		return ""
+	if existing != null:
+		return "This tile is already occupied"
+	if type == "drill" and not ORE_ITEM.has(get_terrain(c)):
+		return "Drills must be placed on ore"
+	if not can_afford(defs.buildings[type].cost):
+		return "Not enough resources"
+	return ""
+
+
+## existing 是否可以被新建築 type 直接取代（輸送帶 <-> 分流器）。
+func is_swap(existing: Building, type: String) -> bool:
+	if existing == null:
+		return false
+	return (existing.type == "conveyor" and type == "router") or (existing.type == "router" and type == "conveyor")
+
+
+## 放置建築。對既有輸送帶再放輸送帶 = 免費改方向。
+## 輸送帶與分流器互相取代時：先付新建築的成本，再全額退回舊建築的成本；
+## 舊建築上的物品會消失。
+func place(type: String, c: Vector2i, rot: int = 0) -> bool:
+	if state != "playing":
+		return false
+	var existing := building_at(c)
+	if type == "conveyor" and existing != null and existing.type == "conveyor":
+		var new_rot := posmod(rot, 4)
+		if new_rot != existing.rot:
+			# 轉向時記下每個物品目前畫在哪（anchor），之後從那裡平滑走到新的出口，畫面不會跳格
+			for it in existing.items:
+				it["anchor"] = item_offset(existing.rot, it)
+				it["p0"] = float(it.p)
+		existing.rot = new_rot
+		return true
+	if can_place(type, c) != "":
+		return false
+	var cost: Dictionary = defs.buildings[type].cost
+	for item in cost:
+		resources[item] -= int(cost[item])
+	if existing != null:
+		var refund: Dictionary = defs.buildings[existing.type].cost
+		for item in refund:
+			resources[item] = resources.get(item, 0) + int(refund[item])
+		_remove_building(existing)
+	_add_building(type, c, 1, posmod(rot, 4))
+	return true
+
+
+## 拆除並全額退費。核心不可拆。
+func demolish(c: Vector2i) -> bool:
+	var b := building_at(c)
+	if b == null or b == core or state != "playing":
+		return false
+	var cost: Dictionary = defs.buildings[b.type].cost
+	for item in cost:
+		resources[item] = resources.get(item, 0) + int(cost[item])
+	_remove_building(b)
+	return true
+
+
+func _add_building(type: String, pos: Vector2i, size: int, rot: int) -> Building:
+	var b := Building.new()
+	b.id = next_id
+	next_id += 1
+	b.type = type
+	b.pos = pos
+	b.size = size
+	b.rot = rot
+	b.max_hp = float(defs.buildings[type].hp)
+	b.hp = b.max_hp
+	buildings[b.id] = b
+	_order_dirty = true
+	for y in size:
+		for x in size:
+			cell_bld[idx(pos + Vector2i(x, y))] = b.id
+	flow_dirty = true
+	return b
+
+
+func _remove_building(b: Building) -> void:
+	buildings.erase(b.id)
+	_order_dirty = true
+	for y in b.size:
+		for x in b.size:
+			cell_bld[idx(b.pos + Vector2i(x, y))] = 0
+	flow_dirty = true
+
+
+func damage_building(b: Building, amount: float) -> void:
+	b.hp -= amount
+	if b.hp <= 0.0:
+		if b == core:
+			b.hp = 0.0
+			state = "lost"
+		else:
+			effects.append({"type": "boom", "a": b.center(), "t": 0.35, "max": 0.35})
+			_remove_building(b)
+
+
+# ---------------------------------------------------------------- 物流
+
+## 嘗試把物品交給建築 b；from_cell 是物品來源格。成功回傳 true。
+func offer(b: Building, item: String, from_cell: Vector2i) -> bool:
+	match b.type:
+		"conveyor":
+			if from_cell == b.pos + DIRS[b.rot]:
+				return false   # 不從前方倒灌
+			var full: bool = b.items.size() >= CONVEYOR_CAP
+			var crowded: bool = not b.items.is_empty() and b.items[-1].p < CONVEYOR_SPACING
+			if full or crowded or _someone_ahead_in_turn(b, from_cell):
+				b.denied[from_cell] = tick_no   # 記下這個來源正在等待
+				return false
+			# from：物品從哪個方向進入這格（DIRS 索引），只給畫面決定物品的移動路徑
+			b.items.append({"item": item, "p": 0.0, "from": DIRS.find(from_cell - b.pos)})
+			b.last_in_dir = DIRS.find(from_cell - b.pos)
+			b.denied.erase(from_cell)
+			return true
+		"core":
+			resources[item] = resources.get(item, 0) + 1
+			return true
+		"router":
+			if not b.out.is_empty():
+				return false
+			b.out.append(item)
+			b.from_cell = from_cell
+			b.recv_tick = tick_no
+			return true
+		"smelter":
+			var need: Dictionary = defs.buildings.smelter.input
+			if not need.has(item) or b.inv.get(item, 0) >= BUFFER_CAP:
+				return false
+			b.inv[item] = b.inv.get(item, 0) + 1
+			return true
+		"turret", "cannon":
+			var ammo_def: Dictionary = defs.buildings[b.type].ammo
+			if not ammo_def.has(item):
+				return false
+			var shots := int(ammo_def[item])
+			if b.ammo + shots > int(rules.max_ammo):
+				return false
+			b.ammo += shots
+			return true
+	return false
+
+
+## 匯流輪流規則：從「上次收貨方向的下一個方向」開始輪詢，
+## 若輪到 from_cell 之前有其他正在等待的來源（上一步或這一步被拒絕過），就讓它先。
+## 任何種類的來源（輸送帶、分流器、鑽頭、熔爐）都一視同仁，結果與更新順序無關。
+func _someone_ahead_in_turn(b: Building, from_cell: Vector2i) -> bool:
+	var from_dir := DIRS.find(from_cell - b.pos)
+	if from_dir < 0:
+		return false
+	for k in range(1, 5):
+		var dir := (b.last_in_dir + k) % 4
+		if dir == from_dir:
+			return false
+		var c := b.pos + DIRS[dir]
+		if b.denied.get(c, -10) >= tick_no - 1 and building_at(c) != null:
+			return true
+	return false
+
+
+## 把 b.out 最前面的物品輪流送給相鄰建築（每個 tick 最多送一個）。
+func _push_out(b: Building) -> void:
+	if b.out.is_empty() or b.recv_tick == tick_no:
+		return
+	for i in 4:
+		var dir := (b.next_out + i) % 4
+		var nc := b.pos + DIRS[dir]
+		if b.type == "router" and nc == b.from_cell:
+			continue
+		var nb := building_at(nc)
+		if nb == null or nb == b:
+			continue
+		if offer(nb, b.out[0], b.pos):
+			b.out.pop_front()
+			b.next_out = (dir + 1) % 4
+			return
+
+
+## 輸送帶的外觀形狀（只影響畫面，不影響模擬）：
+##   "left" / "right"：只有一條輸送帶從左側／右側（相對於輸送方向）送進來，後方沒有 → 畫成轉角
+##   "straight"：其他情況（沒有輸入、從後方輸入、後方加側邊、兩側同時輸入）
+## 只把「指向這一格的輸送帶」當成輸入。
+func conveyor_shape(b: Building) -> String:
+	if b.type != "conveyor":
+		return "straight"
+	var d: Vector2i = DIRS[b.rot]
+	var left := Vector2i(d.y, -d.x)    # 畫面座標 y 朝下：面向右時，左側是上方
+	var right := -left
+	var fed_back := _feeds_into(b.pos - d, b.pos)
+	var fed_left := _feeds_into(b.pos + left, b.pos)
+	var fed_right := _feeds_into(b.pos + right, b.pos)
+	if fed_back or fed_left == fed_right:
+		return "straight"
+	return "left" if fed_left else "right"
+
+
+## ---- 輸送帶物品的畫面位置（單位：格，相對於格子中心）。只給畫面用，不影響模擬。
+
+## 物品從哪一邊進入：後方 "straight"、左側 "left"、右側 "right"、出口那一側 "front"（收貨後輸送帶被轉向）。
+static func item_entry(rot: int, it: Dictionary) -> String:
+	var from: int = it.get("from", -1)
+	if from < 0:
+		return "straight"
+	var d: Vector2i = DIRS[rot]
+	var f: Vector2i = DIRS[from]
+	if f == Vector2i(d.y, -d.x):
+		return "left"
+	if f == Vector2i(-d.y, d.x):
+		return "right"
+	if f == d:
+		return "front"
+	return "straight"
+
+
+## 依入口在格內的路徑：直線從後方邊中點到前方邊中點；轉角沿四分之一圓從側邊中點到前方邊中點；
+## "front" 從出口中點走到格子中心再折回。p = 0 是入口，p = 1 是出口。
+static func belt_offset(entry: String, d: Vector2, p: float) -> Vector2:
+	if entry == "straight":
+		return d * (p - 0.5)
+	if entry == "front":
+		var edge := d * 0.5
+		return edge.lerp(Vector2.ZERO, p * 2.0) if p < 0.5 else Vector2.ZERO.lerp(edge, (p - 0.5) * 2.0)
+	var side := Vector2(d.y, -d.x) if entry == "left" else Vector2(-d.y, d.x)
+	var a0 := (-d).angle()
+	var sweep := wrapf((-side).angle() - a0, -PI, PI)
+	return (side + d) * 0.5 + Vector2.from_angle(a0 + sweep * p) * 0.5
+
+
+## 物品目前的畫面位置。輸送帶轉向過的物品，從轉向當下的位置（anchor）直線走到新出口；
+## 轉向時已經停在出口（p0 = 1）的物品留在原地，直到被送走。
+static func item_offset(rot: int, it: Dictionary) -> Vector2:
+	var d := Vector2(DIRS[rot])
+	if it.has("anchor"):
+		var p0: float = it.p0
+		var t := 0.0 if p0 >= 1.0 else clampf((float(it.p) - p0) / (1.0 - p0), 0.0, 1.0)
+		return (it.anchor as Vector2).lerp(d * 0.5, t)
+	return belt_offset(item_entry(rot, it), d, float(it.p))
+
+
+## from 格上的輸送帶是否指向 to 格。
+func _feeds_into(from: Vector2i, to: Vector2i) -> bool:
+	var f := building_at(from)
+	return f != null and f.type == "conveyor" and f.pos + DIRS[f.rot] == to
+
+
+## 第一階段：只在格內推進物品，不跨格。
+func _move_conveyor(b: Building, dt: float) -> void:
+	var move: float = float(defs.buildings.conveyor.speed) * dt
+	for i in b.items.size():
+		var it: Dictionary = b.items[i]
+		var limit: float = 1.0 if i == 0 else b.items[i - 1].p - CONVEYOR_SPACING
+		var np := minf(it.p + move, limit)
+		if np > it.p:
+			it.p = np
+
+
+## 第二階段：最前面的物品到達終點後交給前方建築。
+## 分成兩階段，讓結果不受建築建造順序影響。
+func _transfer_conveyor(b: Building) -> void:
+	if not b.items.is_empty() and b.items[0].p >= 1.0:
+		var nb := building_at(b.pos + DIRS[b.rot])
+		if nb != null and nb != b and offer(nb, b.items[0].item, b.pos):
+			b.items.pop_front()
+
+
+func _update_drill(b: Building, dt: float) -> void:
+	var item: String = ORE_ITEM.get(get_terrain(b.pos), "")
+	if item != "" and b.out.size() < BUFFER_CAP:
+		b.progress += dt
+		var t := float(defs.buildings.drill.time)
+		if b.progress >= t:
+			b.progress -= t
+			b.out.append(item)
+	_push_out(b)
+
+
+func _update_smelter(b: Building, dt: float) -> void:
+	var d: Dictionary = defs.buildings.smelter
+	var batch := 0
+	for item in d.output:
+		batch += int(d.output[item])
+	var ready := b.out.size() + batch <= BUFFER_CAP   # 整批產出放得下才開工
+	for item in d.input:
+		if b.inv.get(item, 0) < int(d.input[item]):
+			ready = false
+	if ready:
+		b.progress += dt
+		if b.progress >= float(d.time):
+			b.progress = 0.0
+			for item in d.input:
+				b.inv[item] -= int(d.input[item])
+			for item in d.output:
+				for n in int(d.output[item]):
+					b.out.append(item)
+	_push_out(b)
+
+
+# ---------------------------------------------------------------- 砲塔
+
+func _update_turret(b: Building, dt: float) -> void:
+	b.cooldown = maxf(b.cooldown - dt, 0.0)
+	if b.ammo <= 0 or b.cooldown > TIME_EPS:
+		return
+	var d: Dictionary = defs.buildings[b.type]
+	var c := b.center()
+	var target: Enemy = nearest_enemy(c, float(d.range))
+	if target == null:
+		return
+	b.aim = (target.pos - c).angle()
+	b.cooldown = float(d.reload)
+	b.ammo -= 1
+	b.shots += 1
+	if d.has("splash"):
+		var r := float(d.splash)
+		for e in enemies:
+			if e.pos.distance_to(target.pos) <= r + e.radius:
+				e.hp -= float(d.damage)
+		effects.append({"type": "splash", "a": target.pos, "r": r, "t": 0.25, "max": 0.25})
+	else:
+		target.hp -= float(d.damage)
+	effects.append({"type": "shot", "a": c, "b": target.pos, "kind": b.type, "barrel": (b.shots - 1) % 2, "aim": b.aim,
+			"t": 0.08, "max": 0.08})
+
+
+func nearest_enemy(from: Vector2, max_range: float) -> Enemy:
+	var best: Enemy = null
+	var best_d := max_range
+	for e in enemies:
+		if e.hp <= 0.0:
+			continue
+		var dist: float = e.pos.distance_to(from)
+		if dist <= best_d:
+			best_d = dist
+			best = e
+	return best
+
+
+# ---------------------------------------------------------------- Flow Field
+
+## through_buildings = true：建築可以「打穿」，成本 BUILDING_PATH_COST；
+## false：建築視為牆壁（核心除外），用來找出不必開火就能走到核心的缺口。
+func _cell_cost(c: Vector2i, through_buildings: bool = true) -> float:
+	if get_terrain(c) == T_ROCK:
+		return INF
+	var b := building_at(c)
+	if b != null and b != core:
+		return BUILDING_PATH_COST if through_buildings else INF
+	return 1.0
+
+
+## 兩張 Flow Field：
+##   flow      建築可打穿（成本 14），沒有缺口時敵人照它走並開火破牆
+##   flow_open 建築當牆壁，只要有缺口就會有值，敵人繞過去不停下
+func recompute_flow() -> void:
+	flow_dirty = false
+	_dijkstra(flow, true)
+	_dijkstra(flow_open, false)
+
+
+## Dijkstra：從核心往外擴散，算出每格走到核心的最小成本。
+func _dijkstra(field: PackedFloat32Array, through_buildings: bool) -> void:
+	field.fill(INF)
+	if core == null:
+		return
+	var heap_p: Array[float] = []
+	var heap_i: Array[int] = []
+	for y in core.size:
+		for x in core.size:
+			var i := idx(core.pos + Vector2i(x, y))
+			field[i] = 0.0
+			_heap_push(heap_p, heap_i, 0.0, i)
+	while not heap_i.is_empty():
+		var top := _heap_pop(heap_p, heap_i)
+		var d: float = top[0]
+		var ci: int = top[1]
+		if d > field[ci]:
+			continue
+		var c := Vector2i(ci % w, ci / w)
+		for dir in DIRS:
+			var n := c + dir
+			if not in_bounds(n):
+				continue
+			var cost := _cell_cost(n, through_buildings)
+			if cost >= INF:
+				continue
+			var nd := d + cost
+			var ni := idx(n)
+			if nd < field[ni]:
+				field[ni] = nd
+				_heap_push(heap_p, heap_i, nd, ni)
+
+
+func flow_at(c: Vector2i) -> float:
+	return flow[idx(c)] if in_bounds(c) else INF
+
+
+func flow_open_at(c: Vector2i) -> float:
+	return flow_open[idx(c)] if in_bounds(c) else INF
+
+
+## 在 field 上挑出周圍四格中成本最低的格子（都沒有更低就回傳原格）。
+func _best_neighbor(cell: Vector2i, field_at: Callable) -> Vector2i:
+	var best := cell
+	var best_v: float = field_at.call(cell)
+	for dir in DIRS:
+		var n := cell + dir
+		var v: float = field_at.call(n)
+		if v < best_v:
+			best_v = v
+			best = n
+	return best
+
+
+func _heap_push(hp: Array[float], hi: Array[int], p: float, i: int) -> void:
+	hp.append(p)
+	hi.append(i)
+	var k := hp.size() - 1
+	while k > 0:
+		var parent := (k - 1) / 2
+		if hp[parent] <= hp[k]:
+			break
+		_heap_swap(hp, hi, k, parent)
+		k = parent
+
+
+func _heap_pop(hp: Array[float], hi: Array[int]) -> Array:
+	var result := [hp[0], hi[0]]
+	var last := hp.size() - 1
+	_heap_swap(hp, hi, 0, last)
+	hp.pop_back()
+	hi.pop_back()
+	var k := 0
+	var n := hp.size()
+	while true:
+		var l := k * 2 + 1
+		var r := l + 1
+		var m := k
+		if l < n and hp[l] < hp[m]:
+			m = l
+		if r < n and hp[r] < hp[m]:
+			m = r
+		if m == k:
+			break
+		_heap_swap(hp, hi, k, m)
+		k = m
+	return result
+
+
+func _heap_swap(hp: Array[float], hi: Array[int], a: int, b: int) -> void:
+	var tp := hp[a]
+	hp[a] = hp[b]
+	hp[b] = tp
+	var ti := hi[a]
+	hi[a] = hi[b]
+	hi[b] = ti
+
+
+# ---------------------------------------------------------------- 敵人與波次
+
+func spawn_enemy(type: String, pos: Vector2, hp_scale: float = 1.0) -> Enemy:
+	var d: Dictionary = defs.enemies[type]
+	var e := Enemy.new()
+	e.id = next_id
+	next_id += 1
+	e.type = type
+	e.pos = pos
+	e.max_hp = float(d.hp) * hp_scale
+	e.hp = e.max_hp
+	e.speed = float(d.speed)
+	e.dps = float(d.dps)
+	e.radius = float(d.radius)
+	e.reward = int(d.reward)
+	e.attack_range = float(d.get("range", ENEMY_DEFAULT_RANGE)+rng.randf_range(-0.5,0.5))
+	e.reload = maxf(float(d.get("reload", ENEMY_DEFAULT_RELOAD)), TICK)
+	e.shot_damage = float(d.get("damage", e.dps * e.reload))
+	e.offset = Vector2(rng.randf_range(-0.22, 0.22), rng.randf_range(-0.22, 0.22))
+	enemies.append(e)
+	return e
+
+
+func _update_enemy(e: Enemy, dt: float) -> void:
+	var cell := Vector2i(floori(e.pos.x), floori(e.pos.y))
+	e.cooldown = maxf(e.cooldown - dt, 0.0)
+	# 建築蓋在敵人腳下：朝它開火
+	var here := building_at(cell)
+	if here != null:
+		_enemy_shoot(e, here)
+		return
+	# 有缺口，且繞路成本 <= 破牆成本 + DETOUR_SLACK：繞過去，不停下；射程內有建築就順便開火
+	var open_cost := flow_open_at(cell)
+	if open_cost < INF and open_cost <= flow_at(cell) + DETOUR_SLACK:
+		var passing := nearest_building(e.pos, e.attack_range)
+		if passing != null:
+			_enemy_shoot(e, passing)
+		var next := _best_neighbor(cell, flow_open_at)
+		if next == cell:
+			_move_toward(e, Vector2(cell) + Vector2(0.5, 0.5), dt)
+		else:
+			_move_toward(e, Vector2(next) + Vector2(0.5, 0.5) + e.offset, dt)
+		return
+	# 沒有缺口，或繞路太遠：射程內有建築就停下來開火，打穿之後才繼續走
+	var in_range := nearest_building(e.pos, e.attack_range)
+	if in_range != null:
+		_enemy_shoot(e, in_range)
+		return
+	var best := _best_neighbor(cell, flow_at)
+	if best == cell:
+		_move_toward(e, Vector2(cell) + Vector2(0.5, 0.5), dt)
+		return
+	var target_b := building_at(best)
+	if target_b != null:
+		# 前方有建築擋路：優先打擋路的那棟
+		_enemy_shoot(e, target_b)
+		_move_toward(e, Vector2(cell) + Vector2(0.5, 0.5) + e.offset, dt)
+	else:
+		_move_toward(e, Vector2(best) + Vector2(0.5, 0.5) + e.offset, dt)
+
+
+## 找出離 from 最近、且在 max_range 格內的建築（距離從建築中心算，同距離時取先掃到的，結果固定）。
+func nearest_building(from: Vector2, max_range: float) -> Building:
+	var ri := int(ceil(max_range)) + 1
+	var cx := floori(from.x)
+	var cy := floori(from.y)
+	var best: Building = null
+	var best_d := INF
+	for y in range(cy - ri, cy + ri + 1):
+		for x in range(cx - ri, cx + ri + 1):
+			var b := building_at(Vector2i(x, y))
+			if b == null or b == best:
+				continue
+			var dist := from.distance_to(b.center())
+			if dist <= max_range + float(b.size) * 0.5 and dist < best_d:
+				best_d = dist
+				best = b
+	return best
+
+
+## 敵人朝建築 b 發射一顆子彈（冷卻結束且在射程內才會發射）。
+func _enemy_shoot(e: Enemy, b: Building) -> void:
+	if e.cooldown > TIME_EPS:
+		return
+	var tc := b.center()
+	if e.pos.distance_to(tc) > e.attack_range + float(b.size) * 0.5:
+		return
+	e.cooldown = e.reload
+	projectiles.append({"pos": e.pos, "from": e.pos, "tid": b.id, "dmg": e.shot_damage, "kind": e.type})
+	effects.append({"type": "muzzle", "a": e.pos, "t": 0.06, "max": 0.06})
+
+
+## 子彈追著目標建築飛行；抵達時造成傷害，目標已被拆掉則子彈消失。
+func _update_projectiles(dt: float) -> void:
+	var live: Array = []
+	for p in projectiles:
+		var b: Building = buildings.get(p.tid)
+		if b == null:
+			continue
+		var tc := b.center()
+		var step_len := ENEMY_BULLET_SPEED * dt
+		if p.pos.distance_to(tc) <= step_len:
+			effects.append({"type": "hit", "a": tc, "t": 0.12, "max": 0.12})
+			damage_building(b, p.dmg)
+			if state != "playing":
+				break
+		else:
+			p.pos = p.pos.move_toward(tc, step_len)
+			live.append(p)
+	projectiles = live
+
+
+func _move_toward(e: Enemy, target: Vector2, dt: float) -> void:
+	e.pos = e.pos.move_toward(target, e.speed * dt)
+
+
+func start_next_wave() -> void:
+	if wave >= max_wave or state != "playing":
+		return
+	wave += 1
+	wave_timer = float(rules.wave_interval)
+	var hp_scale := 1.0 + float(rules.hp_growth) * (wave - 1)
+	var wv: Dictionary = rules.waves
+	var crawlers := int(wv.crawler_base) + wave * int(wv.crawler_per_wave)
+	var brutes := maxi(0, wave - int(wv.brute_start_wave) + 1) * int(wv.brute_per_wave)
+	if wave == max_wave:
+		brutes += int(wv.final_bonus_brutes)
+	for i in crawlers:
+		spawn_queue.append({"type": "crawler", "hp": hp_scale})
+	for i in brutes:
+		spawn_queue.append({"type": "brute", "hp": hp_scale})
+
+
+func _update_waves(dt: float) -> void:
+	if wave < max_wave:
+		wave_timer -= dt
+		if wave_timer <= 0.0:
+			start_next_wave()
+	# 出生冷卻一律隨時間遞減（佇列空的時候也是），提前開波不會縮短間隔
+	spawn_timer = maxf(spawn_timer - dt, 0.0)
+	if not spawn_queue.is_empty() and not spawns.is_empty():
+		if spawn_timer <= TIME_EPS:
+			spawn_timer = float(rules.spawn_interval)
+			var s: Dictionary = spawn_queue.pop_front()
+			var sp: Vector2i = spawns[spawn_rr % spawns.size()]
+			spawn_rr += 1
+			spawn_enemy(s.type, Vector2(sp) + Vector2(0.5, 0.5), s.hp)
+	if wave >= max_wave and spawn_queue.is_empty() and enemies.is_empty():
+		state = "won"
+
+
+# ---------------------------------------------------------------- 主迴圈
+
+func ordered_buildings() -> Array:
+	if _order_dirty:
+		_ordered = buildings.values()
+		_ordered.sort_custom(func(a, b): return a.pos.y < b.pos.y or (a.pos.y == b.pos.y and a.pos.x < b.pos.x))
+		_order_dirty = false
+	return _ordered
+
+
+func step(dt: float = TICK) -> void:
+	if state != "playing":
+		return
+	time += dt
+	tick_no += 1
+	if flow_dirty:
+		recompute_flow()
+	var blds := ordered_buildings()
+	# 1. 物流：先在格內推進，再依位置順序交貨（與建造順序無關）
+	for b in blds:
+		if b.type == "conveyor":
+			_move_conveyor(b, dt)
+	for b in blds:
+		match b.type:
+			"conveyor": _transfer_conveyor(b)
+			"drill": _update_drill(b, dt)
+			"smelter": _update_smelter(b, dt)
+			"router": _push_out(b)
+	# 2. 戰鬥：本步送到的彈藥一律可用
+	for b in blds:
+		if b.type == "turret" or b.type == "cannon":
+			_update_turret(b, dt)
+	for e in enemies:
+		if e.hp <= 0.0:
+			continue   # 這一步已被砲塔擊殺的敵人不再行動
+		_update_enemy(e, dt)
+		if state != "playing":
+			break
+	if state == "playing":
+		_update_projectiles(dt)
+	var alive: Array = []
+	for e in enemies:
+		if e.hp > 0.0:
+			alive.append(e)
+		else:
+			kills += 1
+			resources["copper"] = resources.get("copper", 0) + e.reward
+			effects.append({"type": "boom", "a": e.pos, "t": 0.25, "max": 0.25})
+	enemies = alive
+	if state == "playing":
+		_update_waves(dt)
+	var live_fx: Array = []
+	for fx in effects:
+		fx.t -= dt
+		if fx.t > 0.0:
+			live_fx.append(fx)
+	effects = live_fx

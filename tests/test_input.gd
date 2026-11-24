@@ -1,0 +1,358 @@
+extends SceneTree
+## 輸入手勢測試：載入主場景，以格子座標呼叫 press_left / press_right / pointer_moved。
+## 用法：godot --headless --path . -s res://tests/test_input.gd
+
+const World = preload("res://scripts/world.gd")
+const L := MOUSE_BUTTON_MASK_LEFT
+const R := MOUSE_BUTTON_MASK_RIGHT
+
+var game: Node
+var checks := 0
+var failures := 0
+
+
+func _initialize() -> void:
+	game = (load("res://scenes/main.tscn") as PackedScene).instantiate()
+	root.add_child(game)
+
+
+func _process(_delta: float) -> bool:
+	# 第一幀時主場景的 _ready() 已執行完畢
+	if game.defs.is_empty():
+		printerr("FAILED: main scene did not load definitions")
+		quit(1)
+		return true
+	_run_all()
+	return true
+
+
+func _run_all() -> void:
+	var tests := [
+		"test_turret_is_not_drag_placed",
+		"test_conveyor_drag_turns_and_connects_to_core",
+		"test_drag_into_rock_keeps_direction_and_stops",
+		"test_wall_drag",
+		"test_cancel_ends_demolish_gesture",
+		"test_switch_tool_ends_demolish_gesture",
+		"test_released_button_ends_gesture",
+		"test_drag_demolish_does_not_skip_cells",
+		"test_conveyor_turns_into_core_at_end",
+		"test_conveyor_does_not_turn_into_wall",
+		"test_press_on_rock_does_not_start_drag",
+		"test_other_button_does_not_continue_gesture",
+		"test_diagonal_demolish_is_split_invariant",
+		"test_pan_stops_when_middle_released",
+		"test_line_cells",
+		"test_sub_cell_drag_is_split_invariant",
+		"test_belt_point_geometry",
+		"test_item_point_follows_entry",
+		"test_turret_muzzles",
+		"test_rotated_belt_and_centered_shot",
+	]
+	for t in tests:
+		_fresh_world()
+		var before := failures
+		call(t)
+		print(("PASS  " if failures == before else "FAIL  ") + t)
+	print("%d checks, %d failures" % [checks, failures])
+	quit(1 if failures > 0 else 0)
+
+
+func check(cond: bool, msg: String) -> void:
+	checks += 1
+	if not cond:
+		failures += 1
+		printerr("    ✗ " + msg)
+
+
+func _fresh_world() -> void:
+	var wd := World.new(game.defs, 20, 12, 1, false)
+	wd.place_core(Vector2i(15, 5))
+	wd.recompute_flow()
+	wd.wave_timer = 1.0e6
+	wd.resources.copper = 1000
+	game.world = wd
+	game.started = true
+	game.cancel()
+	game.rot = 0
+
+
+func _count(type: String) -> int:
+	var n := 0
+	for b in game.world.buildings.values():
+		n += int(b.type == type)
+	return n
+
+
+func test_turret_is_not_drag_placed() -> void:
+	game.select("turret")
+	game.press_left(Vector2i(3, 3))
+	for x in range(4, 8):
+		game.pointer_moved(Vector2i(x, 3), L)
+	check(_count("turret") == 1, "按住拖曳只放一座砲塔 (%d)" % _count("turret"))
+	check(game.world.resources.copper == 1000 - 25, "只扣一次費用")
+
+
+func test_conveyor_drag_turns_and_connects_to_core() -> void:
+	var w = game.world
+	game.select("conveyor")
+	game.press_left(Vector2i(10, 2))
+	game.pointer_moved(Vector2i(12, 2), L)   # 一次跨兩格也要逐格放
+	game.pointer_moved(Vector2i(12, 6), L)
+	game.pointer_moved(Vector2i(15, 6), L)   # 拖進核心
+	check(w.building_at(Vector2i(11, 2)).rot == 0, "向右段朝右")
+	check(w.building_at(Vector2i(12, 2)).rot == 1, "轉角改為朝下")
+	check(w.building_at(Vector2i(12, 4)).rot == 1, "向下段朝下")
+	check(w.building_at(Vector2i(12, 6)).rot == 0, "第二個轉角朝右")
+	check(w.building_at(Vector2i(14, 6)).rot == 0, "最後一格朝向核心")
+	check(not game.placing, "接上核心後結束拖曳")
+	check(_count("conveyor") == 9, "共 9 格輸送帶 (%d)" % _count("conveyor"))
+
+
+func test_drag_into_rock_keeps_direction_and_stops() -> void:
+	var w = game.world
+	w.set_terrain(Vector2i(4, 9), World.T_ROCK)
+	game.select("conveyor")
+	game.press_left(Vector2i(3, 8))
+	game.pointer_moved(Vector2i(4, 8), L)
+	game.pointer_moved(Vector2i(4, 9), L)    # 往下撞岩石
+	check(w.building_at(Vector2i(4, 8)).rot == 0, "撞岩石時上一格保持原方向")
+	check(not game.placing, "撞岩石後停止拖曳")
+	game.pointer_moved(Vector2i(4, 10), L)
+	check(w.building_at(Vector2i(4, 10)) == null, "岩石另一側不會鋪出斷開的路段")
+
+
+func test_wall_drag() -> void:
+	game.select("wall")
+	game.press_left(Vector2i(2, 1))
+	game.pointer_moved(Vector2i(6, 1), L)
+	check(_count("wall") == 5, "牆可以拖曳連續放置 (%d)" % _count("wall"))
+
+
+func _row_of_conveyors(y: int) -> void:
+	for x in range(3, 8):
+		game.world.place("conveyor", Vector2i(x, y), 0)
+
+
+func test_cancel_ends_demolish_gesture() -> void:
+	_row_of_conveyors(5)
+	game.select("demolish")
+	game.press_left(Vector2i(3, 5))
+	game._on_key(KEY_Q, false)
+	game.pointer_moved(Vector2i(5, 5), L)
+	check(game.world.building_at(Vector2i(4, 5)) != null and game.world.building_at(Vector2i(5, 5)) != null, "按 Q 取消後移動滑鼠不再拆除")
+
+
+func test_switch_tool_ends_demolish_gesture() -> void:
+	_row_of_conveyors(5)
+	game.select("demolish")
+	game.press_left(Vector2i(3, 5))
+	game.select("wall")
+	game.pointer_moved(Vector2i(5, 5), L)
+	check(game.world.building_at(Vector2i(5, 5)) != null, "切換工具後不再拆除")
+
+
+func test_released_button_ends_gesture() -> void:
+	_row_of_conveyors(5)
+	game.press_right(Vector2i(3, 5))
+	game.pointer_moved(Vector2i(5, 5), 0)
+	check(game.world.building_at(Vector2i(5, 5)) != null, "右鍵已放開就不再拆除")
+	check(not game.removing, "手勢已結束")
+
+
+func test_drag_demolish_does_not_skip_cells() -> void:
+	_row_of_conveyors(5)
+	var copper: int = game.world.resources.copper
+	game.press_right(Vector2i(3, 5))
+	game.pointer_moved(Vector2i(7, 5), R)   # 一次跨四格
+	check(_count("conveyor") == 0, "拖曳拆除不漏格 (剩 %d)" % _count("conveyor"))
+	check(game.world.resources.copper == copper + 5, "每格都退費")
+
+
+func test_conveyor_turns_into_core_at_end() -> void:
+	var w = game.world
+	game.select("conveyor")
+	game.press_left(Vector2i(14, 2))
+	game.pointer_moved(Vector2i(14, 6), L)   # 往下鋪到核心左側
+	check(w.building_at(Vector2i(14, 6)).rot == 1, "往下鋪時最後一格朝下")
+	game.pointer_moved(Vector2i(15, 6), L)   # 再往右拖進核心
+	check(w.building_at(Vector2i(14, 6)).rot == 0, "拖進核心時最後一格轉向核心")
+	check(not game.placing, "接上核心後手勢結束")
+
+
+func test_conveyor_does_not_turn_into_wall() -> void:
+	var w = game.world
+	w.place("wall", Vector2i(6, 6))
+	game.select("conveyor")
+	game.press_left(Vector2i(4, 5))
+	game.pointer_moved(Vector2i(6, 5), L)
+	game.pointer_moved(Vector2i(6, 6), L)   # 往下拖到牆
+	check(w.building_at(Vector2i(6, 5)).rot == 0, "碰到牆時保留原方向（不會朝牆堵住）")
+	check(not game.placing, "碰到牆後手勢結束")
+
+
+func test_press_on_rock_does_not_start_drag() -> void:
+	var w = game.world
+	w.set_terrain(Vector2i(3, 3), World.T_ROCK)
+	var copper: int = w.resources.copper
+	game.select("conveyor")
+	game.press_left(Vector2i(3, 3))
+	game.pointer_moved(Vector2i(4, 3), L)
+	check(w.building_at(Vector2i(4, 3)) == null and w.resources.copper == copper, "在岩石上按下後拖曳不會建造或扣款")
+
+
+func test_other_button_does_not_continue_gesture() -> void:
+	_row_of_conveyors(5)
+	game.press_right(Vector2i(3, 5))
+	game.pointer_moved(Vector2i(5, 5), L)   # 右鍵已放開、只剩左鍵
+	check(game.world.building_at(Vector2i(5, 5)) != null and not game.removing, "右鍵拆除不會被左鍵延續")
+	_row_of_conveyors(5)
+	game.select("demolish")
+	game.press_left(Vector2i(3, 5))
+	game.pointer_moved(Vector2i(5, 5), R)   # 左鍵已放開、只剩右鍵
+	check(game.world.building_at(Vector2i(5, 5)) != null and not game.removing, "左鍵拆除不會被右鍵延續")
+
+
+func _turret_flags(targets: Array) -> Array:
+	return targets.map(func(c): return game.world.building_at(c) != null)
+
+
+func test_diagonal_demolish_is_split_invariant() -> void:
+	var targets := [Vector2i(7, 3), Vector2i(5, 3), Vector2i(8, 5)]
+	for c in targets:
+		game.world.place("turret", c)
+	game.press_right(Vector2i(3, 3))
+	game.pointer_moved(Vector2i(9, 5), R)   # 一次斜拖
+	var one_shot := _turret_flags(targets)
+	_fresh_world()
+	for c in targets:
+		game.world.place("turret", c)
+	game.press_right(Vector2i(3, 3))
+	game.pointer_moved(Vector2i(6, 4), R)   # 同一直線分兩段
+	game.pointer_moved(Vector2i(9, 5), R)
+	var split := _turret_flags(targets)
+	check(one_shot == split, "一次拖與分段拖拆掉相同的格子 %s vs %s" % [one_shot, split])
+	check(one_shot[0], "游標沒經過的 (7,3) 不會被拆")
+
+
+func test_pan_stops_when_middle_released() -> void:
+	game.panning = true
+	var before: Vector2 = game.cam.position
+	game.pan_moved(Vector2(50, 0), 0)   # 中鍵在視窗外放開，回來時遮罩為 0
+	check(game.cam.position == before and not game.panning, "中鍵已放開時鏡頭不跟著移動")
+
+
+func test_line_cells() -> void:
+	var cells: Array = game.line_cells(Vector2i(3, 3), Vector2i(9, 5))
+	check(cells[0] == Vector2i(3, 3) and cells[-1] == Vector2i(9, 5), "包含起點與終點")
+	check(cells.size() == 6 + 2 + 1, "四方向相連的格數 = |dx|+|dy|+1")
+	check(not cells.has(Vector2i(7, 3)), "不經過游標沒走過的格子 %s" % [cells])
+	check(game.line_cells(Vector2i(2, 2), Vector2i(2, 2)).size() == 1, "同一格只回傳自己")
+
+
+
+## 同一直線上、但事件落在格子內不同位置時，經過的格子也要一樣。
+func test_sub_cell_drag_is_split_invariant() -> void:
+	var results: Array = []
+	for split in [false, true]:
+		_fresh_world()
+		var w = game.world
+		w.place("wall", Vector2i(5, 3))
+		w.place("wall", Vector2i(4, 4))
+		game.press_right(Vector2i(3, 3), Vector2(3.5, 3.5))
+		if split:
+			game.pointer_moved(Vector2i(4, 3), R, Vector2(4.25, 3.875))
+		game.pointer_moved(Vector2i(5, 4), R, Vector2(5.5, 4.5))
+		results.append([w.building_at(Vector2i(5, 3)) != null, w.building_at(Vector2i(4, 4)) != null])
+	check(results[0] == results[1], "一次移動與分段移動結果相同 %s" % [results])
+	check(results[0] == [true, false], "(5,3) 保留、(4,4) 被拆")
+
+
+## 輸送帶物品位置（issue #3）：轉角從側邊中點沿四分之一圓走到前方邊中點，和相鄰輸送帶接得起來。
+func test_belt_point_geometry() -> void:
+	var G = load("res://scripts/game.gd")
+	var ts: float = G.TS
+	var c := Vector2(100, 100)
+	for d in [Vector2.RIGHT, Vector2.DOWN, Vector2.LEFT, Vector2.UP]:
+		var left_side := Vector2(d.y, -d.x)
+		check(G.belt_point("straight", c, d, 0.0).is_equal_approx(c - d * ts * 0.5), "直的：從後方邊中點進入 %s" % d)
+		check(G.belt_point("straight", c, d, 1.0).is_equal_approx(c + d * ts * 0.5), "直的：從前方邊中點離開 %s" % d)
+		for shape in ["left", "right"]:
+			var side := left_side if shape == "left" else -left_side
+			var corner: Vector2 = c + (side + d) * ts * 0.5
+			check(G.belt_point(shape, c, d, 0.0).is_equal_approx(c + side * ts * 0.5), "%s 轉角：從側邊中點進入 %s" % [shape, d])
+			check(G.belt_point(shape, c, d, 1.0).is_equal_approx(c + d * ts * 0.5), "%s 轉角：從前方邊中點離開 %s" % [shape, d])
+			var mid: Vector2 = G.belt_point(shape, c, d, 0.5)
+			check(absf(mid.distance_to(corner) - ts * 0.5) < 0.01, "%s 轉角：中途在四分之一圓上 %s" % [shape, d])
+			check(mid.distance_to(c) < ts * 0.5, "%s 轉角：中途在格子內 %s" % [shape, d])
+			# 和上游（側邊那格、朝向這格）的直輸送帶接得起來
+			var upstream_exit: Vector2 = G.belt_point("straight", c + side * ts, -side, 1.0)
+			check(upstream_exit.is_equal_approx(G.belt_point(shape, c, d, 0.0)), "%s 轉角和上游輸送帶接得起來 %s" % [shape, d])
+
+
+## 物品依自己的入口移動：後方進來走直線、側邊進來走弧線（同一格混合供貨時也正確）。
+func test_item_point_follows_entry() -> void:
+	var G = load("res://scripts/game.gd")
+	var ts: float = G.TS
+	var c := Vector2(100, 100)
+	var from_back := {"item": "copper", "p": 0.0, "from": World.DIRS.find(Vector2i(-1, 0))}
+	var from_top := {"item": "copper", "p": 0.0, "from": World.DIRS.find(Vector2i(0, -1))}
+	var from_bottom := {"item": "copper", "p": 0.0, "from": World.DIRS.find(Vector2i(0, 1))}
+	var unknown := {"item": "copper", "p": 0.0}
+	check(G.item_point(0, from_back, c).is_equal_approx(c + Vector2(-ts * 0.5, 0)), "後方物品從西邊中點出現")
+	check(G.item_point(0, from_top, c).is_equal_approx(c + Vector2(0, -ts * 0.5)), "上方物品從北邊中點出現")
+	check(G.item_point(0, from_bottom, c).is_equal_approx(c + Vector2(0, ts * 0.5)), "下方物品從南邊中點出現")
+	check(G.item_point(0, unknown, c).is_equal_approx(c + Vector2(-ts * 0.5, 0)), "沒記錄入口的物品當作從後方進來")
+	for it in [from_back, from_top, from_bottom]:
+		it.p = 1.0
+		check(G.item_point(0, it, c).is_equal_approx(c + Vector2(ts * 0.5, 0)), "不論入口，都從前方邊中點離開")
+
+
+func test_turret_muzzles() -> void:
+	var G = load("res://scripts/game.gd")
+	check([G.turret_barrel(0), G.turret_barrel(1), G.turret_barrel(2), G.turret_barrel(3)] == [-1, 0, 1, 0], "砲管輪替 -1/0/1/0")
+	var c := Vector2(50, 50)
+	var m0: Vector2 = G.turret_muzzle(c, Vector2.RIGHT * 7.0, 0)
+	var m1: Vector2 = G.turret_muzzle(c, Vector2.RIGHT * 7.0, 1)
+	check(m0.is_equal_approx(c + Vector2(15, 3.2)) and m1.is_equal_approx(c + Vector2(15, -3.2)), "兩個砲口在瞄準方向兩側 %s %s" % [m0, m1])
+
+
+func test_rotated_belt_and_centered_shot() -> void:
+	var G = load("res://scripts/game.gd")
+	var ts: float = G.TS
+	var w = game.world
+	# 朝東的輸送帶從北邊收貨，接著被轉成朝北：物品不能跳格
+	w.place("conveyor", Vector2i(5, 5), 0)
+	var b = w.building_at(Vector2i(5, 5))
+	check(w.offer(b, "copper", Vector2i(5, 4)), "從北邊收貨")
+	var c := (Vector2(b.pos) + Vector2(0.5, 0.5)) * ts
+	var before: Vector2 = G.item_point(b.rot, b.items[0], c)
+	w.place("conveyor", Vector2i(5, 5), 3)
+	var after: Vector2 = G.item_point(b.rot, b.items[0], c)
+	check(before.is_equal_approx(after), "轉向後物品位置不變 %s -> %s" % [before, after])
+	var it_end: Dictionary = b.items[0].duplicate()
+	it_end.p = 1.0
+	check(G.item_point(b.rot, it_end, c).is_equal_approx(c + Vector2(0, -ts * 0.5)), "最後從北邊（新出口）離開")
+	# 物品已經走到 p = 0.9 才把輸送帶反轉：轉向瞬間位置連續，之後走到新出口
+	w.place("conveyor", Vector2i(7, 5), 0)
+	var b2 = w.building_at(Vector2i(7, 5))
+	check(w.offer(b2, "copper", Vector2i(6, 5)), "從西邊收貨")
+	b2.items[0].p = 0.9
+	var c2 := (Vector2(b2.pos) + Vector2(0.5, 0.5)) * ts
+	var pos_before: Vector2 = G.item_point(b2.rot, b2.items[0], c2)
+	w.place("conveyor", Vector2i(7, 5), 2)   # 反轉成朝西
+	check(G.item_point(b2.rot, b2.items[0], c2).is_equal_approx(pos_before), "p = 0.9 時反轉，位置不跳")
+	b2.items[0].p = 1.0
+	check(G.item_point(b2.rot, b2.items[0], c2).is_equal_approx(c2 + Vector2(-ts * 0.5, 0)), "之後走到新出口（西邊）")
+	# 物品堵在舊出口（p = 1）時反轉：留在原地，不會瞬移一整格
+	w.place("conveyor", Vector2i(9, 5), 0)
+	var b3 = w.building_at(Vector2i(9, 5))
+	b3.items.append({"item": "coal", "p": 1.0, "from": World.DIRS.find(Vector2i(-1, 0))})
+	var c3 := (Vector2(b3.pos) + Vector2(0.5, 0.5)) * ts
+	var stuck: Vector2 = G.item_point(b3.rot, b3.items[0], c3)
+	w.place("conveyor", Vector2i(9, 5), 2)
+	check(G.item_point(b3.rot, b3.items[0], c3).is_equal_approx(stuck), "堵在出口的物品反轉後留在原地")
+	# 目標在塔心：曳光線仍從開火砲管的砲口畫出
+	var fx := {"type": "shot", "kind": "turret", "a": Vector2(3.5, 3.5), "b": Vector2(3.5, 3.5), "barrel": 1, "aim": PI / 2.0}
+	var expected: Vector2 = G.turret_muzzle(fx.a * ts, Vector2.DOWN, 1)
+	check(G.shot_start(fx).is_equal_approx(expected), "目標在塔心時曳光線起點是砲口 %s" % [G.shot_start(fx)])

@@ -1,0 +1,10 @@
+# Godot
+.godot/
+*.import
+export/
+build/
+*.tmp
+
+# AI Dev Factory
+.factory/
+dist/

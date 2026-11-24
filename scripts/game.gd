@@ -1,0 +1,809 @@
+extends Node2D
+## 畫面與輸入層：把 World 的狀態畫出來，並把滑鼠、鍵盤轉成建造指令。
+## 遊戲規則都在 world.gd，這裡只負責「看」與「操作」。
+
+const World = preload("res://scripts/world.gd")
+const Defs = preload("res://scripts/defs.gd")
+const Hud = preload("res://scripts/hud.gd")
+
+const TS := 32.0                 ## 每格像素
+const MAX_STEPS_PER_FRAME := 8   ## 掉幀時最多補幾個模擬步
+const PAN_SPEED := 700.0
+const ZOOM_MIN := 0.45
+const ZOOM_MAX := 2.5
+const DRAG_TYPES := ["conveyor", "wall"]   ## 可以按住拖曳連續放置的建築
+
+const C_GROUND_A := Color("262a31")
+const C_GROUND_B := Color("2a2e36")
+const C_ROCK := Color("4a4f59")
+const C_ROCK_EDGE := Color("5c626d")
+const C_GRID := Color(1, 1, 1, 0.035)
+
+
+var defs: Dictionary
+var world: World
+var font: Font
+var cam: Camera2D
+var hud: Hud
+var selected := ""          ## 建築類型、"demolish" 或空字串
+var rot := 0
+var accum := 0.0
+var started := false
+var paused := false
+var speed_mult := 1
+var show_flow := false
+var hover := Vector2i(-1, -1)
+var placing := false
+var removing := false
+var gesture_mask := 0       ## 啟動目前拖曳手勢的滑鼠鍵
+var panning := false
+var last_cell := Vector2i.ZERO
+var last_pos := Vector2.ZERO   ## 拖曳手勢上一個滑鼠位置（單位是格，帶小數）
+var message := ""
+var message_t := 0.0
+var item_colors: Dictionary = {}
+
+
+func _ready() -> void:
+	defs = Defs.load_defs()
+	var problem := Defs.validate(defs)
+	if problem != "":
+		_show_fatal(startup_error_text(problem))
+		return
+	for item in defs.items:
+		item_colors[item] = Color(defs.items[item].color)
+	font = Defs.make_font()
+	cam = Camera2D.new()
+	add_child(cam)
+	cam.make_current()
+	hud = Hud.new()
+	add_child(hud)
+	new_game()
+	if world.error != "":
+		_show_fatal(map_error_text(world.error))
+		return
+	hud.setup(self)
+	if _self_check_requested():
+		_run_self_check()
+
+
+## 發行版自檢：CoreForge.exe --headless -- --self-check
+## 經正式流程載入並驗證定義檔、建立地圖、跑 10 秒模擬；成功印出 SELF-CHECK OK 並以 0 結束。
+func _self_check_requested() -> bool:
+	return OS.get_cmdline_user_args().has("--self-check")
+
+
+func _run_self_check() -> void:
+	var steps := 300
+	var t0 := world.time
+	for i in steps:
+		world.step(World.TICK)
+	var advanced := absf(world.time - t0 - steps * World.TICK) < 1.0e-6
+	if not advanced:
+		printerr("SELF-CHECK FAILED: simulation did not advance (%.3f s)" % (world.time - t0))
+	var ok := advanced and world.error == "" and world.core != null and world.state == "playing" and not world.spawns.is_empty()
+	if ok:
+		print("SELF-CHECK OK buildings=%d items=%d spawns=%d" % [defs.buildings.size(), defs.items.size(), world.spawns.size()])
+	else:
+		printerr("SELF-CHECK FAILED: world state is invalid")
+	get_tree().quit(0 if ok else 1)
+
+
+## Startup error texts (English; the smoke test checks them).
+static func startup_error_text(problem: String) -> String:
+	return "Cannot start: %s\nPlease check %s" % [problem, Defs.DEFS_PATH]
+
+
+static func map_error_text(error: String) -> String:
+	return "Cannot create the map: %s\nPlease check %s" % [error, Defs.DEFS_PATH]
+
+
+## 定義檔有問題：停止所有更新與輸入，只顯示錯誤訊息（自檢模式下以非零碼結束）。
+func _show_fatal(text: String) -> void:
+	push_error(text)
+	if _self_check_requested():
+		printerr("SELF-CHECK FAILED: " + text)
+		get_tree().quit(1)
+		return
+	set_process(false)
+	set_process_unhandled_input(false)
+	var layer := CanvasLayer.new()
+	add_child(layer)
+	var l := Label.new()
+	l.text = text
+	l.position = Vector2(40, 40)
+	l.add_theme_font_override("font", Defs.make_font())
+	l.add_theme_font_size_override("font_size", 22)
+	l.add_theme_color_override("font_color", Color("ff7b7b"))
+	layer.add_child(l)
+
+
+func new_game() -> void:
+	world = World.new(defs)
+	selected = ""
+	rot = 0
+	accum = 0.0
+	paused = false
+	speed_mult = 1
+	placing = false
+	removing = false
+	cam.zoom = Vector2.ONE
+	if world.core != null:
+		cam.position = world.core.center() * TS - Vector2(260, 0)
+
+
+func start_game() -> void:
+	started = true
+	paused = false
+
+
+func restart() -> void:
+	new_game()
+	started = true
+
+
+# ---------------------------------------------------------------- 迴圈
+
+func _process(delta: float) -> void:
+	if started:
+		_pan_with_keys(delta)
+		hover = mouse_cell()
+		if not paused and world.state == "playing":
+			accum += delta * speed_mult
+			var steps := 0
+			while accum >= World.TICK and steps < MAX_STEPS_PER_FRAME:
+				world.step(World.TICK)
+				accum -= World.TICK
+				steps += 1
+			if steps >= MAX_STEPS_PER_FRAME:
+				# 電腦跟不上時放棄多出的完整步（遊戲變慢而不是卡死），但保留不足一步的餘數
+				accum = fmod(accum, World.TICK)
+	message_t = maxf(message_t - delta, 0.0)
+	queue_redraw()
+	hud.update_view()
+
+
+func _pan_with_keys(delta: float) -> void:
+	var dir := Vector2.ZERO
+	if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
+		dir.x -= 1
+	if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
+		dir.x += 1
+	if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP):
+		dir.y -= 1
+	if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):
+		dir.y += 1
+	if dir != Vector2.ZERO:
+		cam.position += dir.normalized() * PAN_SPEED * delta / cam.zoom.x
+	_clamp_camera()
+
+
+func _clamp_camera() -> void:
+	var map_size := Vector2(world.w, world.h) * TS
+	cam.position = cam.position.clamp(Vector2.ZERO, map_size)
+
+
+## 滑鼠位置（單位是格，帶小數）。
+func mouse_pos() -> Vector2:
+	return get_global_mouse_position() / TS
+
+
+func mouse_cell() -> Vector2i:
+	var p := get_global_mouse_position() / TS
+	return Vector2i(floori(p.x), floori(p.y))
+
+
+# ---------------------------------------------------------------- 操作
+
+func select(type: String) -> void:
+	end_gesture()
+	selected = "" if selected == type else type
+
+
+func cancel() -> void:
+	end_gesture()
+	selected = ""
+
+
+func end_gesture() -> void:
+	placing = false
+	removing = false
+	gesture_mask = 0
+
+
+func flash(text: String) -> void:
+	message = text
+	message_t = 2.0
+
+
+func try_place(c: Vector2i) -> bool:
+	var existing := world.building_at(c)
+	if selected == "conveyor" and existing != null and existing.type == "conveyor":
+		return world.place("conveyor", c, rot)
+	var reason := world.can_place(selected, c)
+	if reason != "":
+		flash(reason)
+		return false
+	return world.place(selected, c, rot)
+
+
+## 線段 p0→p1（座標單位是格，可以帶小數）依序穿過的格子，四方向相連、含兩端。
+## 依線段實際穿越格線的順序前進；剛好穿過格角時一律先走水平方向。
+## 因此同一條直線不論收到幾個滑鼠事件，經過的格子都相同。
+static func line_cells_f(p0: Vector2, p1: Vector2) -> Array[Vector2i]:
+	var a := Vector2i(floori(p0.x), floori(p0.y))
+	var b := Vector2i(floori(p1.x), floori(p1.y))
+	var cells: Array[Vector2i] = [a]
+	var d := p1 - p0
+	var sx := signi(b.x - a.x)
+	var sy := signi(b.y - a.y)
+	var tdx := INF if d.x == 0.0 else 1.0 / absf(d.x)
+	var tdy := INF if d.y == 0.0 else 1.0 / absf(d.y)
+	var tx := INF if d.x == 0.0 else ((a.x + 1 - p0.x) if d.x > 0.0 else (p0.x - a.x)) * tdx
+	var ty := INF if d.y == 0.0 else ((a.y + 1 - p0.y) if d.y > 0.0 else (p0.y - a.y)) * tdy
+	var c := a
+	for i in absi(b.x - a.x) + absi(b.y - a.y):
+		if sx != 0 and (sy == 0 or tx <= ty + 1.0e-9):
+			c.x += sx
+			tx += tdx
+		else:
+			c.y += sy
+			ty += tdy
+		cells.append(c)
+	return cells
+
+
+## 格子 a 中心到格子 b 中心經過的格子。
+static func line_cells(a: Vector2i, b: Vector2i) -> Array[Vector2i]:
+	return line_cells_f(Vector2(a) + Vector2(0.5, 0.5), Vector2(b) + Vector2(0.5, 0.5))
+
+
+## 拖曳放置（只限輸送帶與牆）：沿游標經過的格子逐格放置，輸送帶會轉向拖曳方向。
+## 碰到能收貨的建築（核心、熔爐、砲塔…）時，輸送帶接上它並結束；
+## 碰到牆、鑽頭、岩石或資源不足就保留原方向，停在最後成功的那一格。
+func _drag_to(pos: Vector2) -> void:
+	var from := last_pos
+	last_pos = pos
+	for nxt in line_cells_f(from, pos).slice(1):
+		if not placing:
+			return
+		var step: Vector2i = nxt - last_cell
+		var step_rot := World.DIRS.find(step)
+		var existing := world.building_at(nxt)
+		if selected == "conveyor" and existing != null and existing.type != "conveyor":
+			if World.ACCEPTORS.has(existing.type):
+				_rotate_conveyor(last_cell, step_rot)
+			end_gesture()
+			return
+		var old_rot := rot
+		if selected == "conveyor":
+			rot = step_rot
+		if not try_place(nxt):
+			rot = old_rot
+			end_gesture()
+			return
+		if selected == "conveyor":
+			_rotate_conveyor(last_cell, step_rot)
+		last_cell = nxt
+
+
+func _rotate_conveyor(c: Vector2i, r: int) -> void:
+	var b := world.building_at(c)
+	if b != null and b.type == "conveyor":
+		world.place("conveyor", c, r)
+
+
+## 拖曳拆除：逐格拆除上一格到目前格之間的建築，不會漏格。
+func _demolish_to(pos: Vector2) -> void:
+	for cell in line_cells_f(last_pos, pos).slice(1):
+		world.demolish(cell)
+	last_pos = pos
+	last_cell = Vector2i(floori(pos.x), floori(pos.y))
+
+
+# ---- 輸入手勢（以格子座標呼叫，方便自動測試）
+
+## pos：滑鼠的連續位置（單位是格）；省略時用格子中心。
+func press_left(c: Vector2i, pos: Vector2 = Vector2(c) + Vector2(0.5, 0.5)) -> void:
+	end_gesture()
+	last_cell = c
+	last_pos = pos
+	if selected == "demolish":
+		removing = true
+		gesture_mask = MOUSE_BUTTON_MASK_LEFT
+		world.demolish(c)
+	elif selected != "":
+		if try_place(c) and DRAG_TYPES.has(selected):
+			placing = true
+			gesture_mask = MOUSE_BUTTON_MASK_LEFT
+
+
+func press_right(c: Vector2i, pos: Vector2 = Vector2(c) + Vector2(0.5, 0.5)) -> void:
+	end_gesture()
+	if selected != "":
+		cancel()
+		return
+	last_cell = c
+	last_pos = pos
+	removing = true
+	gesture_mask = MOUSE_BUTTON_MASK_RIGHT
+	world.demolish(c)
+
+
+## buttons：目前按住的滑鼠鍵（MouseButtonMask）。啟動手勢的鍵放開了就結束手勢。
+func pointer_moved(c: Vector2i, buttons: int, pos: Vector2 = Vector2(c) + Vector2(0.5, 0.5)) -> void:
+	if (placing or removing) and (buttons & gesture_mask) == 0:
+		end_gesture()
+		return
+	if placing:
+		_drag_to(pos)
+	elif removing:
+		_demolish_to(pos)
+
+
+## 中鍵拖曳平移；中鍵其實已經放開（例如在視窗外放開）就停止平移。
+func pan_moved(relative: Vector2, buttons: int) -> void:
+	if panning and (buttons & MOUSE_BUTTON_MASK_MIDDLE) == 0:
+		panning = false
+	if panning:
+		cam.position -= relative / cam.zoom
+		_clamp_camera()
+
+
+## 視窗失焦時收不到放開事件：清除所有拖曳狀態。
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+		panning = false
+		end_gesture()
+
+
+func _zoom_at(factor: float, screen_pos: Vector2) -> void:
+	var half := get_viewport_rect().size * 0.5
+	var off := screen_pos - half
+	var world_pt := cam.position + off / cam.zoom
+	var z := clampf(cam.zoom.x * factor, ZOOM_MIN, ZOOM_MAX)
+	cam.zoom = Vector2(z, z)
+	cam.position = world_pt - off / cam.zoom
+	_clamp_camera()
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not started:
+		return
+	if event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		match mb.button_index:
+			MOUSE_BUTTON_WHEEL_UP:
+				if mb.pressed:
+					_zoom_at(1.12, mb.position)
+			MOUSE_BUTTON_WHEEL_DOWN:
+				if mb.pressed:
+					_zoom_at(1.0 / 1.12, mb.position)
+			MOUSE_BUTTON_MIDDLE:
+				panning = mb.pressed
+			MOUSE_BUTTON_LEFT:
+				if mb.pressed:
+					press_left(mouse_cell(), mouse_pos())
+				elif gesture_mask == MOUSE_BUTTON_MASK_LEFT:
+					end_gesture()
+			MOUSE_BUTTON_RIGHT:
+				if mb.pressed:
+					press_right(mouse_cell(), mouse_pos())
+				elif gesture_mask == MOUSE_BUTTON_MASK_RIGHT:
+					end_gesture()
+	elif event is InputEventMouseMotion:
+		var mm := event as InputEventMouseMotion
+		pan_moved(mm.relative, mm.button_mask)
+		pointer_moved(mouse_cell(), mm.button_mask, mouse_pos())
+	elif event is InputEventKey and event.pressed and not event.echo:
+		_on_key((event as InputEventKey).keycode, (event as InputEventKey).shift_pressed)
+
+
+func _on_key(k: Key, shift: bool) -> void:
+	if k >= KEY_1 and k <= KEY_9:
+		var n := int(k - KEY_0)
+		for type in Defs.buildable_types(defs):
+			if int(defs.buildings[type].key) == n:
+				select(type)
+		return
+	match k:
+		KEY_R:
+			rot = posmod(rot + (-1 if shift else 1), 4)
+		KEY_Q, KEY_ESCAPE:
+			cancel()
+		KEY_X:
+			select("demolish")
+		KEY_SPACE, KEY_P:
+			toggle_pause()
+		KEY_F:
+			toggle_speed()
+		KEY_N:
+			world.start_next_wave()
+		KEY_G:
+			show_flow = not show_flow
+		KEY_H, KEY_F1:
+			hud.toggle_help()
+
+
+func toggle_pause() -> void:
+	paused = not paused
+
+
+func toggle_speed() -> void:
+	speed_mult = 2 if speed_mult == 1 else 1
+
+
+## 滑鼠所指位置的說明文字（給 HUD）。
+func hover_text() -> String:
+	if not world.in_bounds(hover):
+		return ""
+	var b := world.building_at(hover)
+	if b != null:
+		var d: Dictionary = defs.buildings[b.type]
+		var s := "%s  HP %d/%d" % [d.name, ceili(b.hp), int(b.max_hp)]
+		match b.type:
+			"turret", "cannon":
+				s += "  Ammo %d" % b.ammo
+			"smelter":
+				s += "  Copper %d  Coal %d  Output %d" % [b.inv.get("copper", 0), b.inv.get("coal", 0), b.out.size()]
+			"drill":
+				var item: String = World.ORE_ITEM.get(world.get_terrain(b.pos), "")
+				s += "  Mining %s" % (defs.items[item].name if item != "" else "nothing")
+			"conveyor":
+				s += "  Items %d" % b.items.size()
+		return s + "  — " + d.desc
+	var t := world.get_terrain(hover)
+	if t == World.T_ROCK:
+		return "Rock: you cannot build here, and enemies cannot pass"
+	if t == World.T_COPPER:
+		return "Copper ore: place a drill to mine it"
+	if t == World.T_COAL:
+		return "Coal ore: place a drill to mine it"
+	return ""
+
+
+# ---------------------------------------------------------------- 繪圖
+
+func _draw() -> void:
+	if world == null:
+		return
+	var view := _visible_cells()
+	_draw_terrain(view)
+	if show_flow:
+		_draw_flow(view)
+	for s in world.spawns:
+		var pulse := 0.5 + 0.5 * sin(world.time * 4.0)
+		var sc := (Vector2(s) + Vector2(0.5, 0.5)) * TS
+		draw_circle(sc, TS * (0.9 + pulse * 0.15), Color(1, 0.25, 0.25, 0.12))
+		draw_arc(sc, TS * 0.9, 0, TAU, 32, Color(1, 0.3, 0.3, 0.7), 2.0)
+	for b in world.buildings.values():
+		_draw_building(b)
+	for e in world.enemies:
+		_draw_enemy(e)
+	_draw_projectile()
+	_draw_effects()
+	_draw_ghost()
+	draw_rect(Rect2(Vector2.ZERO, Vector2(world.w, world.h) * TS), Color(1, 1, 1, 0.25), false, 2.0)
+
+
+func _visible_cells() -> Rect2i:
+	var half := get_viewport_rect().size * 0.5 / cam.zoom
+	var tl := (cam.position - half) / TS
+	var br := (cam.position + half) / TS
+	var x0 := clampi(floori(tl.x) - 1, 0, world.w)
+	var y0 := clampi(floori(tl.y) - 1, 0, world.h)
+	var x1 := clampi(ceili(br.x) + 1, 0, world.w)
+	var y1 := clampi(ceili(br.y) + 1, 0, world.h)
+	return Rect2i(x0, y0, x1 - x0, y1 - y0)
+
+
+func _draw_terrain(view: Rect2i) -> void:
+	for y in range(view.position.y, view.end.y):
+		for x in range(view.position.x, view.end.x):
+			var c := Vector2i(x, y)
+			var r := Rect2(Vector2(c) * TS, Vector2(TS, TS))
+			var t := world.get_terrain(c)
+			if t == World.T_ROCK:
+				draw_rect(r, C_ROCK)
+				draw_rect(Rect2(r.position, Vector2(TS, 4)), C_ROCK_EDGE)
+				continue
+			draw_rect(r, C_GROUND_A if (x + y) % 2 == 0 else C_GROUND_B)
+			if World.ORE_ITEM.has(t):
+				var col: Color = item_colors[World.ORE_ITEM[t]]
+				draw_rect(r, Color(col.lightened(0.3), 0.12))
+				var hsh := absi(x * 73856093 ^ y * 19349663)
+				for k in 3:
+					var ox := float((hsh >> (k * 5)) % 22) + 5.0
+					var oy := float((hsh >> (k * 5 + 3)) % 22) + 5.0
+					draw_circle(r.position + Vector2(ox, oy), 3.5, col)
+					draw_arc(r.position + Vector2(ox, oy), 3.5, 0, TAU, 10, col.lightened(0.45), 1.0)
+			draw_rect(r, C_GRID, false, 1.0)
+
+
+func _draw_flow(view: Rect2i) -> void:
+	for y in range(view.position.y, view.end.y):
+		for x in range(view.position.x, view.end.x):
+			var c := Vector2i(x, y)
+			var v := world.flow_at(c)
+			if v >= World.INF or v == 0.0:
+				continue
+			var best := c
+			for dir in World.DIRS:
+				if world.flow_at(c + dir) < world.flow_at(best):
+					best = c + dir
+			var p := (Vector2(c) + Vector2(0.5, 0.5)) * TS
+			var q := p + Vector2(best - c) * TS * 0.32
+			draw_line(p, q, Color(0.4, 0.9, 1.0, 0.45), 1.5)
+			draw_circle(q, 2.0, Color(0.4, 0.9, 1.0, 0.6))
+
+
+func _draw_arrow(center: Vector2, dir: Vector2, size: float, color: Color, width: float = 2.0) -> void:
+	var perp := Vector2(-dir.y, dir.x)
+	draw_polyline(PackedVector2Array([
+		center - dir * size * 0.5 + perp * size * 0.6,
+		center + dir * size * 0.5,
+		center - dir * size * 0.5 - perp * size * 0.6,
+	]), color, width)
+
+
+const C_BELT := Color("353a43")
+const C_RAIL := Color("4b515c")
+const C_BELT_ARROW := Color(0.6, 0.65, 0.72, 0.55)
+const FIRE_FLASH_TIME := 0.12   ## 開火閃光／後座力持續秒數
+
+
+## 輸送帶：直的或轉角（轉角畫成四分之一圓，物品沿弧線移動）。只影響畫面。
+func _draw_conveyor(b: World.Building, r: Rect2, c: Vector2) -> void:
+	draw_rect(r.grow(-1.5), C_BELT)
+	var dir := Vector2(World.DIRS[b.rot])
+	var shape := world.conveyor_shape(b)
+	var phase := fmod(world.time * 1.6, 1.0)
+	if shape == "straight":
+		var perp := Vector2(-dir.y, dir.x)
+		draw_line(c - dir * TS * 0.5 + perp * TS * 0.38, c + dir * TS * 0.5 + perp * TS * 0.38, C_RAIL, 2.0)
+		draw_line(c - dir * TS * 0.5 - perp * TS * 0.38, c + dir * TS * 0.5 - perp * TS * 0.38, C_RAIL, 2.0)
+		for k in 2:
+			var t := fmod(phase + k * 0.5, 1.0) - 0.5
+			_draw_arrow(c + dir * t * TS * 0.7, dir, 8.0, C_BELT_ARROW)
+		for it in b.items:
+			_draw_item(item_point(b.rot, it, c), it.item)
+		return
+	var arc := _corner_arc(shape, c, dir)
+	var corner: Vector2 = arc[0]
+	var a0: float = arc[1]
+	var sweep: float = arc[2]
+	for radius in [TS * 0.12, TS * 0.88]:
+		draw_arc(corner, radius, a0, a0 + sweep, 12, C_RAIL, 2.0)
+	for k in 2:
+		var u := 0.15 + 0.7 * fmod(phase + k * 0.5, 1.0)
+		var ang := a0 + sweep * u
+		_draw_arrow(corner + Vector2.from_angle(ang) * TS * 0.5, Vector2.from_angle(ang + signf(sweep) * PI * 0.5), 8.0, C_BELT_ARROW)
+	for it in b.items:
+		_draw_item(item_point(b.rot, it, c), it.item)
+
+
+## 物品的位置（像素）：依物品自己的入口走直線或弧線；輸送帶轉向過的物品從轉向時的位置平滑接到新出口。
+## 幾何在 World.item_offset()（單位：格）。
+static func item_point(rot: int, it: Dictionary, c: Vector2) -> Vector2:
+	return c + World.item_offset(rot, it) * TS
+
+
+## 轉角弧線：[圓心（輸入邊與輸出邊交會的格子角落）, 起始角（輸入邊中點）, 掃過角度（±90°）]。
+static func _corner_arc(shape: String, c: Vector2, dir: Vector2) -> Array:
+	var side := Vector2(dir.y, -dir.x) if shape == "left" else Vector2(-dir.y, dir.x)   # 指向輸入那一側
+	var a0 := (-dir).angle()
+	return [c + (side + dir) * TS * 0.5, a0, wrapf((-side).angle() - a0, -PI, PI)]
+
+
+## 輸送帶上進度 p（0 = 進入，1 = 離開）的物品位置。直的從後方邊中點走到前方邊中點；
+## 轉角從側邊中點沿四分之一圓走到前方邊中點，所以和相鄰輸送帶的物品位置會接得起來。
+static func belt_point(shape: String, c: Vector2, dir: Vector2, p: float) -> Vector2:
+	return c + World.belt_offset(shape, dir, p) * TS
+
+
+func _draw_item(pos: Vector2, item: String) -> void:
+	var ic: Color = item_colors[item]
+	draw_circle(pos, 6.0, ic)
+	draw_arc(pos, 6.0, 0, TAU, 12, ic.lightened(0.5), 1.5)
+
+
+## 剛開火時為 1，FIRE_FLASH_TIME 秒內降到 0（用於閃光與後座力）。
+func _fire_amount(b: World.Building) -> float:
+	if b.cooldown <= 0.0:
+		return 0.0
+	var since := float(defs.buildings[b.type].reload) - b.cooldown
+	return clampf(1.0 - since / FIRE_FLASH_TIME, 0.0, 1.0)
+
+
+## 彈藥條用該砲塔彈藥的顏色；沒彈藥時紅框閃爍。
+func _draw_ammo(b: World.Building, r: Rect2) -> void:
+	var ammo_def: Dictionary = defs.buildings[b.type].ammo
+	var full := Rect2(r.position + Vector2(3, TS - 5), Vector2(TS - 6, 3))
+	draw_rect(full, Color(0, 0, 0, 0.45))
+	var frac := float(b.ammo) / float(defs.rules.max_ammo)
+	if not ammo_def.is_empty():
+		draw_rect(Rect2(full.position, Vector2(full.size.x * frac, full.size.y)), item_colors[ammo_def.keys()[0]])
+	if b.ammo <= 0 and fmod(world.time, 1.0) < 0.5:
+		draw_rect(r.grow(-1), Color("ff5555"), false, 2.0)
+
+
+const TURRET_BARREL_OFFSET := 3.2
+const TURRET_BARREL_LENGTH := 15.0
+
+
+## 第 shots 發（1 起算）用的砲管：0、1 輪流。還沒開火時回傳 -1。
+static func turret_barrel(shots: int) -> int:
+	return (shots - 1) % 2 if shots > 0 else -1
+
+
+## 機槍塔 barrel 號砲管的砲口位置（像素）；aim 是瞄準方向。
+static func turret_muzzle(center: Vector2, aim: Vector2, barrel: int) -> Vector2:
+	var bv := aim.normalized()
+	var perp := Vector2(-bv.y, bv.x)
+	return center + perp * (TURRET_BARREL_OFFSET if barrel == 0 else -TURRET_BARREL_OFFSET) + bv * TURRET_BARREL_LENGTH
+
+
+## 曳光線起點（像素）：機槍塔從開火那根砲管的砲口畫出，方向用開火當下的瞄準角度
+## （目標剛好在塔心時也正確）；其他砲塔從塔心畫出。
+static func shot_start(fx: Dictionary) -> Vector2:
+	var center: Vector2 = fx.a * TS
+	if fx.kind == "turret" and fx.has("barrel") and fx.has("aim"):
+		return turret_muzzle(center, Vector2.from_angle(fx.aim), fx.barrel)
+	return center
+
+
+## 機槍塔：小方底座、銅色機身、兩根細砲管輪流開火。
+func _draw_turret(b: World.Building, r: Rect2, c: Vector2) -> void:
+	var accent: Color = item_colors["copper"]
+	draw_rect(r.grow(-3), Color("3a3f49"))
+	draw_rect(r.grow(-3), accent.darkened(0.35), false, 2.0)
+	draw_circle(c, 8.5, accent.darkened(0.15))
+	draw_arc(c, 8.5, 0, TAU, 16, accent.darkened(0.5), 1.5)
+	var bv := Vector2.from_angle(b.aim)
+	var fire := _fire_amount(b)
+	for k in 2:
+		var tip := turret_muzzle(c, bv, k)
+		draw_line(tip - bv * TURRET_BARREL_LENGTH, tip, Color("e6d3a3"), 3.0)
+		if fire > 0.0 and k == turret_barrel(b.shots):   # 兩根砲管輪流閃光
+			draw_circle(tip + bv * 2.0, 4.0 * fire, Color(1, 0.9, 0.45, fire))
+	_draw_ammo(b, r)
+
+
+## 加農砲：大八角底座、淡藍機身、一根粗短砲管，開火時有後座力。
+func _draw_cannon(b: World.Building, r: Rect2, c: Vector2) -> void:
+	var accent: Color = item_colors["ingot"]
+	var octagon := PackedVector2Array()
+	for k in 8:
+		octagon.append(c + Vector2.from_angle(PI / 8.0 + k * PI / 4.0) * 15.5)
+	draw_colored_polygon(octagon, Color("2b3a4d"))
+	octagon.append(octagon[0])
+	draw_polyline(octagon, accent.darkened(0.45), 2.0)
+	draw_circle(c, 11.0, accent.darkened(0.2))
+	draw_arc(c, 11.0, 0, TAU, 20, accent.darkened(0.55), 2.0)
+	var bv := Vector2.from_angle(b.aim)
+	var fire := _fire_amount(b)
+	var recoil := 3.0 * fire
+	var start := c - bv * recoil
+	var tip := c + bv * (17.0 - recoil)
+	draw_line(start, tip, Color("c8dbe8"), 9.0)
+	draw_line(tip - bv * 3.0, tip, Color("1d2733"), 9.0)    # 砲口
+	if fire > 0.0:
+		draw_circle(tip + bv * 4.0, 6.0 * fire, Color(0.65, 0.9, 1.0, fire))
+	_draw_ammo(b, r)
+
+
+func _draw_building(b: World.Building) -> void:
+	var r := Rect2(Vector2(b.pos) * TS, Vector2(b.size, b.size) * TS)
+	var c := r.get_center()
+	match b.type:
+		"conveyor":
+			_draw_conveyor(b, r, c)
+		"drill":
+			draw_rect(r.grow(-2), Color("7a5a33"))
+			draw_rect(r.grow(-2), Color("a57b45"), false, 2.0)
+			var item: String = World.ORE_ITEM.get(world.get_terrain(b.pos), "")
+			if item != "":
+				draw_circle(c, 7.0, item_colors[item])
+			var ang := b.progress * 4.0
+			for k in 2:
+				var v := Vector2.from_angle(ang + k * PI * 0.5) * 11.0
+				draw_line(c - v, c + v, Color("e8d4a8"), 3.0)
+		"router":
+			draw_rect(r.grow(-2), Color("4c5563"))
+			for dir in World.DIRS:
+				_draw_arrow(c + Vector2(dir) * 8.0, Vector2(dir), 6.0, Color("c9d1dc"), 2.0)
+			if not b.out.is_empty():
+				draw_circle(c, 5.0, item_colors[b.out[0]])
+		"smelter":
+			draw_rect(r.grow(-1), Color("5a2d2a"))
+			var glow := 0.35 + (0.65 * b.progress / float(defs.buildings.smelter.time))
+			draw_rect(r.grow(-8), Color(1.0, 0.45, 0.15, glow))
+			draw_rect(r.grow(-1), Color("8c4a3f"), false, 2.0)
+			if not b.out.is_empty():
+				draw_circle(r.position + Vector2(TS - 7, 7), 4.0, item_colors[b.out[0]])
+		"turret":
+			_draw_turret(b, r, c)
+		"cannon":
+			_draw_cannon(b, r, c)
+		"wall":
+			draw_rect(r.grow(-1), Color("56657a"))
+			draw_rect(r.grow(-5), Color("6d7f97"))
+		"core":
+			draw_rect(r.grow(-2), Color("244a6b"))
+			draw_rect(r.grow(-2), Color("5fb0ff"), false, 3.0)
+			var pulse := 0.6 + 0.4 * sin(world.time * 2.0)
+			var s := TS * 0.9
+			draw_colored_polygon(PackedVector2Array([c + Vector2(0, -s), c + Vector2(s, 0), c + Vector2(0, s), c + Vector2(-s, 0)]), Color(0.45, 0.8, 1.0, pulse))
+	if b.hp < b.max_hp:
+		var w := r.size.x - 4
+		draw_rect(Rect2(r.position + Vector2(2, -5), Vector2(w, 3)), Color(0, 0, 0, 0.6))
+		draw_rect(Rect2(r.position + Vector2(2, -5), Vector2(w * b.hp / b.max_hp, 3)), Color("6bff8a"))
+
+
+func _draw_enemy(e: World.Enemy) -> void:
+	var p := e.pos * TS
+	var rad := e.radius * TS
+	var col := Color(defs.enemies[e.type].color)
+	draw_circle(p, rad, col)
+	draw_arc(p, rad, 0, TAU, 20, col.darkened(0.5), 2.0)
+	draw_circle(p + Vector2(rad * 0.35, -rad * 0.2), rad * 0.18, Color(1, 1, 0.8))
+	if e.hp < e.max_hp:
+		draw_rect(Rect2(p + Vector2(-rad, -rad - 6), Vector2(rad * 2, 3)), Color(0, 0, 0, 0.6))
+		draw_rect(Rect2(p + Vector2(-rad, -rad - 6), Vector2(rad * 2 * e.hp / e.max_hp, 3)), Color("ff6b6b"))
+
+
+func _draw_effects() -> void:
+	for fx in world.effects:
+		var a: float = clampf(fx.t / fx.max, 0.0, 1.0)
+		match fx.type:
+			"shot":
+				var col := Color(1, 0.9, 0.4, a) if fx.kind == "turret" else Color(0.6, 0.9, 1, a)
+				draw_line(shot_start(fx), fx.b * TS, col, 2.0 if fx.kind == "turret" else 4.0)
+			"splash":
+				draw_circle(fx.a * TS, fx.r * TS * (1.2 - a * 0.2), Color(0.6, 0.9, 1, a * 0.35))
+			"boom":
+				draw_arc(fx.a * TS, TS * (0.2 + (1.0 - a) * 0.6), 0, TAU, 20, Color(1, 0.6, 0.3, a), 3.0)
+			"muzzle":
+				# 敵人開火：一團很快縮小的亮點
+				draw_circle(fx.a * TS, TS * 0.28 * a + 2.0, Color(1, 0.9, 0.5, a))
+			"hit":
+				# 子彈命中建築：向外擴散的橘色圓環加一點亮光
+				var r := TS * (0.12 + (1.0 - a) * 0.38)
+				draw_circle(fx.a * TS, r, Color(1, 0.7, 0.3, a * 0.35))
+				draw_arc(fx.a * TS, r, 0, TAU, 16, Color(1, 0.6, 0.3, a), 2.0)
+
+
+func _draw_ghost() -> void:
+	if not started or selected == "" or not world.in_bounds(hover):
+		return
+	var r := Rect2(Vector2(hover) * TS, Vector2(TS, TS))
+	var c := r.get_center()
+	if selected == "demolish":
+		var col := Color(1, 0.3, 0.3, 0.8)
+		draw_rect(r, Color(1, 0.2, 0.2, 0.2))
+		draw_line(r.position + Vector2(6, 6), r.end - Vector2(6, 6), col, 3.0)
+		draw_line(Vector2(r.end.x - 6, r.position.y + 6), Vector2(r.position.x + 6, r.end.y - 6), col, 3.0)
+		return
+	var existing := world.building_at(hover)
+	var ok := world.can_place(selected, hover) == "" or (selected == "conveyor" and existing != null and existing.type == "conveyor")
+	var col := Color(0.3, 1, 0.5, 0.35) if ok else Color(1, 0.3, 0.3, 0.35)
+	draw_rect(r, col)
+	draw_rect(r, Color(col, 0.9), false, 2.0)
+	if selected == "conveyor":
+		_draw_arrow(c, Vector2(World.DIRS[rot]), 12.0, Color(1, 1, 1, 0.9), 3.0)
+	var d: Dictionary = defs.buildings[selected]
+	if d.has("range"):
+		draw_arc(c, float(d.range) * TS, 0, TAU, 64, Color(1, 1, 1, 0.35), 1.5)
+func _draw_projectile()->void:
+	for p in world.projectiles:
+		var head :Vector2= p.pos * TS
+		var target = world.buildings.get(p.tid)
+		var dir :=Vector2.RIGHT
+		if target!=null:
+			dir = (target.center()*TS-head).normalized()
+		var big: bool = p.kind == "brute"
+		var color:=Color(1.0,0.45,0.2) if big else Color(1.0,0.85,0.3)
+		var tail := head - dir * (14.0 if big else 2.0)
+		draw_line(tail, head, color, 3.0 if big else 2.0)
+		draw_circle(head, 3.5 if big else 2.5, color)
+	pass

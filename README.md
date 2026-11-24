@@ -1,0 +1,137 @@
+# CoreForge 核心熔爐
+
+[English](README.en.md) | **繁體中文**
+
+2D 自動化工廠 + 塔防遊戲，用 Godot 4.7（GDScript）製作的期末專題。
+挖礦、鋪輸送帶、加工合金、建造砲塔，守住核心撐過 10 波蟲群。
+
+![遊戲畫面](docs/screenshot.png)
+
+驗收條件見 [docs/acceptance.md](docs/acceptance.md)。
+想參與開發，請先看[協作指南](CONTRIBUTING.md)。
+
+遊戲介面是英文：課程規定期末專案的簡報、影片和 Demo 都要用英文呈現。
+
+## 下載
+
+Windows 版在 [Releases](https://github.com/leto0309/coreforge/releases) 頁面。
+把 `CoreForge-v<版本>-windows-x64.zip` 解壓，雙擊 `CoreForge.exe` 就能玩，不需要安裝 Godot。
+執行檔沒有程式碼簽章，第一次執行時 Windows SmartScreen 可能會跳出警告，請按「其他資訊」→「仍要執行」。
+
+## 從原始碼執行
+
+1. 安裝 Godot 4.7（`winget install GodotEngine.GodotEngine` 或從 godotengine.org 下載）。
+2. 開啟 Godot → 匯入 → 選這個資料夾的 `project.godot` → 按 F5 執行。
+
+自動測試（需要 PowerShell 7.2 以上）：
+
+```powershell
+pwsh scripts/test.ps1
+```
+
+測試會依序執行：匯入專案 → 模擬層規則測試（`tests/test_world.gd`）→ 輸入手勢測試（`tests/test_input.gd`）→ 主場景煙霧測試（`tests/smoke.gd`，會驗證產線真的有進貨、開波真的有出怪）→ 發行版自檢模式。
+任何腳本錯誤或逾時都會讓測試失敗。
+
+## 匯出 Windows 執行檔
+
+需要和編輯器同版本的匯出範本：在 Godot 編輯器選「編輯器 → 管理匯出範本 → 下載並安裝」，
+或手動處理：官方 `Godot_v4.7.2-stable_export_templates.tpz` 是 zip 檔，裡面有一個 `templates` 資料夾，
+要把**資料夾裡的檔案**（不是資料夾本身）解壓到 `%APPDATA%\Godot\export_templates\4.7.2.stable\`。
+裝好後應該看得到 `%APPDATA%\Godot\export_templates\4.7.2.stable\windows_release_x86_64.exe` 和 `version.txt`。
+
+```powershell
+pwsh scripts/package.ps1 -Version 0.1.0
+```
+
+這個腳本會依序執行：
+1. 跑完全部測試，有任何失敗就停止。
+2. 用 `export_presets.cfg` 把 `CoreForge.exe` 匯出到這次專用的暫存資料夾 `build/run-*`（結束時自動刪除）。資源嵌入在 exe 裡，所以只有一個檔案；`tests/` 不會打包進去。
+3. 把匯出的所有檔案和 `README.txt`（英文遊玩說明）壓成 zip，再解壓到一個空資料夾，用 `--self-check` 啟動解壓出來的 exe。
+   這會跑正式的流程：載入並驗證定義檔、建立地圖、跑 10 秒模擬，必須印出 `SELF-CHECK OK` 才算通過。
+4. 全部通過後，才把 `CoreForge-v<版本>-windows-x64.zip` 和 `CoreForge-v<版本>-SHA256SUMS.txt` 放進 `dist/`。
+   其他版本的檔案會保留；中途失敗只會刪除這次建立的暫存資料夾。
+
+想手動檢查發行版：把 `dist/` 裡的 zip 解壓，在解壓出來的資料夾開 PowerShell，執行 `.\CoreForge.exe --headless -- --self-check`，應該會印出 `SELF-CHECK OK`。
+
+執行檔沒有程式碼簽章，第一次執行時 Windows SmartScreen 可能會跳出警告。
+
+## 操作
+
+| 按鍵 | 功能 |
+|---|---|
+| WASD／方向鍵／中鍵拖曳 | 移動鏡頭 |
+| 滾輪 | 縮放 |
+| 1–7 | 選擇建築（輸送帶、鑽頭、分流器、熔爐、機槍塔、加農砲、牆） |
+| R（Shift+R） | 旋轉 |
+| 左鍵 | 放置；輸送帶與牆可按住拖曳連續放置（輸送帶會自動轉向，拖進核心等建築會自動接上；碰到岩石或資源不足就停止） |
+| 右鍵 | 有選擇時取消；沒選擇時拆除（可拖曳） |
+| X | 拆除工具（全額退費） |
+| Space／P | 暫停 |
+| F | 1x／2x 速度 |
+| N | 提前開始下一波 |
+| G | 顯示敵人的路徑場（Flow Field） |
+| H／F1 | 顯示或隱藏說明 |
+
+## 遊戲機制
+
+- **資源**：鑽頭放在銅礦、煤礦上會產出礦物，推給相鄰的建築。物品進入核心就成為可用資源。
+- **輸送帶**：依箭頭方向搬運，每格最多 3 個物品，不會從前方倒灌。
+- **分流器**：把物品輪流送往其他三個方向。
+- **熔爐**：1 銅 + 1 煤 → 1 合金。加農砲需要合金建造。
+- **砲塔**：機槍塔吃銅（1 銅 = 3 發），加農砲吃合金（1 合金 = 4 發，範圍傷害）。沒有彈藥的砲塔會閃紅框。
+- **敵人**：從地圖左側三個紅圈出生，沿 Flow Field 走向核心。敵人依「總路徑成本」選路：空地每格成本 1，建築每格成本 14，所以缺口在附近時會繞路，但繞路比打穿建築還遠時，就會直接攻擊擋路的建築。
+- **勝負**：撐過第 10 波並清空敵人即勝利；核心耐久歸零即失敗。
+
+所有數值都在 [data/defs.json](data/defs.json)，改這個檔案就能調整平衡，不用改程式：
+
+- `buildings`：費用、耐久、射程、射速、傷害、彈藥、熔爐配方
+- `enemies`：血量、速度、每秒傷害、擊殺獎勵
+- `rules`：起始資源、首波倒數 `first_wave_delay`、波間隔、總波數 `max_wave`、出生間隔、每波血量成長
+- `rules.waves`：每波數量。爬蟲 = `crawler_base + 波數 × crawler_per_wave`；
+  甲蟲從第 `brute_start_wave` 波開始，每多一波多 `brute_per_wave` 隻，最終波再加 `final_bonus_brutes` 隻
+
+標題畫面與說明會讀取這些設定。定義檔遺失或缺欄位時，遊戲會顯示錯誤訊息而不是直接當掉。
+
+## 程式架構（報告可用）
+
+```
+data/defs.json      建築、物品、敵人、規則的資料定義（資料驅動）
+scripts/defs.gd     讀取定義、字型等工具函式
+scripts/world.gd    純模擬層：格子地圖、物流、Flow Field、敵人、波次（不依賴畫面）
+scripts/game.gd     畫面與輸入層：繪圖、鏡頭、把滑鼠鍵盤轉成建造指令
+scripts/hud.gd      介面：資源列、工具列、說明、標題與結束畫面
+tests/test_world.gd 模擬層自動測試（headless）
+tests/test_input.gd 輸入手勢測試（拖曳放置、拖曳拆除、取消）
+tests/smoke.gd      主場景煙霧測試，也可輸出截圖
+scripts/test.ps1    執行全部測試
+scripts/package.ps1 打包發行版 zip（見「匯出 Windows 執行檔」）
+```
+
+技術重點：
+
+1. **模擬與畫面分離**：`world.gd` 只有資料和規則，可以在沒有視窗的情況下測試；`game.gd` 只讀取狀態來畫圖。
+2. **固定步長模擬**：每秒 30 次 `world.step()`，和畫面幀率無關。2 倍速只是每幀多跑幾步，結果一致、可重現。每幀最多補 8 步，電腦太慢時遊戲會變慢，而不是卡死。
+3. **輸送帶模型**：物品不是節點，只是 `{item, p, from}` 資料（p = 0～1 為在格內的進度；`from` 記錄物品從哪一邊進來，只給畫面決定走直線還是轉角弧線）。每個 tick 分兩階段：先在格內推進（保持最小間距），再跨格交貨，所以結果不受建造順序影響。一次繪製所有物品，數量多也不會卡。
+4. **Flow Field 尋路**：用 Dijkstra（自寫二元堆積）從核心往外擴散，算出每格到核心的成本。所有敵人共用這張表，只在建築變動時重算。建築格的成本是 14，所以敵人會比較繞路與打牆哪個比較划算。
+5. **資料驅動**：既有建築、敵人與波次的數值只要改 JSON，啟動時會驗證欄位與型別。
+   新增**全新類型**的建築仍需寫程式：`world.gd` 的 `offer()`（收什麼貨）、`step()`（每步做什麼）、`ACCEPTORS`（輸送帶能否接上），以及 `game.gd` 的 `_draw_building()`（外觀）。
+6. **更新順序固定**：建築依位置（列、行）排序更新，先物流、後戰鬥。相同配置不論建造順序，結果都一樣；兩條輸送帶匯流時會輪流收貨。
+
+## 兩週時程建議
+
+MVP 已經可以完整遊玩，剩下的時間可以這樣安排：
+
+| 時間 | 工作 |
+|---|---|
+| 第 1–2 天 | 讀懂 `world.gd` 與 `game.gd`，實際玩幾場 |
+| 第 3–5 天 | 調整 `defs.json` 平衡；加 1～2 個延伸功能（見下方） |
+| 第 6–8 天 | 音效（Godot 的 `AudioStreamPlayer`）、畫面細節、新手提示 |
+| 第 9–10 天 | 用 `scripts/package.ps1` 打包 Windows 發行版 |
+| 第 11–14 天 | 錄 demo 影片、寫報告、準備簡報 |
+
+延伸功能建議（由易到難）：
+
+- 新敵人類型：在 `defs.json` 加一種敵人，再在 `world.gd` 的 `start_next_wave()` 加入出生規則。
+- 存檔與讀檔：把 `terrain`、`buildings`、`resources` 轉成 Dictionary，再用 `JSON.stringify` 寫入檔案。
+- 電力系統：新增發電機與電力範圍；砲塔或熔爐沒電就不運作。
+- 科技樹：一開始只能蓋部分建築，用合金解鎖其他建築。
