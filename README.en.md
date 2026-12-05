@@ -58,7 +58,8 @@ To check a release by hand: unzip the zip from `dist/`, open PowerShell in the u
 | Key | Action |
 |---|---|
 | WASD / arrow keys / middle-mouse drag | Move the camera |
-| Mouse wheel | Zoom |
+| Mouse wheel | Zoom. With a conveyor selected it rotates the conveyor instead (wheel down = clockwise, like R; wheel up = counter-clockwise, like Shift+R) |
+| Ctrl + mouse wheel | Always zoom, even while placing conveyors |
 | 1–7 | Select a building (conveyor, drill, router, smelter, turret, cannon, wall) |
 | R (Shift+R) | Rotate |
 | Left click | Place. Hold and drag to place conveyors and walls in a line (conveyors turn to follow the drag and connect automatically when dragged into the core or another building; the drag stops at rock or when you run out of resources) |

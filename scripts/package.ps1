@@ -107,7 +107,8 @@ How to run: double-click CoreForge.exe. Godot does not need to be installed.
 The exe is not code-signed, so Windows SmartScreen may warn you the first time:
 click "More info", then "Run anyway".
 
-Controls: WASD move the camera, mouse wheel zoom, 1-7 select a building, R rotate,
+Controls: WASD move the camera, mouse wheel zoom (it rotates a selected conveyor;
+Ctrl + wheel always zooms), 1-7 select a building, R rotate,
 left click place, right click cancel or demolish, Space pause, F 2x speed,
 N start the next wave early, H show help.
 Goal: drills mine ore, conveyors carry it to the core, and turrets protect the core.

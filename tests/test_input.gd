@@ -49,6 +49,10 @@ func _run_all() -> void:
 		"test_turret_muzzles",
 		"test_rotated_belt_and_centered_shot",
 		"test_click_router_onto_conveyor",
+		"test_wheel_rotates_selected_conveyor",
+		"test_wheel_zooms_otherwise",
+		"test_wheel_rotation_debounce",
+		"test_r_key_still_rotates",
 	]
 	for t in tests:
 		_fresh_world()
@@ -371,3 +375,57 @@ func test_click_router_onto_conveyor() -> void:
 	game.press_left(Vector2i(6, 5))
 	check(w.building_at(Vector2i(6, 5)).type == "conveyor", "資源不足時輸送帶保留")
 	check(game.message == "Not enough resources", "顯示資源不足 (%s)" % game.message)
+
+
+## Issue #8：選擇輸送帶時，滾輪往下順時針、往上逆時針，鏡頭不縮放。
+func test_wheel_rotates_selected_conveyor() -> void:
+	game.last_wheel_rotate_ms = -100000
+	game.select("conveyor")
+	var zoom: Vector2 = game.cam.zoom
+	check(game.wheel_action(false) == "rotate", "選擇輸送帶時滾輪是旋轉")
+	game.handle_wheel(false, false, Vector2(640, 360), 1000)
+	check(game.rot == 1, "往下一格：順時針 (rot %d)" % game.rot)
+	game.handle_wheel(true, false, Vector2(640, 360), 1200)
+	game.handle_wheel(true, false, Vector2(640, 360), 1400)
+	check(game.rot == 3, "往上兩格：逆時針繞回 (rot %d)" % game.rot)
+	check(game.cam.zoom == zoom, "旋轉時鏡頭沒有縮放")
+	game.press_left(Vector2i(4, 4))
+	check(game.world.building_at(Vector2i(4, 4)).rot == 3, "放下的輸送帶用滾輪選的方向")
+
+
+## 沒選建築、選其他建築、或按住 Ctrl 時，滾輪照舊縮放。
+func test_wheel_zooms_otherwise() -> void:
+	for sel in ["", "turret", "wall", "demolish"]:
+		game.cancel()
+		if sel != "":
+			game.select(sel)
+		game.cam.zoom = Vector2.ONE
+		game.rot = 0
+		game.handle_wheel(true, false, Vector2(640, 360), 5000)
+		check(game.cam.zoom.x > 1.0 and game.rot == 0, "選擇「%s」時滾輪縮放" % sel)
+	game.select("conveyor")
+	game.cam.zoom = Vector2.ONE
+	game.rot = 0
+	check(game.wheel_action(true) == "zoom", "按住 Ctrl 時是縮放")
+	game.handle_wheel(false, true, Vector2(640, 360), 6000)
+	check(game.cam.zoom.x < 1.0 and game.rot == 0, "選擇輸送帶時 Ctrl + 滾輪仍然縮放、不旋轉")
+
+
+## 觸控板一次滑動送出很多事件：冷卻時間內只轉一次。
+func test_wheel_rotation_debounce() -> void:
+	game.last_wheel_rotate_ms = -100000
+	game.select("conveyor")
+	for ms in [2000, 2010, 2020, 2050]:
+		game.handle_wheel(false, false, Vector2.ZERO, ms)
+	check(game.rot == 1, "80 毫秒內的連續事件只轉一格 (rot %d)" % game.rot)
+	game.handle_wheel(false, false, Vector2.ZERO, 2100)
+	check(game.rot == 2, "超過冷卻時間後可以再轉 (rot %d)" % game.rot)
+
+
+func test_r_key_still_rotates() -> void:
+	game.select("conveyor")
+	game._on_key(KEY_R, false)
+	check(game.rot == 1, "R 順時針")
+	game._on_key(KEY_R, true)
+	game._on_key(KEY_R, true)
+	check(game.rot == 3, "Shift+R 逆時針")

@@ -128,7 +128,8 @@ func _build_help() -> void:
 	l.text = "\n".join([
 		"Controls",
 		"WASD / arrows / middle drag: move camera",
-		"Mouse wheel: zoom",
+		"Mouse wheel: zoom (rotates a selected conveyor)",
+		"Ctrl + wheel: always zoom",
 		"1–7: select building   R: rotate",
 		"Left click: place (drag for conveyors and walls)",
 		"Right click: cancel / demolish",

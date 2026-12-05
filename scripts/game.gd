@@ -12,6 +12,8 @@ const PAN_SPEED := 700.0
 const ZOOM_MIN := 0.45
 const ZOOM_MAX := 2.5
 const DRAG_TYPES := ["conveyor", "wall"]   ## 可以按住拖曳連續放置的建築
+const ROTATABLE_TYPES := ["conveyor"]       ## 有方向的建築：選擇時滾輪改成旋轉
+const WHEEL_ROTATE_COOLDOWN_MS := 80       ## 滾輪旋轉的最短間隔（觸控板一次滑動會送出很多事件）
 
 const C_GROUND_A := Color("262a31")
 const C_GROUND_B := Color("2a2e36")
@@ -36,6 +38,7 @@ var hover := Vector2i(-1, -1)
 var placing := false
 var removing := false
 var gesture_mask := 0       ## 啟動目前拖曳手勢的滑鼠鍵
+var last_wheel_rotate_ms := -100000   ## 上一次用滾輪旋轉的時間（毫秒）
 var panning := false
 var last_cell := Vector2i.ZERO
 var last_pos := Vector2.ZERO   ## 拖曳手勢上一個滑鼠位置（單位是格，帶小數）
@@ -357,6 +360,28 @@ func _notification(what: int) -> void:
 		end_gesture()
 
 
+## 滾輪要做什麼：選擇有方向的建築（輸送帶）時旋轉，否則縮放；按住 Ctrl 一律縮放。
+func wheel_action(ctrl: bool) -> String:
+	return "rotate" if ROTATABLE_TYPES.has(selected) and not ctrl else "zoom"
+
+
+## 旋轉目前選擇的建築方向：step = 1 順時針（同 R），-1 逆時針（同 Shift+R）。
+func rotate_selection(step: int) -> void:
+	rot = posmod(rot + step, 4)
+
+
+## 滾輪一格：往下順時針、往上逆時針；觸控板連續送出的事件在冷卻時間內只算一次。
+## now_ms 由呼叫端傳入，方便測試。
+func handle_wheel(up: bool, ctrl: bool, screen_pos: Vector2, now_ms: int) -> void:
+	if wheel_action(ctrl) == "zoom":
+		_zoom_at(1.12 if up else 1.0 / 1.12, screen_pos)
+		return
+	if now_ms - last_wheel_rotate_ms < WHEEL_ROTATE_COOLDOWN_MS:
+		return
+	last_wheel_rotate_ms = now_ms
+	rotate_selection(-1 if up else 1)
+
+
 func _zoom_at(factor: float, screen_pos: Vector2) -> void:
 	var half := get_viewport_rect().size * 0.5
 	var off := screen_pos - half
@@ -375,10 +400,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		match mb.button_index:
 			MOUSE_BUTTON_WHEEL_UP:
 				if mb.pressed:
-					_zoom_at(1.12, mb.position)
+					handle_wheel(true, mb.ctrl_pressed, mb.position, Time.get_ticks_msec())
 			MOUSE_BUTTON_WHEEL_DOWN:
 				if mb.pressed:
-					_zoom_at(1.0 / 1.12, mb.position)
+					handle_wheel(false, mb.ctrl_pressed, mb.position, Time.get_ticks_msec())
 			MOUSE_BUTTON_MIDDLE:
 				panning = mb.pressed
 			MOUSE_BUTTON_LEFT:
@@ -408,7 +433,7 @@ func _on_key(k: Key, shift: bool) -> void:
 		return
 	match k:
 		KEY_R:
-			rot = posmod(rot + (-1 if shift else 1), 4)
+			rotate_selection(-1 if shift else 1)
 		KEY_Q, KEY_ESCAPE:
 			cancel()
 		KEY_X:
