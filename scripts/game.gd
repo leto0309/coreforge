@@ -379,11 +379,13 @@ func rotate_selection(step: int) -> void:
 ## 裝置沒回報捲動量（factor <= 0）時，改用時間冷卻：WHEEL_ROTATE_COOLDOWN_MS 內只轉一次。
 ## now_ms 由呼叫端傳入，方便測試。
 func handle_wheel(up: bool, ctrl: bool, screen_pos: Vector2, now_ms: int, factor: float = 1.0) -> void:
+	var dir := -1 if up else 1
 	if wheel_action(ctrl) == "zoom":
+		wheel_accum = 0.0   # 這次滾輪拿去縮放：之前不足一格的旋轉量不延續
 		_zoom_at(1.12 if up else 1.0 / 1.12, screen_pos)
 		return
-	var dir := -1 if up else 1
 	if factor <= 0.0:
+		wheel_accum = 0.0   # 改用冷卻模式：同樣不延續之前的餘量
 		if now_ms - last_wheel_rotate_ms >= WHEEL_ROTATE_COOLDOWN_MS:
 			last_wheel_rotate_ms = now_ms
 			rotate_selection(dir)
