@@ -13,7 +13,8 @@ const ZOOM_MIN := 0.45
 const ZOOM_MAX := 2.5
 const DRAG_TYPES := ["conveyor", "wall"]   ## 可以按住拖曳連續放置的建築
 const ROTATABLE_TYPES := ["conveyor"]       ## 有方向的建築：選擇時滾輪改成旋轉
-const WHEEL_ROTATE_COOLDOWN_MS := 80       ## 滾輪旋轉的最短間隔（觸控板一次滑動會送出很多事件）
+const WHEEL_ROTATE_COOLDOWN_MS := 80       ## 裝置沒回報捲動量（factor = 0）時，滾輪旋轉的最短間隔
+const WHEEL_ACCUM_RESET_MS := 500          ## 停止捲動這麼久之後，不足一格的捲動量歸零
 
 const C_GROUND_A := Color("262a31")
 const C_GROUND_B := Color("2a2e36")
@@ -39,6 +40,8 @@ var placing := false
 var removing := false
 var gesture_mask := 0       ## 啟動目前拖曳手勢的滑鼠鍵
 var last_wheel_rotate_ms := -100000   ## 上一次用滾輪旋轉的時間（毫秒）
+var last_wheel_ms := -100000          ## 上一個滾輪事件的時間（毫秒）
+var wheel_accum := 0.0                ## 累計的捲動量：正 = 往下（順時針），每滿 1 格旋轉 90°
 var panning := false
 var last_cell := Vector2i.ZERO
 var last_pos := Vector2.ZERO   ## 拖曳手勢上一個滑鼠位置（單位是格，帶小數）
@@ -370,16 +373,29 @@ func rotate_selection(step: int) -> void:
 	rot = posmod(rot + step, 4)
 
 
-## 滾輪一格：往下順時針、往上逆時針；觸控板連續送出的事件在冷卻時間內只算一次。
+## 滾輪旋轉：往下順時針、往上逆時針。factor 是這個事件的捲動量（一般滑鼠一格 = 1，
+## 觸控板會送出很多小於 1 的事件）。累計滿一格就轉 90°，不足一格的部分保留到下一個事件，
+## 所以快速滾兩格會轉兩次，觸控板一次小滑動也不會轉好幾圈。
+## 裝置沒回報捲動量（factor <= 0）時，改用時間冷卻：WHEEL_ROTATE_COOLDOWN_MS 內只轉一次。
 ## now_ms 由呼叫端傳入，方便測試。
-func handle_wheel(up: bool, ctrl: bool, screen_pos: Vector2, now_ms: int) -> void:
+func handle_wheel(up: bool, ctrl: bool, screen_pos: Vector2, now_ms: int, factor: float = 1.0) -> void:
 	if wheel_action(ctrl) == "zoom":
 		_zoom_at(1.12 if up else 1.0 / 1.12, screen_pos)
 		return
-	if now_ms - last_wheel_rotate_ms < WHEEL_ROTATE_COOLDOWN_MS:
+	var dir := -1 if up else 1
+	if factor <= 0.0:
+		if now_ms - last_wheel_rotate_ms >= WHEEL_ROTATE_COOLDOWN_MS:
+			last_wheel_rotate_ms = now_ms
+			rotate_selection(dir)
 		return
-	last_wheel_rotate_ms = now_ms
-	rotate_selection(-1 if up else 1)
+	if now_ms - last_wheel_ms > WHEEL_ACCUM_RESET_MS or signf(wheel_accum) == -dir:
+		wheel_accum = 0.0   # 停了一陣子、或換了方向：不足一格的部分不延續
+	last_wheel_ms = now_ms
+	wheel_accum += dir * factor
+	while absf(wheel_accum) >= 1.0 - 1.0e-6:
+		var step := int(signf(wheel_accum))
+		rotate_selection(step)
+		wheel_accum -= step
 
 
 func _zoom_at(factor: float, screen_pos: Vector2) -> void:
@@ -400,10 +416,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		match mb.button_index:
 			MOUSE_BUTTON_WHEEL_UP:
 				if mb.pressed:
-					handle_wheel(true, mb.ctrl_pressed, mb.position, Time.get_ticks_msec())
+					handle_wheel(true, mb.ctrl_pressed, mb.position, Time.get_ticks_msec(), mb.factor)
 			MOUSE_BUTTON_WHEEL_DOWN:
 				if mb.pressed:
-					handle_wheel(false, mb.ctrl_pressed, mb.position, Time.get_ticks_msec())
+					handle_wheel(false, mb.ctrl_pressed, mb.position, Time.get_ticks_msec(), mb.factor)
 			MOUSE_BUTTON_MIDDLE:
 				panning = mb.pressed
 			MOUSE_BUTTON_LEFT:

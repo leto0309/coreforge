@@ -379,8 +379,7 @@ func test_click_router_onto_conveyor() -> void:
 
 ## Issue #8：選擇輸送帶時，滾輪往下順時針、往上逆時針，鏡頭不縮放。
 func test_wheel_rotates_selected_conveyor() -> void:
-	game.last_wheel_rotate_ms = -100000
-	game.select("conveyor")
+	_reset_wheel()
 	var zoom: Vector2 = game.cam.zoom
 	check(game.wheel_action(false) == "rotate", "選擇輸送帶時滾輪是旋轉")
 	game.handle_wheel(false, false, Vector2(640, 360), 1000)
@@ -411,14 +410,43 @@ func test_wheel_zooms_otherwise() -> void:
 	check(game.cam.zoom.x < 1.0 and game.rot == 0, "選擇輸送帶時 Ctrl + 滾輪仍然縮放、不旋轉")
 
 
-## 觸控板一次滑動送出很多事件：冷卻時間內只轉一次。
-func test_wheel_rotation_debounce() -> void:
+func _reset_wheel() -> void:
 	game.last_wheel_rotate_ms = -100000
+	game.last_wheel_ms = -100000
+	game.wheel_accum = 0.0
+	game.cancel()   # select() 會切換選取，先取消再選
 	game.select("conveyor")
-	for ms in [2000, 2010, 2020, 2050]:
-		game.handle_wheel(false, false, Vector2.ZERO, ms)
-	check(game.rot == 1, "80 毫秒內的連續事件只轉一格 (rot %d)" % game.rot)
-	game.handle_wheel(false, false, Vector2.ZERO, 2100)
+	game.rot = 0
+
+
+## 快速滾動：每一格都要轉；一個 factor = 2 的事件轉兩格；觸控板的小事件累計滿一格才轉。
+func test_wheel_rotation_debounce() -> void:
+	_reset_wheel()
+	game.handle_wheel(false, false, Vector2.ZERO, 2000, 1.0)
+	game.handle_wheel(false, false, Vector2.ZERO, 2050, 1.0)
+	check(game.rot == 2, "50 毫秒內滾兩格完整刻度：轉 180° (rot %d)" % game.rot)
+	_reset_wheel()
+	game.handle_wheel(false, false, Vector2.ZERO, 3000, 2.0)
+	check(game.rot == 2, "單一 factor = 2 的事件：轉 180° (rot %d)" % game.rot)
+	_reset_wheel()
+	for i in 4:
+		game.handle_wheel(false, false, Vector2.ZERO, 4000 + i * 5, 0.25)
+	check(game.rot == 1, "四個 0.25 的觸控板事件：只轉 90° (rot %d)" % game.rot)
+	game.handle_wheel(false, false, Vector2.ZERO, 4030, 0.25)
+	check(game.rot == 1, "不足一格的捲動量不會轉 (rot %d)" % game.rot)
+	_reset_wheel()
+	game.handle_wheel(false, false, Vector2.ZERO, 5000, 0.6)
+	game.handle_wheel(true, false, Vector2.ZERO, 5010, 0.6)
+	check(game.rot == 0, "換方向時不足一格的部分歸零，不會轉 (rot %d)" % game.rot)
+	_reset_wheel()
+	game.handle_wheel(false, false, Vector2.ZERO, 6000, 0.6)
+	game.handle_wheel(false, false, Vector2.ZERO, 7000, 0.6)
+	check(game.rot == 0, "停一陣子後不足一格的部分歸零 (rot %d)" % game.rot)
+	_reset_wheel()
+	for ms in [8000, 8010, 8020, 8050]:
+		game.handle_wheel(false, false, Vector2.ZERO, ms, 0.0)
+	check(game.rot == 1, "裝置沒回報捲動量時改用 80 毫秒冷卻 (rot %d)" % game.rot)
+	game.handle_wheel(false, false, Vector2.ZERO, 8100, 0.0)
 	check(game.rot == 2, "超過冷卻時間後可以再轉 (rot %d)" % game.rot)
 
 
