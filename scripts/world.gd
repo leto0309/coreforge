@@ -193,6 +193,8 @@ func generate_map() -> String:
 		_fallback_ore(Vector2i(fallback_x, h / 4), r, T_COPPER, keep_clear, T_COAL)
 	if not terrain.has(T_COAL):
 		_fallback_ore(Vector2i(fallback_x, h * 3 / 4), r * 0.9, T_COAL, keep_clear, T_COPPER)
+	if not terrain.has(T_COPPER) or not terrain.has(T_COAL):
+		return "No room for both copper and coal ore on a %dx%d map; check rules.ore_layout" % [w, h]
 	if place_core(core_pos) == null:
 		return "Cannot place the core"
 	recompute_flow()

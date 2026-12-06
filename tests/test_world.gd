@@ -135,14 +135,16 @@ func test_drill_conveyor_to_core() -> void:
 	for x in range(6, 15):
 		check(wd.place("conveyor", Vector2i(x, 6), 0), "放輸送帶 %d" % x)
 	var before: int = wd.resources.copper
-	# 觀察時間依 defs 決定：5 個鑽取週期 + 9 格輸送帶的路程 + 1 秒誤差，所以至少要送到 5 個
+	# 觀察至少 30 秒（鑽頭很慢時拉長到 5 個鑽取週期 + 路程 + 1 秒），下限依實際觀察時間推算，至少 5 個
 	var t := float(defs.buildings.drill.time)
 	var travel := 9.0 / float(defs.buildings.conveyor.speed)
-	var secs := 5.0 * t + travel + 1.0
+	var secs := maxf(30.0, 5.0 * t + travel + 1.0)
 	run(wd, secs)
 	var gained: int = wd.resources.copper - before
+	var low := int((secs - travel - 1.0) / t)
 	var high := int(ceil(secs / t))
-	check(gained >= 5 and gained <= high, "%.1f 秒內銅送進核心 (+%d，預期 5..%d)" % [secs, gained, high])
+	check(low >= 5, "觀察時間夠送到至少 5 個 (%d)" % low)
+	check(gained >= low and gained <= high, "%.1f 秒內銅送進核心 (+%d，預期 %d..%d)" % [secs, gained, low, high])
 
 
 func test_conveyor_backflow_and_spacing() -> void:
@@ -854,6 +856,8 @@ func test_ore_layout_from_defs() -> void:
 	# v0.4.1 用 float32 換算：寬 50 時 0.52 落在 x = 25（float64 會算成 26）
 	var old50 := World.new(legacy, 50, 32)
 	check(old50.get_terrain(Vector2i(25, 16)) == World.T_COPPER, "寬 50 的舊版換算和 v0.4.1 相同")
+	# (23,16) 離正確中心 (25,16) 2 格（半徑 2.4 內），離 float64 算出的 (26,16) 3 格：只有正確換算才是銅
+	check(old50.get_terrain(Vector2i(23, 16)) == World.T_COPPER, "寬 50 的礦區以 x = 25 為中心")
 	# 比例 1.0 不會落在地圖外
 	var edge := defs.duplicate(true)
 	edge.rules.ore_layout = {"copper": [[1, 1]], "coal": [[0.5, 0.1]]}
@@ -865,6 +869,15 @@ func test_ore_layout_from_defs() -> void:
 	clash.rules.ore_layout = {"copper": [[0.125, 0.75]], "coal": [[0.5, 0.5]]}
 	var wc := World.new(clash, 16, 8)
 	check(wc.terrain.has(World.T_COPPER) and wc.terrain.has(World.T_COAL), "小地圖補煤後銅礦和煤礦都還在")
+	# 煤礦蓋滿整張圖、銅礦落在核心區：沒地方補銅時回報錯誤，而不是產生零銅的地圖
+	var full := defs.duplicate(true)
+	var coal_all: Array = []
+	for y in 8:
+		for x in 16:
+			coal_all.append([(x + 0.5) / 16.0, (y + 0.5) / 8.0])
+	full.rules.ore_layout = {"copper": [[0.5, 0.5]], "coal": coal_all}
+	var wf := World.new(full, 16, 8)
+	check(wf.error.contains("No room"), "沒地方放銅礦時回報錯誤：%s" % wf.error)
 
 
 func test_ore_layout_validation() -> void:
