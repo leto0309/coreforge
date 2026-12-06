@@ -53,12 +53,15 @@ func _process(_delta: float) -> bool:
 			return true
 		copper_after_build = w.resources.copper
 	if frame == 5:
-		for t in 600:   # 快轉 20 秒模擬時間
+		# 快轉至少 20 秒；鑽頭很慢時拉長到「輸送帶路程 + 1 秒 + 2 個鑽取週期」，所以至少要送到 2 個
+		var drill_t := float(game.defs.buildings.drill.time)
+		var travel := demo_path_len / float(game.defs.buildings.conveyor.speed)
+		var secs := maxf(20.0, travel + 1.0 + 2.0 * drill_t)
+		for t in int(ceil(secs / World.TICK)):
 			w.step()
 		var mined: int = w.resources.copper - copper_after_build
-		print("smoke: mined copper = %d" % mined)
-		# 依 defs 算：一台鑽頭每 time 秒一個，扣掉輸送帶路程（再留 1 秒誤差），至少要 1 個
-		var need := maxi(1, int((20.0 - demo_path_len / float(game.defs.buildings.conveyor.speed) - 1.0) / float(game.defs.buildings.drill.time)))
+		print("smoke: mined copper = %d in %.1f s" % [mined, secs])
+		var need := maxi(2, int((secs - travel - 1.0) / drill_t))
 		if mined < need:
 			_fail("conveyor line delivered only %d copper (expected at least %d)" % [mined, need])
 			return true
@@ -306,7 +309,7 @@ func _build_demo() -> bool:
 	if path.is_empty():
 		_fail("no path from ore to core")
 		return false
-	demo_path_len = path.size()
+	demo_path_len = path.size() - 1   # 最後一格是核心，不是輸送帶
 	game.select("conveyor")
 	game.press_left(path[0])
 	for i in range(1, path.size()):

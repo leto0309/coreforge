@@ -184,15 +184,15 @@ func generate_map() -> String:
 	var r := clampf(minf(w, h) * 0.075, 1.2, 2.4)
 	var layout: Dictionary = rules.get("ore_layout", ORE_LAYOUT_V041)
 	for f in layout.copper:
-		_fill_ore(Vector2i(int(w * float(f[0])), int(h * float(f[1]))), r, T_COPPER, keep_clear)
+		_fill_ore(ore_cell(f), r, T_COPPER, keep_clear)
 	for f in layout.coal:
-		_fill_ore(Vector2i(int(w * float(f[0])), int(h * float(f[1]))), r * 0.9, T_COAL, keep_clear)
-	# 小地圖的礦區可能全落在核心區被清掉：在核心區左側補一塊
+		_fill_ore(ore_cell(f), r * 0.9, T_COAL, keep_clear)
+	# 小地圖的礦區可能全落在核心區被清掉：在核心區左側補一塊（不蓋掉另一種礦）
 	var fallback_x := maxi(keep_clear.position.x - 3, 2)
 	if not terrain.has(T_COPPER):
-		_fill_ore(Vector2i(fallback_x, h / 4), r, T_COPPER, keep_clear)
+		_fallback_ore(Vector2i(fallback_x, h / 4), r, T_COPPER, keep_clear, T_COAL)
 	if not terrain.has(T_COAL):
-		_fill_ore(Vector2i(fallback_x, h * 3 / 4), r * 0.9, T_COAL, keep_clear)
+		_fallback_ore(Vector2i(fallback_x, h * 3 / 4), r * 0.9, T_COAL, keep_clear, T_COPPER)
 	if place_core(core_pos) == null:
 		return "Cannot place the core"
 	recompute_flow()
@@ -204,10 +204,42 @@ func generate_map() -> String:
 	return ""
 
 
-func _fill_ore(center: Vector2i, r: float, t: int, avoid: Rect2i) -> void:
-	_fill_circle(center, r, t)
+## 礦區比例 [x, y] 換成格子。先轉成 Vector2（和 v0.4.1 一樣是 float32），換算結果才和舊版完全相同；
+## 比例 1.0 會落在地圖外，所以限制在最後一格以內。
+func ore_cell(f: Array) -> Vector2i:
+	var v := Vector2(float(f[0]), float(f[1]))
+	return Vector2i(clampi(int(w * v.x), 0, w - 1), clampi(int(h * v.y), 0, h - 1))
+
+
+## 補礦：先放在 pref；那裡整塊都是另一種礦時，改放在離 pref 最近、核心區外的空地。
+func _fallback_ore(pref: Vector2i, r: float, t: int, avoid: Rect2i, protect: int) -> void:
+	_fill_ore(pref, r, t, avoid, protect)
+	if terrain.has(t):
+		return
+	var best := Vector2i(-1, -1)
+	var best_d := INF
+	for y in h:
+		for x in w:
+			var c := Vector2i(x, y)
+			var d := Vector2(c - pref).length()
+			if d < best_d and get_terrain(c) == T_GROUND and not avoid.has_point(c):
+				best_d = d
+				best = c
+	if best.x >= 0:
+		_fill_ore(best, r, t, avoid, protect)
+
+
+## protect：這種地形不會被蓋掉（補礦時用，避免把另一種礦唯一的一塊蓋掉）。
+func _fill_ore(center: Vector2i, r: float, t: int, avoid: Rect2i, protect: int = -1) -> void:
+	var ri := int(ceil(r))
+	for y in range(center.y - ri, center.y + ri + 1):
+		for x in range(center.x - ri, center.x + ri + 1):
+			var c := Vector2i(x, y)
+			if Vector2(x - center.x, y - center.y).length() <= r and get_terrain(c) != protect:
+				set_terrain(c, t)
 	# 確保中心那格一定是礦（半徑很小時也一樣），並把落在核心區的礦清掉
-	set_terrain(center, t)
+	if get_terrain(center) != protect:
+		set_terrain(center, t)
 	for y in range(avoid.position.y, avoid.end.y):
 		for x in range(avoid.position.x, avoid.end.x):
 			if get_terrain(Vector2i(x, y)) == t:

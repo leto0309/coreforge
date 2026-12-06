@@ -135,14 +135,14 @@ func test_drill_conveyor_to_core() -> void:
 	for x in range(6, 15):
 		check(wd.place("conveyor", Vector2i(x, 6), 0), "放輸送帶 %d" % x)
 	var before: int = wd.resources.copper
-	run(wd, 30.0)
-	var gained: int = wd.resources.copper - before
-	# 依 defs 算：鑽頭每 time 秒一個，扣掉 9 格輸送帶的路程（再留 1 秒誤差）
+	# 觀察時間依 defs 決定：5 個鑽取週期 + 9 格輸送帶的路程 + 1 秒誤差，所以至少要送到 5 個
 	var t := float(defs.buildings.drill.time)
 	var travel := 9.0 / float(defs.buildings.conveyor.speed)
-	var low := int((30.0 - travel - 1.0) / t)
-	var high := int(ceil(30.0 / t))
-	check(gained >= low and gained <= high, "30 秒內銅送進核心 (+%d，預期 %d..%d)" % [gained, low, high])
+	var secs := 5.0 * t + travel + 1.0
+	run(wd, secs)
+	var gained: int = wd.resources.copper - before
+	var high := int(ceil(secs / t))
+	check(gained >= 5 and gained <= high, "%.1f 秒內銅送進核心 (+%d，預期 5..%d)" % [secs, gained, high])
 
 
 func test_conveyor_backflow_and_spacing() -> void:
@@ -846,10 +846,25 @@ func test_ore_layout_from_defs() -> void:
 	var legacy := defs.duplicate(true)
 	legacy.rules.erase("ore_layout")
 	var old := World.new(legacy)
-	for f in World.ORE_LAYOUT_V041.copper:
-		check(old.get_terrain(Vector2i(int(48 * f[0]), int(32 * f[1]))) == World.T_COPPER, "沒寫 ore_layout 時沿用 v0.4.1 的銅礦 %s" % [f])
-	for f in World.ORE_LAYOUT_V041.coal:
-		check(old.get_terrain(Vector2i(int(48 * f[0]), int(32 * f[1]))) == World.T_COAL, "沒寫 ore_layout 時沿用 v0.4.1 的煤礦 %s" % [f])
+	# v0.4.1 在 48×32 地圖上的礦區中心（固定格位，不用新程式算）
+	for c in [Vector2i(33, 8), Vector2i(32, 23), Vector2i(24, 16)]:
+		check(old.get_terrain(c) == World.T_COPPER, "沒寫 ore_layout 時沿用 v0.4.1 的銅礦 %s" % c)
+	for c in [Vector2i(25, 3), Vector2i(26, 27)]:
+		check(old.get_terrain(c) == World.T_COAL, "沒寫 ore_layout 時沿用 v0.4.1 的煤礦 %s" % c)
+	# v0.4.1 用 float32 換算：寬 50 時 0.52 落在 x = 25（float64 會算成 26）
+	var old50 := World.new(legacy, 50, 32)
+	check(old50.get_terrain(Vector2i(25, 16)) == World.T_COPPER, "寬 50 的舊版換算和 v0.4.1 相同")
+	# 比例 1.0 不會落在地圖外
+	var edge := defs.duplicate(true)
+	edge.rules.ore_layout = {"copper": [[1, 1]], "coal": [[0.5, 0.1]]}
+	var we := World.new(edge, 16, 8)
+	check(we.ore_cell([1, 1]) == Vector2i(we.w - 1, we.h - 1), "比例 1 落在最後一格 %s" % we.ore_cell([1, 1]))
+	check(we.terrain.has(World.T_COPPER), "比例 1 的銅礦還在地圖上")
+	# 補礦不會蓋掉另一種礦唯一的一塊
+	var clash := defs.duplicate(true)
+	clash.rules.ore_layout = {"copper": [[0.125, 0.75]], "coal": [[0.5, 0.5]]}
+	var wc := World.new(clash, 16, 8)
+	check(wc.terrain.has(World.T_COPPER) and wc.terrain.has(World.T_COAL), "小地圖補煤後銅礦和煤礦都還在")
 
 
 func test_ore_layout_validation() -> void:
@@ -889,4 +904,4 @@ func test_default_ore_away_from_core() -> void:
 		check(wd.flow_open_at(c) < World.INF, "礦區 %s 不用拆牆就連得到核心" % c)
 	for i in centers.size():
 		for j in range(i + 1, centers.size()):
-			check(Vector2(centers[i]).distance_to(Vector2(centers[j])) >= 6.0, "礦區 %s 和 %s 分散（至少 6 格）" % [centers[i], centers[j]])
+			check(Vector2(centers[i]).distance_to(Vector2(centers[j])) >= 6.0, "礦區中心 %s 和 %s 分散（至少 6 格）" % [centers[i], centers[j]])
