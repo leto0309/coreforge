@@ -90,6 +90,7 @@ pwsh scripts/package.ps1 -Version 0.1.0
 - `rules`：起始資源、首波倒數 `first_wave_delay`、波間隔、總波數 `max_wave`、出生間隔、每波血量成長
 - `rules.waves`：每波數量。爬蟲 = `crawler_base + 波數 × crawler_per_wave`；
   甲蟲從第 `brute_start_wave` 波開始，每多一波多 `brute_per_wave` 隻，最終波再加 `final_bonus_brutes` 隻
+- `rules.ore_layout`：銅礦 `copper` 和煤礦 `coal` 的礦區中心，每個是 `[x, y]`，數值是地圖寬、高的比例（0 到 1）。沒寫時沿用 v0.4.1 的位置
 
 標題畫面與說明會讀取這些設定。定義檔遺失或缺欄位時，遊戲會顯示錯誤訊息而不是直接當掉。
 

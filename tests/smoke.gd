@@ -11,6 +11,7 @@ var game: Node
 var frame := 0
 var shot_path := ""
 var copper_after_build := 0
+var demo_path_len := 0     ## length of the dragged demo conveyor line, for the expected copper
 var failed := false
 var assertion_errors: Array = []   ## UI state checks, kept apart from player-visible text
 
@@ -56,8 +57,10 @@ func _process(_delta: float) -> bool:
 			w.step()
 		var mined: int = w.resources.copper - copper_after_build
 		print("smoke: mined copper = %d" % mined)
-		if mined < 5:
-			_fail("conveyor line delivered only %d copper" % mined)
+		# 依 defs 算：一台鑽頭每 time 秒一個，扣掉輸送帶路程（再留 1 秒誤差），至少要 1 個
+		var need := maxi(1, int((20.0 - demo_path_len / float(game.defs.buildings.conveyor.speed) - 1.0) / float(game.defs.buildings.drill.time)))
+		if mined < need:
+			_fail("conveyor line delivered only %d copper (expected at least %d)" % [mined, need])
 			return true
 		var wave_before: int = w.wave
 		w.start_next_wave()
@@ -303,6 +306,7 @@ func _build_demo() -> bool:
 	if path.is_empty():
 		_fail("no path from ore to core")
 		return false
+	demo_path_len = path.size()
 	game.select("conveyor")
 	game.press_left(path[0])
 	for i in range(1, path.size()):

@@ -73,6 +73,15 @@
 | `scripts/hud.gd` | 介面：資源列、工具列、選單 |
 | `tests/` | 自動測試 |
 
+想比較平衡調整和 v0.4.1 的差別，可以跑無頭平衡報告（要跑幾分鐘）：
+
+```
+godot --headless --path . -s tools/balance_sim.gd
+godot --headless --path . -s tools/balance_sim.gd -- --only-current --set=enemies.brute.hp=200
+```
+
+它會在真實地圖上找出撐過所有波次最少要幾座砲塔，以及要幾台鑽頭才付得起、供得上彈藥。它只是調數值的參考，不能取代實際試玩。
+
 真的需要改同一個檔案時，先在群組講一聲，一個人合併完、另一個人 `git pull` 之後再開始。
 
 ## Godot 專案要注意的

@@ -83,7 +83,32 @@ static func validate(defs: Dictionary) -> String:
 		return err
 	if float(defs.rules.max_wave) < 1 or float(defs.rules.max_wave) != floorf(defs.rules.max_wave):
 		return "rules.max_wave must be a positive integer"
+	if defs.rules.has("ore_layout"):
+		err = _ore_layout(defs.rules.ore_layout)
+		if err != "":
+			return err
 	return _need(defs.rules.waves, "rules.waves", {"crawler_base": TYPE_FLOAT, "crawler_per_wave": TYPE_FLOAT, "brute_start_wave": TYPE_FLOAT, "brute_per_wave": TYPE_FLOAT, "final_bonus_brutes": TYPE_FLOAT})
+
+
+## 檢查 rules.ore_layout：copper 和 coal 各是一串 [x, y]，數值是 0..1 的地圖比例，至少一個。
+static func _ore_layout(layout) -> String:
+	if typeof(layout) != TYPE_DICTIONARY:
+		return "rules.ore_layout must be an object"
+	for ore in ["copper", "coal"]:
+		var path := "rules.ore_layout.%s" % ore
+		var list = layout.get(ore)
+		if typeof(list) != TYPE_ARRAY or list.is_empty():
+			return "%s must be a non-empty list of [x, y] positions" % path
+		for i in list.size():
+			var p = list[i]
+			if typeof(p) != TYPE_ARRAY or p.size() != 2:
+				return "%s[%d] must be [x, y]" % [path, i]
+			for v in p:
+				if typeof(v) != TYPE_FLOAT and typeof(v) != TYPE_INT:
+					return "%s[%d] must contain numbers" % [path, i]
+				if float(v) < 0.0 or float(v) > 1.0:
+					return "%s[%d] must be between 0 and 1 (a fraction of the map size)" % [path, i]
+	return ""
 
 
 ## 檢查「物品 -> 數量」字典：物品必須存在，數量必須是 >= min_count 的整數。

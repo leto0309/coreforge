@@ -73,6 +73,15 @@ Conflicts happen most when two people edit the same file at the same time. When 
 | `scripts/hud.gd` | UI: resource bar, toolbar, menus |
 | `tests/` | Automated tests |
 
+To compare a balance change with the v0.4.1 numbers, run the headless balance report (takes a few minutes):
+
+```
+godot --headless --path . -s tools/balance_sim.gd
+godot --headless --path . -s tools/balance_sim.gd -- --only-current --set=enemies.brute.hp=200
+```
+
+It finds the fewest turrets that survive every wave on the real map and how many drills it takes to pay for them and keep them fed. It is a guide for tuning, not a replacement for playtesting.
+
 If you really need to edit the same file, tell the group first. Start your change after the other person has merged and you've run `git pull`.
 
 ## Godot-specific notes

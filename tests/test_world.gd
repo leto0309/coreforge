@@ -55,6 +55,9 @@ func _initialize() -> void:
 		"test_conveyor_replaces_router",
 		"test_swap_refused_without_resources",
 		"test_only_router_conveyor_swap",
+		"test_ore_layout_from_defs",
+		"test_ore_layout_validation",
+		"test_default_ore_away_from_core",
 	]
 	for t in tests:
 		var before := failures
@@ -134,7 +137,12 @@ func test_drill_conveyor_to_core() -> void:
 	var before: int = wd.resources.copper
 	run(wd, 30.0)
 	var gained: int = wd.resources.copper - before
-	check(gained >= 15, "30 秒內銅送進核心 (+%d)" % gained)
+	# 依 defs 算：鑽頭每 time 秒一個，扣掉 9 格輸送帶的路程（再留 1 秒誤差）
+	var t := float(defs.buildings.drill.time)
+	var travel := 9.0 / float(defs.buildings.conveyor.speed)
+	var low := int((30.0 - travel - 1.0) / t)
+	var high := int(ceil(30.0 / t))
+	check(gained >= low and gained <= high, "30 秒內銅送進核心 (+%d，預期 %d..%d)" % [gained, low, high])
 
 
 func test_conveyor_backflow_and_spacing() -> void:
@@ -825,3 +833,60 @@ func test_only_router_conveyor_swap() -> void:
 	for case in [["wall", Vector2i(5, 5)], ["turret", Vector2i(5, 5)], ["router", Vector2i(6, 5)],
 			["conveyor", Vector2i(6, 5)], ["router", Vector2i(7, 5)], ["wall", Vector2i(7, 5)]]:
 		check(wd.can_place(case[0], case[1]) == "This tile is already occupied", "%s 不能取代 %s" % [case[0], case[1]])
+
+
+## 礦區位置來自 defs 的 rules.ore_layout；沒寫時沿用 v0.4.1 的位置。
+func test_ore_layout_from_defs() -> void:
+	var custom := defs.duplicate(true)
+	custom.rules.ore_layout = {"copper": [[0.25, 0.25]], "coal": [[0.25, 0.75]]}
+	var wd := World.new(custom)
+	check(wd.get_terrain(Vector2i(12, 8)) == World.T_COPPER, "銅礦中心在 ore_layout 指定的位置")
+	check(wd.get_terrain(Vector2i(12, 24)) == World.T_COAL, "煤礦中心在 ore_layout 指定的位置")
+	check(wd.get_terrain(Vector2i(int(48 * 0.69), int(32 * 0.28))) != World.T_COPPER, "沒有指定的舊位置不會有銅礦")
+	var legacy := defs.duplicate(true)
+	legacy.rules.erase("ore_layout")
+	var old := World.new(legacy)
+	for f in World.ORE_LAYOUT_V041.copper:
+		check(old.get_terrain(Vector2i(int(48 * f[0]), int(32 * f[1]))) == World.T_COPPER, "沒寫 ore_layout 時沿用 v0.4.1 的銅礦 %s" % [f])
+	for f in World.ORE_LAYOUT_V041.coal:
+		check(old.get_terrain(Vector2i(int(48 * f[0]), int(32 * f[1]))) == World.T_COAL, "沒寫 ore_layout 時沿用 v0.4.1 的煤礦 %s" % [f])
+
+
+func test_ore_layout_validation() -> void:
+	check(Defs.validate(defs) == "", "目前的 defs 通過檢查")
+	var cases := {
+		"not an object": [1, 2],
+		"missing coal": {"copper": [[0.5, 0.5]]},
+		"empty copper": {"copper": [], "coal": [[0.5, 0.5]]},
+		"not a pair": {"copper": [[0.5]], "coal": [[0.5, 0.5]]},
+		"not a number": {"copper": [["a", 0.5]], "coal": [[0.5, 0.5]]},
+		"out of range": {"copper": [[1.5, 0.5]], "coal": [[0.5, 0.5]]},
+	}
+	for name in cases:
+		var bad := defs.duplicate(true)
+		bad.rules.ore_layout = cases[name]
+		var err := Defs.validate(bad)
+		check(err.contains("rules.ore_layout"), "ore_layout %s 會回報：%s" % [name, err])
+
+
+## 試玩回饋 (#14)：預設地圖的銅礦離核心遠一點、分散，而且每塊都走得到核心。
+func test_default_ore_away_from_core() -> void:
+	var wd := World.new(defs)
+	var cc := wd.core.center()
+	var nearest := INF
+	for y in wd.h:
+		for x in wd.w:
+			if wd.get_terrain(Vector2i(x, y)) == World.T_COPPER:
+				nearest = minf(nearest, (Vector2(x, y) + Vector2(0.5, 0.5)).distance_to(cc))
+	check(nearest >= 12.0, "最近的銅礦離核心中心至少 12 格 (%.1f)" % nearest)
+	var centers: Array = []
+	for f in defs.rules.ore_layout.copper:
+		centers.append(Vector2i(int(wd.w * f[0]), int(wd.h * f[1])))
+	for f in defs.rules.ore_layout.coal:
+		centers.append(Vector2i(int(wd.w * f[0]), int(wd.h * f[1])))
+	for c in centers:
+		check(wd.get_terrain(c) == World.T_COPPER or wd.get_terrain(c) == World.T_COAL, "礦區中心 %s 是礦" % c)
+		check(wd.flow_open_at(c) < World.INF, "礦區 %s 不用拆牆就連得到核心" % c)
+	for i in centers.size():
+		for j in range(i + 1, centers.size()):
+			check(Vector2(centers[i]).distance_to(Vector2(centers[j])) >= 6.0, "礦區 %s 和 %s 分散（至少 6 格）" % [centers[i], centers[j]])

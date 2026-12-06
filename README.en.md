@@ -88,6 +88,7 @@ All numbers live in [data/defs.json](data/defs.json). Edit that file to rebalanc
 - `rules`: starting resources, first-wave countdown `first_wave_delay`, time between waves, total waves `max_wave`, spawn interval, HP growth per wave
 - `rules.waves`: enemies per wave. Crawlers = `crawler_base + wave × crawler_per_wave`.
   Brutes start at wave `brute_start_wave`, with `brute_per_wave` more each wave after that, plus `final_bonus_brutes` extra in the final wave.
+- `rules.ore_layout`: centres of the `copper` and `coal` ore patches. Each is `[x, y]` as a fraction (0 to 1) of the map width and height. Without it, the v0.4.1 positions are used.
 
 The title screen and help panel read these settings. If the definitions file is missing or has bad fields, the game shows an error message instead of crashing.
 

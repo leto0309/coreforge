@@ -24,7 +24,12 @@ const ENEMY_DEFAULT_RELOAD := 0.8 ## 敵人射擊間隔（秒），defs 可用 r
 const MIN_W := 16                 ## 地圖最小尺寸（小於此值會自動放大）
 const MIN_H := 8
 ## 能從輸送帶收貨的建築（拖曳輸送帶碰到它們會自動接上）
-const ACCEPTORS := ["conveyor", "core", "router", "smelter", "turret", "cannon"]
+## 礦區中心（地圖寬高的比例）。defs 的 rules.ore_layout 沒寫時沿用 v0.4.1 的位置。
+const ORE_LAYOUT_V041 := {
+	"copper": [[0.69, 0.28], [0.67, 0.72], [0.52, 0.53]],
+	"coal": [[0.54, 0.12], [0.56, 0.85]],
+}
+const ACCEPTORS :=["conveyor", "core", "router", "smelter", "turret", "cannon"]
 
 
 class Building:
@@ -177,10 +182,11 @@ func generate_map() -> String:
 		_fill_circle(s, 2.5, T_GROUND)
 	# 礦區最後才放（不會被清空），但避開核心周圍
 	var r := clampf(minf(w, h) * 0.075, 1.2, 2.4)
-	for f in [Vector2(0.69, 0.28), Vector2(0.67, 0.72), Vector2(0.52, 0.53)]:
-		_fill_ore(Vector2i(int(w * f.x), int(h * f.y)), r, T_COPPER, keep_clear)
-	for f in [Vector2(0.54, 0.12), Vector2(0.56, 0.85)]:
-		_fill_ore(Vector2i(int(w * f.x), int(h * f.y)), r * 0.9, T_COAL, keep_clear)
+	var layout: Dictionary = rules.get("ore_layout", ORE_LAYOUT_V041)
+	for f in layout.copper:
+		_fill_ore(Vector2i(int(w * float(f[0])), int(h * float(f[1]))), r, T_COPPER, keep_clear)
+	for f in layout.coal:
+		_fill_ore(Vector2i(int(w * float(f[0])), int(h * float(f[1]))), r * 0.9, T_COAL, keep_clear)
 	# 小地圖的礦區可能全落在核心區被清掉：在核心區左側補一塊
 	var fallback_x := maxi(keep_clear.position.x - 3, 2)
 	if not terrain.has(T_COPPER):
