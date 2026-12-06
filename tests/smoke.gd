@@ -54,14 +54,18 @@ func _process(_delta: float) -> bool:
 		copper_after_build = w.resources.copper
 	if frame == 5:
 		# 快轉至少 20 秒；鑽頭很慢時拉長到「輸送帶路程 + 1 秒 + 2 個鑽取週期」，所以至少要送到 2 個
-		var drill_t := float(game.defs.buildings.drill.time)
-		var travel := demo_path_len / float(game.defs.buildings.conveyor.speed)
-		var secs := maxf(20.0, travel + 1.0 + 2.0 * drill_t)
+		# 每個物品的週期取鑽取和輸送帶入口間距較慢的一方（整數 tick）
+		var speed := float(game.defs.buildings.conveyor.speed)
+		var drill_ticks := ceili(float(game.defs.buildings.drill.time) / World.TICK - 1.0e-6)
+		var gap_ticks := ceili(World.CONVEYOR_SPACING / speed / World.TICK - 1.0e-6) + 1
+		var cycle := maxi(drill_ticks, gap_ticks) * World.TICK
+		var travel := demo_path_len / speed
+		var secs := maxf(20.0, travel + 1.0 + 2.0 * cycle)
 		for t in int(ceil(secs / World.TICK)):
 			w.step()
 		var mined: int = w.resources.copper - copper_after_build
 		print("smoke: mined copper = %d in %.1f s" % [mined, secs])
-		var need := maxi(2, int((secs - travel - 1.0) / drill_t))
+		var need := maxi(2, int(floorf((secs - travel - 1.0) / cycle + 1.0e-6)))
 		if mined < need:
 			_fail("conveyor line delivered only %d copper (expected at least %d)" % [mined, need])
 			return true

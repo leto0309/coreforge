@@ -80,7 +80,7 @@ godot --headless --path . -s tools/balance_sim.gd
 godot --headless --path . -s tools/balance_sim.gd -- --only-current --set=enemies.brute.hp=200
 ```
 
-它會在真實地圖上找出撐過所有波次最少要幾座砲塔，以及要幾台鑽頭才付得起、供得上彈藥。它只是調數值的參考，不能取代實際試玩。
+它在真實地圖上用一種固定的砲塔佈陣、每一步都補滿彈藥，找出撐過所有波次最少要幾座砲塔，並估算要幾台鑽頭才付得起、供得上彈藥。對照組是存起來的 v0.4.1 定義檔（`tools/defs_v041.json`）。它只是調數值的參考，不能證明實際遊戲一定贏得了，那要靠試玩。
 
 真的需要改同一個檔案時，先在群組講一聲，一個人合併完、另一個人 `git pull` 之後再開始。
 

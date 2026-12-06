@@ -20,14 +20,9 @@ const MAX_TURRETS := 16
 const WINDOW := 40.0          ## seconds; the busiest window of this length sets the ammo supply needed
 const CLEAR_TIME := 400.0     ## extra time after the last wave starts before a run counts as a timeout
 
-## The v0.4.1 values of the fields this balance change touched. The baseline is today's defs.json
-## (without --set) with these values put back, plus the v0.4.1 ore layout.
-const OLD := {
-	"buildings.drill.time": 1.4,
-	"buildings.wall.cost.copper": 6,
-	"enemies.crawler.hp": 30, "enemies.crawler.dps": 10,
-	"enemies.brute.hp": 140, "enemies.brute.dps": 30,
-}
+## The baseline is the full v0.4.1 definitions file, saved next to this tool, so neither editing
+## data/defs.json nor --set changes it. (It has no ore_layout, so the v0.4.1 ore positions are used.)
+const BASELINE_PATH := "res://tools/defs_v041.json"
 
 var start_k := 1
 
@@ -65,12 +60,19 @@ func _initialize() -> void:
 		return
 	var a := {}
 	if not only_current:
-		var old := file_defs.duplicate(true)
-		for k in OLD:
-			_set_path(old, k, OLD[k])
-		old.rules.ore_layout = World.ORE_LAYOUT_V041.duplicate(true)
-		a = _report("baseline: v0.4.1 drill, wall, enemy and ore numbers", old)
+		var old := Defs.load_defs(BASELINE_PATH)
+		err = Defs.validate(old)
+		if err == "":
+			err = _sim_preconditions(old)
+		if err != "":
+			_die("the v0.4.1 baseline %s is invalid: %s" % [BASELINE_PATH, err])
+			return
+		a = _report("baseline: v0.4.1 (%s)" % BASELINE_PATH.get_file(), old)
+		if a.status == "error":
+			return
 	var b := _report("current defs" + (" with --set" if cur != file_defs else ""), cur)
+	if b.status == "error":
+		return
 	print("")
 	if a.is_empty():
 		print("no baseline (--only-current)")
@@ -115,33 +117,39 @@ func _apply_set(d: Dictionary, arg: String) -> String:
 	var value := body.substr(eq + 1)
 	if not value.is_valid_float():
 		return "--set value is not a number: %s" % arg
+	# path parts are dictionary keys or, inside lists, indexes from 0 (e.g. rules.ore_layout.copper.0.1)
 	var parts := path.split(".")
 	var node = d
-	for i in parts.size() - 1:
-		if typeof(node) != TYPE_DICTIONARY or not node.has(parts[i]):
+	for i in parts.size():
+		var key = _step_key(node, parts[i])
+		if key == null:
 			return "--set path does not exist: %s" % path
-		node = node[parts[i]]
-	var last := parts[-1]
-	if typeof(node) != TYPE_DICTIONARY or not node.has(last):
-		return "--set path does not exist: %s" % path
-	if typeof(node[last]) != TYPE_FLOAT and typeof(node[last]) != TYPE_INT:
-		return "--set path is not a number: %s" % path
-	node[last] = float(value)
+		if i < parts.size() - 1:
+			node = node[key]
+		else:
+			if typeof(node[key]) != TYPE_FLOAT and typeof(node[key]) != TYPE_INT:
+				return "--set path is not a number: %s" % path
+			node[key] = float(value)
 	print("set %s = %s" % [path, value])
 	return ""
 
 
-func _set_path(d: Dictionary, path: String, value) -> void:
-	var parts := path.split(".")
-	var node: Dictionary = d
-	for i in parts.size() - 1:
-		node = node[parts[i]]
-	node[parts[-1]] = value
+## The key for one path part: the part itself for a dictionary, an in-range index for a list, else null.
+func _step_key(node, part: String):
+	if typeof(node) == TYPE_DICTIONARY:
+		return part if node.has(part) else null
+	if typeof(node) == TYPE_ARRAY and part.is_valid_int() and int(part) >= 0 and int(part) < node.size():
+		return int(part)
+	return null
 
 
 func _report(label: String, defs: Dictionary) -> Dictionary:
 	print("== %s" % label)
-	var ore := _ore_stats(World.new(defs))
+	var probe := World.new(defs)
+	if probe.error != "":
+		_die("cannot build the map for %s: %s" % [label, probe.error])
+		return {"status": "error"}
+	var ore := _ore_stats(probe)
 	print("copper ore tiles %d, mean distance to core centre %.1f, nearest %.1f" % [ore.count, ore.mean, ore.nearest])
 	var r := {}
 	var timeouts := 0

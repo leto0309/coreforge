@@ -58,6 +58,7 @@ func _initialize() -> void:
 		"test_ore_layout_from_defs",
 		"test_ore_layout_validation",
 		"test_default_ore_away_from_core",
+		"test_drill_line_cycle",
 	]
 	for t in tests:
 		var before := failures
@@ -135,16 +136,51 @@ func test_drill_conveyor_to_core() -> void:
 	for x in range(6, 15):
 		check(wd.place("conveyor", Vector2i(x, 6), 0), "放輸送帶 %d" % x)
 	var before: int = wd.resources.copper
-	# 觀察至少 30 秒（鑽頭很慢時拉長到 5 個鑽取週期 + 路程 + 1 秒），下限依實際觀察時間推算，至少 5 個
+	# 每個物品的週期取「鑽取」和「輸送帶入口間距」較慢的一方，都換成整數 tick。
+	# 觀察至少 30 秒（太慢時拉長到 5 個週期 + 路程 + 1 秒），下限依實際觀察時間推算，至少 5 個。
 	var t := float(defs.buildings.drill.time)
-	var travel := 9.0 / float(defs.buildings.conveyor.speed)
-	var secs := maxf(30.0, 5.0 * t + travel + 1.0)
+	var speed := float(defs.buildings.conveyor.speed)
+	var cycle := cycle_secs(t, speed)
+	var travel := 9.0 / speed
+	var secs := maxf(30.0, 5.0 * cycle + travel + 1.0)
 	run(wd, secs)
 	var gained: int = wd.resources.copper - before
-	var low := int((secs - travel - 1.0) / t)
+	var low := int(floorf((secs - travel - 1.0) / cycle + 1.0e-6))
 	var high := int(ceil(secs / t))
 	check(low >= 5, "觀察時間夠送到至少 5 個 (%d)" % low)
 	check(gained >= low and gained <= high, "%.1f 秒內銅送進核心 (+%d，預期 %d..%d)" % [secs, gained, low, high])
+
+
+## 一條「鑽頭 → 輸送帶」產線每個物品最少要幾秒：鑽取週期和輸送帶入口間距取較慢的一方（整數 tick）。
+func cycle_secs(drill_t: float, speed: float) -> float:
+	var drill_ticks := ceili(drill_t / World.TICK - 1.0e-6)
+	var gap_ticks := ceili(World.CONVEYOR_SPACING / speed / World.TICK - 1.0e-6) + 1
+	return maxi(drill_ticks, gap_ticks) * World.TICK
+
+
+func test_drill_line_cycle() -> void:
+	# 審查指出的兩組合法設定：6 秒鑽取 + 帶速 5、0.5 秒鑽取 + 帶速 0.5
+	for pair in [[6.0, 5.0], [0.5, 0.5]]:
+		var d := defs.duplicate(true)
+		d.buildings.drill.time = pair[0]
+		d.buildings.conveyor.speed = pair[1]
+		var wd := World.new(d, 20, 12, 1, false)
+		wd.resources.copper = 1000
+		wd.wave_timer = 1.0e6   # 不自動出怪
+		wd.place_core(Vector2i(15, 5))
+		wd.recompute_flow()
+		wd.set_terrain(Vector2i(5, 6), World.T_COPPER)
+		wd.place("drill", Vector2i(5, 6))
+		for x in range(6, 15):
+			wd.place("conveyor", Vector2i(x, 6), 0)
+		var before: int = wd.resources.copper
+		var cycle := cycle_secs(float(pair[0]), float(pair[1]))
+		var travel: float = 9.0 / float(pair[1])
+		var secs := maxf(30.0, 5.0 * cycle + travel + 1.0)
+		run(wd, secs)
+		var gained: int = wd.resources.copper - before
+		var low := int(floorf((secs - travel - 1.0) / cycle + 1.0e-6))
+		check(low >= 5 and gained >= low, "drill %.1fs belt %.1f: +%d in %.1f s (expected at least %d)" % [pair[0], pair[1], gained, secs, low])
 
 
 func test_conveyor_backflow_and_spacing() -> void:
@@ -909,9 +945,9 @@ func test_default_ore_away_from_core() -> void:
 	check(nearest >= 12.0, "最近的銅礦離核心中心至少 12 格 (%.1f)" % nearest)
 	var centers: Array = []
 	for f in defs.rules.ore_layout.copper:
-		centers.append(Vector2i(int(wd.w * f[0]), int(wd.h * f[1])))
+		centers.append(wd.ore_cell(f))
 	for f in defs.rules.ore_layout.coal:
-		centers.append(Vector2i(int(wd.w * f[0]), int(wd.h * f[1])))
+		centers.append(wd.ore_cell(f))
 	for c in centers:
 		check(wd.get_terrain(c) == World.T_COPPER or wd.get_terrain(c) == World.T_COAL, "礦區中心 %s 是礦" % c)
 		check(wd.flow_open_at(c) < World.INF, "礦區 %s 不用拆牆就連得到核心" % c)

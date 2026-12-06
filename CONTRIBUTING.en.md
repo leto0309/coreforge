@@ -80,7 +80,7 @@ godot --headless --path . -s tools/balance_sim.gd
 godot --headless --path . -s tools/balance_sim.gd -- --only-current --set=enemies.brute.hp=200
 ```
 
-It finds the fewest turrets that survive every wave on the real map and how many drills it takes to pay for them and keep them fed. It is a guide for tuning, not a replacement for playtesting.
+With one fixed turret layout near the core and ammo refilled every step, it finds the fewest turrets that survive every wave on the real map, and estimates how many drills it takes to pay for them and keep them fed. The baseline is the saved v0.4.1 definitions (`tools/defs_v041.json`). It is a guide for tuning, not proof that a real game is winnable; that needs playtesting.
 
 If you really need to edit the same file, tell the group first. Start your change after the other person has merged and you've run `git pull`.
 
