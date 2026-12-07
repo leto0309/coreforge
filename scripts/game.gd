@@ -532,8 +532,11 @@ func hover_text() -> String:
 				s += "  Water %.1f/%d" % [b.water, int(d.capacity)]
 			"tank":
 				s += "  Water %d/%d" % [int(b.water), int(d.capacity)]
-		if d.has("water_use") and b.water > 0.0:
-			s += "  Water %.1f/%d  Boosted (water)" % [b.water, int(d.water_tank)]
+		if d.has("water_use"):
+			if b.water > 0.0 or b.boost > 0.0:
+				s += "  Water %.1f/%d" % [b.water, int(d.water_tank)]
+			if b.boost > 0.0:
+				s += "  Boosted (water)"
 		return s + "  — " + d.desc
 	var t := world.get_terrain(hover)
 	if t == World.T_ROCK:
@@ -870,8 +873,8 @@ func _draw_building(b: World.Building) -> void:
 			var pulse := 0.6 + 0.4 * sin(world.time * 2.0)
 			var s := TS * 0.9
 			draw_colored_polygon(PackedVector2Array([c + Vector2(0, -s), c + Vector2(s, 0), c + Vector2(0, s), c + Vector2(-s, 0)]), Color(0.45, 0.8, 1.0, pulse))
-	if b.water > 0.0 and defs.buildings[b.type].has("water_use"):
-		# 加速中的水滴標記
+	if b.boost > 0.0:
+		# 加速中的水滴標記（供水不足、水剛好被用完時也會顯示）
 		var drop := r.position + Vector2(7, 8)
 		draw_colored_polygon(PackedVector2Array([drop + Vector2(0, -6), drop + Vector2(3.5, 0), drop + Vector2(-3.5, 0)]), C_WATER_LIGHT)
 		draw_circle(drop + Vector2(0, 1), 3.8, C_WATER_LIGHT)

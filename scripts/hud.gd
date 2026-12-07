@@ -234,6 +234,7 @@ func _help_text() -> String:
 
 ## 換關卡後更新建造列與說明。
 func refresh_level() -> void:
+	end_layer.visible = false
 	_fill_tools()
 	help_label.text = _help_text()
 

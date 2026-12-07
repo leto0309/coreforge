@@ -20,7 +20,9 @@ static func load_defs(path: String = DEFS_PATH) -> Dictionary:
 
 
 ## 檢查遊戲需要的欄位、型別與互相引用；回傳空字串代表沒問題，否則回傳含欄位路徑的問題描述。
-static func validate(defs: Dictionary) -> String:
+## strict = false 只檢查舊版（v0.4.1）就有的內容：不要求 levels 和建築的 category，
+## 幫浦、水管、儲水槽有寫才檢查。平衡工具讀舊版基準資料時用它。
+static func validate(defs: Dictionary, strict: bool = true) -> String:
 	if defs.is_empty():
 		return "The definitions file is missing or is not valid JSON"
 	for key in ["items", "buildings", "enemies", "rules"]:
@@ -46,8 +48,9 @@ static func validate(defs: Dictionary) -> String:
 		"pump": {"rate": TYPE_FLOAT}, "pipe": {"capacity": TYPE_FLOAT},
 		"tank": {"capacity": TYPE_FLOAT, "rate": TYPE_FLOAT},
 	}
+	var optional := ["pump", "pipe", "tank"]   # 水的建築：沒寫就是沒有水（舊版資料）
 	for type in extra:
-		if not defs.buildings.has(type):
+		if not defs.buildings.has(type) and not optional.has(type):
 			return "Missing building definition buildings.%s" % type
 	for type in defs.buildings:
 		var d = defs.buildings[type]
@@ -57,7 +60,9 @@ static func validate(defs: Dictionary) -> String:
 		var fields: Dictionary = common.duplicate()
 		fields.merge(extra.get(type, {}))
 		if d.get("buildable", true):
-			fields.merge({"cost": TYPE_DICTIONARY, "category": TYPE_STRING})
+			fields.merge({"cost": TYPE_DICTIONARY})
+			if strict:
+				fields["category"] = TYPE_STRING
 		var err := _need(d, path, fields)
 		if err != "":
 			return err
@@ -98,7 +103,7 @@ static func validate(defs: Dictionary) -> String:
 	var rules_err := _rules(defs, defs.rules, "rules")
 	if rules_err != "":
 		return rules_err
-	return _levels(defs)
+	return _levels(defs) if strict else ""
 
 
 static func _rules(defs: Dictionary, rules: Dictionary, path: String) -> String:
@@ -139,7 +144,7 @@ static func _levels(defs: Dictionary) -> String:
 			return "%s.id \"%s\" is already used by another level" % [path, level.id]
 		ids.append(level.id)
 		for key in level:
-			if not (key in ["id", "name", "description", "mode", "buildable", "water", "map_size", "core_pos", "rock_count", "spawns", "walls"] or key in LEVEL_RULE_KEYS):
+			if not (key in ["id", "name", "description", "mode", "buildable", "water", "map_size", "core_pos", "rock_count", "map_seed", "spawns", "walls"] or key in LEVEL_RULE_KEYS):
 				return "Unknown field %s.%s" % [path, key]
 		if not LEVEL_MODES.has(level.mode):
 			return "%s.mode must be one of: %s" % [path, ", ".join(LEVEL_MODES)]
@@ -170,7 +175,7 @@ static func _levels(defs: Dictionary) -> String:
 	return ""
 
 
-## 關卡的地圖欄位（全部選填）：map_size、core_pos、rock_count、spawns、walls。
+## 關卡的地圖欄位（全部選填）：map_size、core_pos、rock_count、map_seed、spawns、walls。
 static func _map_fields(level: Dictionary, path: String) -> String:
 	if level.has("map_size"):
 		var size = level.map_size
@@ -182,6 +187,10 @@ static func _map_fields(level: Dictionary, path: String) -> String:
 			return "%s.map_size must be [width, height], integers from 16 to 200" % path
 	if level.has("core_pos") and not _is_position(level.core_pos):
 		return "%s.core_pos must be [x, y] between 0 and 1" % path
+	if level.has("map_seed"):
+		var seed_value = level.map_seed
+		if typeof(seed_value) != TYPE_FLOAT or seed_value != floorf(seed_value):
+			return "%s.map_seed must be an integer" % path
 	if level.has("rock_count"):
 		var n = level.rock_count
 		if typeof(n) != TYPE_FLOAT or n != floorf(n) or n < 0:

@@ -15,6 +15,8 @@ const T_COPPER := 2
 const T_COAL := 3
 const T_WATER := 4               ## 只有幫浦能蓋在上面；敵人無法通過
 const WAYPOINT_RADIUS := 2.0     ## 敵人離路線點這麼近就算走到了
+const ROUTE_DETOUR_MAX := BUILDING_PATH_COST - 1.0 + DETOUR_SLACK   ## 沿路線走時，繞路最多比直接穿過一層建築多走幾格
+const BOOST_GLOW := 0.25         ## 用過水之後，加速標記多留幾秒（供水不足時也看得到）
 const WALL_CLEARANCE := 2.0      ## 關卡畫的牆周圍不放隨機岩石的距離（格）
 const WATER_EPS := 1.0e-6
 const ORE_ITEM := {T_COPPER: "copper", T_COAL: "coal"}
@@ -63,6 +65,7 @@ class Building:
 	var last_in_dir := 3               ## 輸送帶：上一次收貨的方向索引（匯流時輪流收貨）
 	var shots := 0                     ## 砲塔：已開火次數（畫面用來讓機槍塔兩根砲管輪流）
 	var denied: Dictionary = {}        ## 輸送帶：來源格 -> 最近一次被拒絕的 tick
+	var boost := 0.0                   ## 耗水建築：加速標記剩餘秒數
 	var water := 0.0                   ## 水管內的水量，或耗水建築水槽裡的水量
 
 	func center() -> Vector2:
@@ -109,6 +112,7 @@ var flow_dirty := true
 var spawns: Array[Vector2i] = []
 var spawn_routes: Array = []     ## 每個出生點的路線清單（關卡沒指定時是空的）
 var route_fields: Dictionary = {} ## 路線點 -> 只看地形的距離場
+var route_open: Dictionary = {}   ## 路線點 -> 建築當牆壁的距離場（建築變動時清掉重算）
 var wave := 0
 var max_wave := 10
 var wave_timer := 0.0
@@ -126,6 +130,8 @@ var error := ""                  ## 產生地圖失敗的原因（空字串代�
 func _init(p_defs: Dictionary, width: int = DEFAULT_W, height: int = DEFAULT_H, map_seed: int = DEFAULT_SEED, generate: bool = true, p_level: Dictionary = {}) -> void:
 	defs = p_defs
 	level = p_level
+	if level.has("map_seed"):   # 關卡可以指定自己的地圖種子
+		map_seed = int(level.map_seed)
 	rules = Defs.level_rules(defs, level)
 	if level.has("map_size"):   # 關卡指定的地圖大小優先
 		width = int(level.map_size[0])
@@ -333,8 +339,8 @@ func _carve_around_water(from: Vector2i) -> void:
 				queue.append(n)
 
 
-## 路線點的距離場只看地形（岩石和水擋路），地圖產生時算一次。
-func _terrain_field(target: Vector2i) -> PackedFloat32Array:
+## 從 target 往外擴散的步數距離場。岩石和水擋路；avoid_buildings 時建築也當牆壁。
+func _bfs_field(target: Vector2i, avoid_buildings: bool = false) -> PackedFloat32Array:
 	var field := PackedFloat32Array()
 	field.resize(w * h)
 	field.fill(INF)
@@ -348,7 +354,7 @@ func _terrain_field(target: Vector2i) -> PackedFloat32Array:
 		head += 1
 		for dir in DIRS:
 			var n := c + dir
-			if _walkable(n) and field[idx(n)] >= INF:
+			if _walkable(n) and field[idx(n)] >= INF and not (avoid_buildings and building_at(n) != null):
 				field[idx(n)] = field[idx(c)] + 1.0
 				queue.append(n)
 	return field
@@ -366,7 +372,7 @@ func _build_route_fields() -> String:
 			var from: Vector2i = spawns[i]
 			for p in route:
 				if not route_fields.has(p):
-					route_fields[p] = _terrain_field(p)
+					route_fields[p] = _bfs_field(p)
 				if route_fields[p][idx(from)] >= INF:
 					return "An enemy route is blocked at %s; check the level's spawns, walls and water" % p
 				from = p
@@ -855,6 +861,8 @@ func _use_water(b: Building, dt: float) -> float:
 	b.water -= used
 	if b.water < WATER_EPS:
 		b.water = 0.0
+	if used > 0.0:
+		b.boost = BOOST_GLOW
 	return lerpf(1.0, 1.0 / float(d.water_boost), used / need)
 
 
@@ -922,6 +930,7 @@ func _cell_cost(c: Vector2i, through_buildings: bool = true) -> float:
 ##   flow_open 建築當牆壁，只要有缺口就會有值，敵人繞過去不停下
 func recompute_flow() -> void:
 	flow_dirty = false
+	route_open.clear()
 	_dijkstra(flow, true)
 	_dijkstra(flow_open, false)
 
@@ -1087,15 +1096,28 @@ func _update_enemy(e: Enemy, dt: float) -> void:
 		_move_toward(e, Vector2(best) + Vector2(0.5, 0.5) + e.offset, dt)
 
 
-## 敵人還有路線點時朝下一個點走：擋在路上的建築要打掉，射程內的建築順便開火。
-## 回傳 false 代表路線走完了，改用 Flow Field 攻向核心。
+## 敵人還有路線點時朝下一個點走。和第一關一樣：有缺口而且繞路不太遠就繞過去（不停下，射程內的建築順便開火）；
+## 沒有缺口或繞太遠時，擋在路上的建築要打掉。回傳 false 代表路線走完了，改用 Flow Field 攻向核心。
 func _follow_route(e: Enemy, cell: Vector2i, dt: float) -> bool:
 	while not e.route.is_empty() and Vector2(cell).distance_to(Vector2(e.route[0])) <= WAYPOINT_RADIUS:
 		e.route.remove_at(0)
 	if e.route.is_empty():
 		return false
-	var field: PackedFloat32Array = route_fields[e.route[0]]
-	var next := _best_neighbor(cell, func(c): return field[idx(c)] if in_bounds(c) else INF)
+	var waypoint: Vector2i = e.route[0]
+	var through: PackedFloat32Array = route_fields[waypoint]
+	if not route_open.has(waypoint):
+		route_open[waypoint] = _bfs_field(waypoint, true)
+	var open: PackedFloat32Array = route_open[waypoint]
+	var i := idx(cell)
+	if open[i] < INF and open[i] <= through[i] + ROUTE_DETOUR_MAX:
+		var around := _best_neighbor(cell, func(c): return open[idx(c)] if in_bounds(c) else INF)
+		if around != cell:
+			var near_a := nearest_building(e.pos, e.attack_range)
+			if near_a != null:
+				_enemy_shoot(e, near_a)
+			_move_toward(e, Vector2(around) + Vector2(0.5, 0.5) + e.offset, dt)
+			return true
+	var next := _best_neighbor(cell, func(c): return through[idx(c)] if in_bounds(c) else INF)
 	if next == cell:
 		e.route.clear()
 		return false
@@ -1103,9 +1125,9 @@ func _follow_route(e: Enemy, cell: Vector2i, dt: float) -> bool:
 	if blocker != null:
 		_enemy_shoot(e, blocker)
 		return true
-	var passing := nearest_building(e.pos, e.attack_range)
-	if passing != null:
-		_enemy_shoot(e, passing)
+	var near_b := nearest_building(e.pos, e.attack_range)
+	if near_b != null:
+		_enemy_shoot(e, near_b)
 	_move_toward(e, Vector2(next) + Vector2(0.5, 0.5) + e.offset, dt)
 	return true
 
@@ -1227,6 +1249,9 @@ func step(dt: float = TICK) -> void:
 	if flow_dirty:
 		recompute_flow()
 	var blds := ordered_buildings()
+	for b in blds:
+		if b.boost > 0.0:
+			b.boost = maxf(b.boost - dt, 0.0)
 	# 0. 水：水管先送出本步開始時的水量，幫浦再注入
 	var carried := {}
 	for b in blds:

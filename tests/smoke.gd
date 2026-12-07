@@ -6,6 +6,7 @@ extends SceneTree
 const World = preload("res://scripts/world.gd")
 const Defs = preload("res://scripts/defs.gd")
 const MAX_FRAMES := 300
+const LEVEL_CHECK_START := 26   ## 第 24 幀檢查完結束畫面之後，逐關檢查每一關
 
 var game: Node
 var frame := 0
@@ -13,6 +14,9 @@ var shot_path := ""
 var copper_after_build := 0
 var demo_path_len := 0     ## length of the dragged demo conveyor line, for the expected copper
 var failed := false
+var lvl_i := 0                ## 目前檢查到第幾關
+var lvl_phase := 0            ## 0 開始這一關；奇數 = 檢查目前的建造選單頁；偶數 = 換到下一個分類
+var lvl_cats: Array = []
 var assertion_errors: Array = []   ## UI state checks, kept apart from player-visible text
 
 
@@ -107,9 +111,102 @@ func _process(_delta: float) -> bool:
 		if not (_screen_is("won") and _layout_ok("victory screen")):
 			return true
 		print("smoke: UI fits the window on every screen and passes the CJK check")
-		quit(0)
-		return true
+	if frame >= LEVEL_CHECK_START:
+		if lvl_i >= game.defs.levels.size():
+			print("smoke: all %d levels start, fit the window and pass the CJK check" % game.defs.levels.size())
+			quit(0)
+			return true
+		if not _level_step():
+			return true
 	return false
+
+
+## 逐關檢查：開始這一關，再逐一打開每個建造分類，每一頁都要在視窗內；第一頁順便檢查這一關的文字。
+func _level_step() -> bool:
+	var hud = game.hud
+	if lvl_phase == 0:
+		hud.end_layer.visible = false
+		game.start_level(lvl_i)
+		lvl_cats = hud.block_grids.keys()
+		lvl_phase = 1
+		return true
+	var label := "level %d" % (lvl_i + 1)
+	if lvl_phase % 2 == 0:
+		hud.open_category = lvl_cats[(lvl_phase - 2) / 2]
+		hud.update_view()
+		lvl_phase += 1
+		return true
+	var page := (lvl_phase - 1) / 2   # 0 = 預設那一頁，k = 第 k 個分類
+	if page == 0:
+		var w = game.world
+		if w.error != "" or w.spawns.is_empty() or game.level_index != lvl_i or w.state != "playing":
+			_fail("%s did not start (%s)" % [label, w.error])
+			return false
+	if not (_screen_is("game") and _layout_ok("%s HUD (page %d)" % [label, page])):
+		return false
+	if page == 0:
+		var bad := _level_texts()
+		if not bad.is_empty():
+			_fail("%s: UI text is not English: %s" % [label, bad])
+			return false
+		if not assertion_errors.is_empty():
+			_fail("%s: UI state checks failed: %s" % [label, assertion_errors])
+			return false
+	if page >= lvl_cats.size():
+		lvl_i += 1
+		lvl_phase = 0
+	else:
+		lvl_phase += 1
+	return true
+
+
+## 這一關玩家看得到的文字：關卡名稱與說明、這一關每種建築的提示、地形提示、拒絕原因、HUD 各個標籤。
+func _level_texts() -> Array:
+	var w = game.world
+	var defs: Dictionary = game.defs
+	var level: Dictionary = defs.levels[lvl_i]
+	var texts: Array = [level.name, level.description]
+	for type in Defs.buildable_types(defs, level):
+		for item in defs.buildings[type].cost:
+			w.resources[item] = maxi(w.resources.get(item, 0), int(defs.buildings[type].cost[item]) * 100)
+		var placed := false
+		for y in w.h:
+			for x in w.w:
+				if not placed and w.can_place(type, Vector2i(x, y)) == "":
+					placed = w.place(type, Vector2i(x, y))
+		if not placed:
+			assertion_errors.append("level %d: could not place %s" % [lvl_i + 1, type])
+	for b in w.buildings.values():
+		if defs.buildings[b.type].has("water_use"):
+			b.water = 1.0   # 讓「Boosted (water)」的提示也出現
+			b.boost = 1.0
+		game.hover = b.pos
+		texts.append(game.hover_text())
+	var terrains: Array = [World.T_ROCK, World.T_COPPER, World.T_COAL, World.T_WATER]
+	var first := {}
+	for t in terrains:
+		for y in w.h:
+			for x in w.w:
+				if w.get_terrain(Vector2i(x, y)) == t and w.building_at(Vector2i(x, y)) == null:
+					first[t] = Vector2i(x, y)
+		game.hover = first.get(t, Vector2i(-1, -1))
+		texts.append(game.hover_text())
+	for type in Defs.buildable_types(defs, level):   # 每種建築放在每種地形上的拒絕原因
+		for t in first:
+			texts.append(w.can_place(type, first[t]))
+		texts.append(w.can_place(type, w.core.pos))
+		texts.append(w.can_place(type, Vector2i(-1, -1)))
+	w.resources.copper = 0
+	game.hover = Vector2i(-1, -1)
+	for type in Defs.buildable_types(defs, level):
+		game.selected = type
+		game.hud.update_view()
+		_collect_texts(game.hud, texts)
+	game.selected = "demolish"
+	game.hud.update_view()
+	_collect_texts(game.hud, texts)
+	game.selected = ""
+	return texts.filter(func(s): return _has_cjk(s))
 
 
 ## Checks that the expected screen is the one on display: title, game, lost or won.
@@ -166,6 +263,11 @@ func _non_english_ui_texts() -> Array:
 	var defs: Dictionary = game.defs
 	var texts: Array = [game.get_window().title, ProjectSettings.get_setting("application/config/name")]
 	# every name and description in the definitions file
+	for level in defs.levels:
+		texts.append(str(level.name))
+		texts.append(str(level.description))
+	for category in Defs.CATEGORIES:
+		texts.append(str(Defs.CATEGORIES[category]))
 	for group in ["items", "buildings", "enemies"]:
 		for k in defs[group]:
 			texts.append(str(defs[group][k].get("name", "")))
@@ -188,6 +290,18 @@ func _non_english_ui_texts() -> Array:
 		func(d): d.rules.max_wave = 0.0,
 		func(d): d.buildings.wall.cost = {"gold": 1.0},
 		func(d): d.buildings.wall.cost.copper = -1.0,
+		func(d): d.erase("levels"),
+		func(d): d.levels.clear(),
+		func(d): d.levels[0].erase("id"),
+		func(d): d.levels[1].id = d.levels[0].id,
+		func(d): d.levels[0].mode = "attack",
+		func(d): d.levels[0].buildable = ["laser"],
+		func(d): d.levels[1].wave_list[0].enemies = {"dragon": 1.0},
+		func(d): d.levels[1].water = [],
+		func(d): d.levels[1].spawns = [],
+		func(d): d.levels[1].map_seed = 1.5,
+		func(d): d.buildings.wall.category = "magic",
+		func(d): d.buildings.pump.rate = 0.0,
 	]
 	var seen := {}
 	for breaker in breakers:

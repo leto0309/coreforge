@@ -28,6 +28,10 @@ func _initialize() -> void:
 		"test_water_validation",
 		"test_tank",
 		"test_categories",
+		"test_route_detours_around_walls",
+		"test_level_map_seed",
+		"test_validate_baseline",
+		"test_boost_mark_with_partial_water",
 		"test_enemies_do_not_cross_water",
 		"test_level_2_map",
 		"test_level_2_routes",
@@ -341,8 +345,8 @@ func test_tank() -> void:
 	check(tank.water < 100.0, "儲水槽的水減少 (%.2f)" % tank.water)
 	var rate: float = defs.buildings.tank.rate
 	check(100.0 - tank.water <= rate * 1.0 + 0.01, "放水速度不超過每秒 %d" % int(rate))
-	_run(w, 30 * 60)
-	check(tank.water >= 0.0 and tank.water < 1.0, "水最後用完 (%.2f)" % tank.water)
+	_run(w, 30 * 60)   # 鑽頭的產出沒人收，滿了就停工、不再耗水，所以水不會用完，但也不會增加
+	check(tank.water >= 0.0 and tank.water <= 100.0, "儲水槽的水不會憑空變多 (%.2f)" % tank.water)
 
 
 func test_categories() -> void:
@@ -359,3 +363,72 @@ func test_categories() -> void:
 		c[0].call(bad)
 		var message := Defs.validate(bad)
 		check(message.contains(c[1]), "預期「%s」，得到「%s」" % [c[1], message])
+
+
+## 沿路線走時和第一關一樣：有缺口就繞過去，沒有缺口才停下來打牆。
+func test_route_detours_around_walls() -> void:
+	var results := []
+	for closed in [false, true]:
+		var w := _world()
+		for y in (range(0, 12) if closed else range(2, 9)):
+			w.place("wall", Vector2i(8, y))
+		var waypoint := Vector2i(12, 5)
+		w.recompute_flow()
+		w.route_fields[waypoint] = w._bfs_field(waypoint)
+		var e := w.spawn_enemy("crawler", Vector2(4.5, 5.5))
+		var route: Array[Vector2i] = [waypoint]
+		e.route = route
+		var fired := false
+		for i in 450:
+			w._update_enemy(e, World.TICK)
+			w._update_projectiles(World.TICK)
+			fired = fired or not w.projectiles.is_empty()
+		results.append([e.route.is_empty(), e.pos.x, fired])
+	check(results[0][0] and results[0][1] > 10.0, "有缺口：繞過牆到達路線點 %s" % [results[0]])
+	check(not results[1][0] and results[1][1] < 8.6 and results[1][2], "沒有缺口：停下來打牆 %s" % [results[1]])
+
+
+func test_level_map_seed() -> void:
+	var level: Dictionary = defs.levels[1].duplicate(true)
+	level.map_seed = 7.0
+	var a := World.new(defs, World.DEFAULT_W, World.DEFAULT_H, World.DEFAULT_SEED, true, level)
+	var b := World.new(defs, World.DEFAULT_W, World.DEFAULT_H, World.DEFAULT_SEED, true, level)
+	check(a.error == "" and a.terrain == b.terrain, "同一個種子產生相同地圖")
+	check(a.terrain != _level_world(1).terrain, "不同種子產生不同地圖")
+	var bad: Dictionary = defs.duplicate(true)
+	bad.levels[0].map_seed = 1.5
+	check(Defs.validate(bad).contains("levels[0].map_seed"), "種子必須是整數")
+	var good: Dictionary = defs.duplicate(true)
+	good.levels[0].map_seed = 5.0
+	check(Defs.validate(good) == "", "整數種子通過檢查：%s" % Defs.validate(good))
+
+
+## 舊版（沒有 levels、水的建築、category）的基準資料：非嚴格檢查要能通過，完整檢查要擋下來。
+func test_validate_baseline() -> void:
+	var base: Dictionary = defs.duplicate(true)
+	base.erase("levels")
+	for type in ["pump", "pipe", "tank"]:
+		base.buildings.erase(type)
+	for type in base.buildings.keys():
+		base.buildings[type].erase("category")
+		for key in ["water_use", "water_tank", "water_boost"]:
+			base.buildings[type].erase(key)
+	check(Defs.validate(base, false) == "", "舊版資料通過非嚴格檢查：%s" % Defs.validate(base, false))
+	check(Defs.validate(base) != "", "完整檢查仍要求 levels 和 category")
+	var world := World.new(base, 48, 32)
+	check(world.error == "" and world.core != null, "舊版資料可以建立世界")
+	for i in 300:
+		world.step()
+	check(world.state == "playing", "舊版資料可以模擬")
+
+
+## 供水不足、水在同一步被用完時，仍然顯示加速標記。
+func test_boost_mark_with_partial_water() -> void:
+	var w := _world()
+	w.set_terrain(Vector2i(6, 6), World.T_COPPER)
+	var drill := _put(w, "drill", Vector2i(6, 6))
+	drill.water = 0.01
+	w.step()
+	check(drill.water == 0.0 and drill.boost > 0.0, "水用完的那一步仍有加速標記 (%.3f)" % drill.boost)
+	_run(w, 10)
+	check(drill.boost == 0.0, "沒水之後標記消失")

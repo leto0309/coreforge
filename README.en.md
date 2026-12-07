@@ -3,7 +3,7 @@
 **English** | [繁體中文](README.md)
 
 A 2D factory-automation + tower-defense game, built with Godot 4.7 (GDScript) as a final project.
-Mine ore, lay conveyor belts, smelt alloy, build turrets, and protect your core through 10 waves of bugs.
+Mine ore, lay conveyor belts, smelt alloy, build turrets, and protect your core from waves of bugs. The title screen offers three levels: Level 1 (10 waves), Level 2 (water and 15 stronger waves) and Level 3 (assault, not finished yet).
 
 ![Gameplay](docs/screenshot.png)
 
@@ -29,7 +29,7 @@ Automated tests (requires PowerShell 7.2 or later):
 pwsh scripts/test.ps1
 ```
 
-The tests run in this order: import the project → simulation rule tests (`tests/test_world.gd`) → input gesture tests (`tests/test_input.gd`) → main-scene smoke test (`tests/smoke.gd`, which checks that a production line really delivers ore and that a wave really spawns enemies) → release self-check mode.
+The tests run in this order: import the project → simulation rule tests (`tests/test_world.gd`) → water and Level 2 tests (`tests/test_water.gd`) → input and level-select tests (`tests/test_input.gd`) → main-scene smoke test (`tests/smoke.gd`, which checks that a production line really delivers ore and that a wave really spawns enemies) → release self-check mode.
 Any script error or timeout fails the run.
 
 ## Export a Windows build
@@ -58,11 +58,12 @@ To check a release by hand: unzip the zip from `dist/`, open PowerShell in the u
 | Key | Action |
 |---|---|
 | WASD / arrow keys / middle-mouse drag | Move the camera |
-| Mouse wheel | Zoom. With a conveyor selected it rotates the conveyor instead (wheel down = clockwise, like R; wheel up = counter-clockwise, like Shift+R) |
+| Mouse wheel | Zoom. With a conveyor or pipe selected it rotates it instead (wheel down = clockwise, like R; wheel up = counter-clockwise, like Shift+R) |
 | Ctrl + mouse wheel | Always zoom, even while placing conveyors |
-| 1–7 | Select a building (conveyor, drill, router, smelter, turret, cannon, wall) |
+| Build menu (bottom right) | Pick a category (Transport, Mining, Liquid, Crafting, Turrets, Defense), then click a building |
+| 1–9 | Select the Nth building of the open category (every page starts at 1) |
 | R (Shift+R) | Rotate |
-| Left click | Place. Hold and drag to place conveyors and walls in a line (conveyors turn to follow the drag and connect automatically when dragged into the core or another building; the drag stops at rock or when you run out of resources) |
+| Left click | Place. Hold and drag to place conveyors, pipes and walls in a line (conveyors turn to follow the drag and connect automatically when dragged into the core or another building; the drag stops at rock or when you run out of resources) |
 | Right click | Cancel the current selection; with nothing selected, demolish (drag to demolish several) |
 | X | Demolish tool (full refund) |
 | Space / P | Pause |
@@ -79,7 +80,9 @@ To check a release by hand: unzip the zip from `dist/`, open PowerShell in the u
 - **Smelter**: 1 copper + 1 coal → 1 alloy. Cannons need alloy to build.
 - **Turrets**: the machine-gun turret uses copper as ammo (1 copper = 3 shots); the cannon uses alloy (1 alloy = 4 shots, splash damage). A turret with no ammo flashes a red outline.
 - **Enemies**: spawn from the three red circles on the left edge and follow the flow field to the core. They choose the path with the lowest **total cost**: an empty tile costs 1 and a building tile costs 14. If a gap is nearby they walk around, but if the detour costs more than breaking through, they attack the building in their way.
-- **Win/lose**: survive wave 10 and clear every enemy to win; you lose if the core's HP reaches zero.
+- **Water (Level 2 and 3)**: only a **pump** can be built on water tiles. Pipes carry water to neighboring buildings (one tile per step; rotatable, drag to place, re-rotate in place), and a **water tank** stores up to 1000 units. Drills run 2x faster and turrets and cannons reload in 0.6x the time while boosted; boosting uses up water, and without water they return to normal speed. Enemies cannot cross water.
+- **Levels**: each level has its own name, description, mode (defense or assault), buildable list and waves; anything it does not set falls back to `rules`. Level 1 plays as before; Level 2 is a 48x48 map with two enemy spawns and hand-drawn walls.
+- **Win/lose**: in a defense level, survive the last wave and clear every enemy to win; you lose if the core's HP reaches zero. The end screen offers Restart (same level) and Level select.
 
 All numbers live in [data/defs.json](data/defs.json). Edit that file to rebalance the game; no code changes needed:
 
@@ -88,6 +91,8 @@ All numbers live in [data/defs.json](data/defs.json). Edit that file to rebalanc
 - `rules`: starting resources, first-wave countdown `first_wave_delay`, time between waves, total waves `max_wave`, spawn interval, HP growth per wave
 - `rules.waves`: enemies per wave. Crawlers = `crawler_base + wave × crawler_per_wave`.
   Brutes start at wave `brute_start_wave`, with `brute_per_wave` more each wave after that, plus `final_bonus_brutes` extra in the final wave.
+- `levels`: per level `id` (unique), `name`, `description`, `mode` (`defense` or `assault`), `buildable` (building list), `wave_list` (that level's waves), `rules` (overrides the global rules), and the map fields `map_size`, `core_pos`, `rock_count`, `map_seed`, `ore_layout`, `water`, `walls`, `spawns` (with routes). `Defs.validate()` reports bad data with the field path.
+- `buildings.*.category`: the build-menu category; `water_use`, `water_tank` and `water_boost` configure the water boost
 - `rules.ore_layout`: centres of the `copper` and `coal` ore patches. Each is `[x, y]` as a fraction (0 to 1) of the map width and height. Without it, the v0.4.1 positions are used.
 
 The title screen and help panel read these settings. If the definitions file is missing or has bad fields, the game shows an error message instead of crashing.
@@ -101,7 +106,8 @@ scripts/world.gd    Pure simulation: grid map, logistics, flow field, enemies, w
 scripts/game.gd     Rendering and input: drawing, camera, turning mouse/keyboard into build commands
 scripts/hud.gd      UI: resource bar, toolbar, help, title and end screens
 tests/test_world.gd Simulation tests (headless)
-tests/test_input.gd Input gesture tests (drag placing, drag demolishing, cancelling)
+tests/test_water.gd Water, Level 2 map, routes and tank tests
+tests/test_input.gd Input gesture, level-select and build-menu tests
 tests/smoke.gd      Main-scene smoke test; can also save a screenshot
 scripts/test.ps1    Runs every test
 scripts/package.ps1 Builds a release zip (see "Export a Windows build")

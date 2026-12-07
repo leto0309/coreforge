@@ -51,6 +51,7 @@ function Invoke-GodotStep([string]$Name, [string[]]$GodotArgs) {
 
 Invoke-GodotStep 'import' @('--headless', '--path', $project, '--import')
 Invoke-GodotStep 'simulation tests' @('--headless', '--path', $project, '-s', 'res://tests/test_world.gd')
+Invoke-GodotStep 'water and level 2 tests' @('--headless', '--path', $project, '-s', 'res://tests/test_water.gd')
 Invoke-GodotStep 'input tests' @('--headless', '--path', $project, '-s', 'res://tests/test_input.gd')
 Invoke-GodotStep 'main scene smoke test' @('--headless', '--path', $project, '-s', 'res://tests/smoke.gd')
 Invoke-GodotStep 'release self-check mode' @('--headless', '--path', $project, '--', '--self-check')

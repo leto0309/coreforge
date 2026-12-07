@@ -3,7 +3,7 @@
 [English](README.en.md) | **繁體中文**
 
 2D 自動化工廠 + 塔防遊戲，用 Godot 4.7（GDScript）製作的期末專題。
-挖礦、鋪輸送帶、加工合金、建造砲塔，守住核心撐過 10 波蟲群。
+挖礦、鋪輸送帶、加工合金、建造砲塔，守住核心撐過蟲群。標題畫面可選三個關卡：第 1 關 10 波；第 2 關有水、15 波更強的蟲群；第 3 關（突擊）尚未完成。
 
 ![遊戲畫面](docs/screenshot.png)
 
@@ -29,7 +29,7 @@ Windows 版在 [Releases](https://github.com/leto0309/coreforge/releases) 頁面
 pwsh scripts/test.ps1
 ```
 
-測試會依序執行：匯入專案 → 模擬層規則測試（`tests/test_world.gd`）→ 輸入手勢測試（`tests/test_input.gd`）→ 主場景煙霧測試（`tests/smoke.gd`，會驗證產線真的有進貨、開波真的有出怪）→ 發行版自檢模式。
+測試會依序執行：匯入專案 → 模擬層規則測試（`tests/test_world.gd`）→ 水與第 2 關測試（`tests/test_water.gd`）→ 輸入與選關測試（`tests/test_input.gd`）→ 主場景煙霧測試（`tests/smoke.gd`，會驗證產線真的有進貨、開波真的有出怪）→ 發行版自檢模式。
 任何腳本錯誤或逾時都會讓測試失敗。
 
 ## 匯出 Windows 執行檔
@@ -60,11 +60,12 @@ pwsh scripts/package.ps1 -Version 0.1.0
 | 按鍵 | 功能 |
 |---|---|
 | WASD／方向鍵／中鍵拖曳 | 移動鏡頭 |
-| 滾輪 | 縮放。選擇輸送帶時改成旋轉方向（往下＝順時針，同 R；往上＝逆時針，同 Shift+R） |
+| 滾輪 | 縮放。選擇輸送帶或水管時改成旋轉方向（往下＝順時針，同 R；往上＝逆時針，同 Shift+R） |
 | Ctrl + 滾輪 | 一律縮放，鋪輸送帶時也能調整鏡頭 |
-| 1–7 | 選擇建築（輸送帶、鑽頭、分流器、熔爐、機槍塔、加農砲、牆） |
+| 右下角建造選單 | 按分類（Transport、Mining、Liquid、Crafting、Turrets、Defense）切換頁面，再點建築 |
+| 1–9 | 選擇目前分類頁的第 N 個建築（每一頁都從 1 開始） |
 | R（Shift+R） | 旋轉 |
-| 左鍵 | 放置；輸送帶與牆可按住拖曳連續放置（輸送帶會自動轉向，拖進核心等建築會自動接上；碰到岩石或資源不足就停止） |
+| 左鍵 | 放置；輸送帶、水管與牆可按住拖曳連續放置（輸送帶會自動轉向，拖進核心等建築會自動接上；碰到岩石或資源不足就停止） |
 | 右鍵 | 有選擇時取消；沒選擇時拆除（可拖曳） |
 | X | 拆除工具（全額退費） |
 | Space／P | 暫停 |
@@ -81,7 +82,9 @@ pwsh scripts/package.ps1 -Version 0.1.0
 - **熔爐**：1 銅 + 1 煤 → 1 合金。加農砲需要合金建造。
 - **砲塔**：機槍塔吃銅（1 銅 = 3 發），加農砲吃合金（1 合金 = 4 發，範圍傷害）。沒有彈藥的砲塔會閃紅框。
 - **敵人**：從地圖左側三個紅圈出生，沿 Flow Field 走向核心。敵人依「總路徑成本」選路：空地每格成本 1，建築每格成本 14，所以缺口在附近時會繞路，但繞路比打穿建築還遠時，就會直接攻擊擋路的建築。
-- **勝負**：撐過第 10 波並清空敵人即勝利；核心耐久歸零即失敗。
+- **水（第 2 關起）**：水格只有**幫浦**能蓋；水管把水送到相鄰建築（一步一格，可旋轉、可拖曳放置、原地重新旋轉），**儲水槽**最多存 1000 單位。鑽頭用水產速 ×2，機槍塔與加農砲裝填時間 ×0.6；加速時水會被消耗，水不夠就恢復原速。敵人無法穿過水。
+- **關卡**：每關有自己的名稱、說明、模式（防守／突擊）、可建造清單與波次；沒寫的規則沿用 `rules`。第 1 關和原本一樣；第 2 關地圖 48×48，有兩個出生點與預先畫好的牆。
+- **勝負**：防守關撐過最後一波並清空敵人即勝利；核心耐久歸零即失敗。結束畫面可 Restart（同一關重玩）或 Level select（回到選關）。
 
 所有數值都在 [data/defs.json](data/defs.json)，改這個檔案就能調整平衡，不用改程式：
 
@@ -90,6 +93,8 @@ pwsh scripts/package.ps1 -Version 0.1.0
 - `rules`：起始資源、首波倒數 `first_wave_delay`、波間隔、總波數 `max_wave`、出生間隔、每波血量成長
 - `rules.waves`：每波數量。爬蟲 = `crawler_base + 波數 × crawler_per_wave`；
   甲蟲從第 `brute_start_wave` 波開始，每多一波多 `brute_per_wave` 隻，最終波再加 `final_bonus_brutes` 隻
+- `levels`：每關的 `id`（不可重複）、`name`、`description`、`mode`（`defense`／`assault`）、`buildable`（建築清單）、`wave_list`（該關的每波敵人）、`rules`（覆蓋全域規則），以及地圖欄位 `map_size`、`core_pos`、`rock_count`、`map_seed`、`ore_layout`、`water`、`walls`、`spawns`（含路線）。檔案錯誤時 `Defs.validate()` 會回報欄位路徑
+- `buildings.*.category`：建造選單的分類；`water_use`／`water_tank`／`water_boost` 設定耗水加速
 - `rules.ore_layout`：銅礦 `copper` 和煤礦 `coal` 的礦區中心，每個是 `[x, y]`，數值是地圖寬、高的比例（0 到 1）。沒寫時沿用 v0.4.1 的位置
 
 標題畫面與說明會讀取這些設定。定義檔遺失或缺欄位時，遊戲會顯示錯誤訊息而不是直接當掉。
@@ -103,7 +108,8 @@ scripts/world.gd    純模擬層：格子地圖、物流、Flow Field、敵人�
 scripts/game.gd     畫面與輸入層：繪圖、鏡頭、把滑鼠鍵盤轉成建造指令
 scripts/hud.gd      介面：資源列、工具列、說明、標題與結束畫面
 tests/test_world.gd 模擬層自動測試（headless）
-tests/test_input.gd 輸入手勢測試（拖曳放置、拖曳拆除、取消）
+tests/test_water.gd 水、第 2 關地圖、路線與儲水槽測試
+tests/test_input.gd 輸入手勢、選關、建造選單測試
 tests/smoke.gd      主場景煙霧測試，也可輸出截圖
 scripts/test.ps1    執行全部測試
 scripts/package.ps1 打包發行版 zip（見「匯出 Windows 執行檔」）
