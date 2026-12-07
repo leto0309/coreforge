@@ -61,6 +61,10 @@ func _run_all() -> void:
 		"test_level_validation",
 		"test_choose_each_level_from_title",
 		"test_restart_and_level_select",
+		"test_pipe_rotation",
+		"test_pipe_keys_per_level",
+		"test_pipe_drag",
+		"test_build_menu",
 	]
 	for t in tests:
 		_fresh_world()
@@ -568,6 +572,15 @@ func test_level_buildable_lists() -> void:
 			game._on_key(KEY_0 + int(game.defs.buildings[type].key), false)
 			check((game.selected == type) == allowed.has(type), "第 %d 關數字鍵：%s" % [i + 1, type])
 
+	# 清單較少的關卡：建造列和說明只列清單裡的建築
+	var original: Array = game.defs.levels[2].buildable
+	game.defs.levels[2].buildable = ["wall", "conveyor"]
+	game.start_level(2)
+	check(game.hud.tool_buttons.keys() == ["conveyor", "wall", "demolish"], "只顯示清單內建築 %s" % [game.hud.tool_buttons.keys()])
+	check(game.hud.block_grids.keys() == ["transport", "defense"], "只有用得到的分類 %s" % [game.hud.block_grids.keys()])
+	check(game.hud.help_label.text.contains("1, 7: select building"), "說明列出可用的數字鍵")
+	game.defs.levels[2].buildable = original
+
 
 ## 只有一個關卡的資料：必填欄位先給好，再套上 fields。
 func _bad_level(fields) -> String:
@@ -642,3 +655,107 @@ func test_restart_and_level_select() -> void:
 	game.hud.update_view()
 	game.hud.btn_levels.pressed.emit()
 	check(not game.started and game.hud.title_layer.visible and not game.hud.end_layer.visible, "回到選關畫面")
+
+
+# ---------------------------------------------------------------- 水管
+
+func test_pipe_rotation() -> void:
+	_reset_wheel()
+	game.cancel()
+	game.select("pipe")
+	check(game.wheel_action(false) == "rotate", "選擇水管時滾輪是旋轉")
+	game.handle_wheel(false, false, Vector2.ZERO, 9000)
+	check(game.rot == 1, "滾輪往下：順時針 (rot %d)" % game.rot)
+	game._on_key(KEY_R, false)
+	check(game.rot == 2, "R 順時針")
+	game._on_key(KEY_R, true)
+	check(game.rot == 1, "Shift+R 逆時針")
+	game.press_left(Vector2i(4, 4))
+	var pipe = game.world.building_at(Vector2i(4, 4))
+	check(pipe != null and pipe.type == "pipe" and pipe.rot == 1, "放下的水管用選好的方向")
+	var copper: int = game.world.resources.copper
+	game._on_key(KEY_R, false)
+	game.press_left(Vector2i(4, 4))
+	check(game.world.building_at(Vector2i(4, 4)) == pipe and pipe.rot == 2, "原地改方向")
+	check(game.world.resources.copper == copper, "改方向不扣款")
+
+
+func test_pipe_keys_per_level() -> void:
+	game.start_level(0)
+	for key in [KEY_8, KEY_9]:
+		game._on_key(key, false)
+		check(game.selected == "", "第 1 關沒有幫浦和水管")
+	check(not game.hud.tool_buttons.has("pump") and not game.hud.tool_buttons.has("pipe"), "第 1 關建造列沒有水的建築")
+	game.start_level(1)
+	game._on_key(KEY_8, false)
+	check(game.selected == "pump", "第 2 關按 8 選幫浦")
+	game._on_key(KEY_9, false)
+	check(game.selected == "pipe", "第 2 關按 9 選水管")
+	check(game.hud.help_label.text.contains("1–9, 0: select building"), "說明列出 1–9, 0")
+	game._on_key(KEY_0, false)
+	check(game.selected == "tank", "第 2 關按 0 選儲水槽")
+	game.start_level(0)
+	game._on_key(KEY_0, false)
+	check(game.selected == "", "第 1 關按 0 沒有反應")
+
+
+## 水管和輸送帶一樣可以拖曳連續放置，並自動轉向。
+func test_pipe_drag() -> void:
+	var w = game.world
+	game.select("pipe")
+	game.press_left(Vector2i(3, 3))
+	game.pointer_moved(Vector2i(5, 3), L)
+	game.pointer_moved(Vector2i(5, 5), L)
+	var rots := []
+	for c in [Vector2i(3, 3), Vector2i(4, 3), Vector2i(5, 3), Vector2i(5, 4), Vector2i(5, 5)]:
+		var b = w.building_at(c)
+		rots.append(b.rot if b != null and b.type == "pipe" else -1)
+	check(rots == [0, 0, 1, 1, 1], "水管逐格放置並轉向 %s" % [rots])
+	check(w.resources.copper == 1000 - 5 * 2, "每段水管 2 銅 (%d)" % w.resources.copper)
+	game.pointer_moved(Vector2i(5, 3), 0)
+	game.cancel()
+	# 拖進儲水槽：最後一段轉向它，然後結束
+	w.place("tank", Vector2i(9, 3))
+	game.select("pipe")
+	game.press_left(Vector2i(6, 3))
+	game.pointer_moved(Vector2i(6, 4), L)
+	game.pointer_moved(Vector2i(8, 4), L)
+	game.pointer_moved(Vector2i(8, 3), L)
+	game.pointer_moved(Vector2i(9, 3), L)
+	check(w.building_at(Vector2i(8, 3)).rot == 0 and not game.placing, "拖進儲水槽時接上並結束")
+	# 拖到輸送帶：水管不會接上、也不會鋪過去
+	game.cancel()
+	w.place("conveyor", Vector2i(12, 8), 0)
+	game.select("pipe")
+	game.press_left(Vector2i(10, 8))
+	game.pointer_moved(Vector2i(12, 8), L)
+	check(w.building_at(Vector2i(12, 8)).type == "conveyor" and not game.placing and w.building_at(Vector2i(11, 8)).rot == 0, "水管不會接到輸送帶")
+	# 在水管上再拖：改方向、不扣款
+	game.cancel()
+	var copper: int = w.resources.copper
+	game.select("pipe")
+	game.rot = 3
+	game.press_left(Vector2i(3, 3))
+	check(w.building_at(Vector2i(3, 3)).rot == 3 and w.resources.copper == copper, "原地改方向不扣款")
+
+
+## Mindustry 風格的建造選單：分類按鈕、每個分類的建築、數字鍵自動切到該分類。
+func test_build_menu() -> void:
+	var hud = game.hud
+	game.start_level(1)
+	check(hud.block_grids.keys() == ["transport", "mining", "crafting", "turret", "defense"], "第 2 關的分類 %s" % [hud.block_grids.keys()])
+	var expected := {"conveyor": "transport", "pipe": "transport", "router": "transport", "tank": "transport", "drill": "mining", "pump": "mining",
+			"smelter": "crafting", "turret": "turret", "cannon": "turret", "wall": "defense"}
+	for type in expected:
+		check(hud.tool_buttons[type].get_parent() == hud.block_grids[expected[type]], "%s 在 %s" % [type, expected[type]])
+	check(hud.tool_buttons["demolish"].get_parent() == hud.category_col, "拆除按鈕在分類欄")
+	check(hud.category_buttons.size() == 5, "5 個分類按鈕")
+	hud.category_buttons["mining"].pressed.emit()
+	hud.update_view()
+	check(hud.open_category == "mining" and hud.block_grids["mining"].visible and not hud.block_grids["transport"].visible, "點分類只顯示該分類")
+	game._on_key(KEY_5, false)
+	hud.update_view()
+	check(game.selected == "turret" and hud.open_category == "turret" and hud.block_grids["turret"].visible, "數字鍵選砲塔會打開砲塔分類")
+	game.start_level(0)
+	check(not hud.tool_buttons.has("pump") and not hud.tool_buttons.has("tank") and hud.block_grids["mining"].get_child_count() == 1, "第 1 關採礦分類只有鑽頭")
+	check(hud.block_grids.keys() == ["transport", "mining", "crafting", "turret", "defense"], "第 1 關分類 %s" % [hud.block_grids.keys()])

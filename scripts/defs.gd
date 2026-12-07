@@ -4,6 +4,8 @@ extends RefCounted
 const DEFS_PATH := "res://data/defs.json"
 ## 關卡可以覆寫的 rules 欄位；沒寫的一律沿用 rules。wave_list 只有關卡有。
 const LEVEL_RULE_KEYS := ["start_resources", "first_wave_delay", "wave_interval", "max_wave", "spawn_interval", "hp_growth", "waves", "ore_layout", "wave_list"]
+## 建造選單的分類（依顯示順序）：id -> 顯示名稱。每個可建造的建築要有 category。
+const CATEGORIES := {"transport": "Transport", "mining": "Mining", "crafting": "Crafting", "turret": "Turrets", "defense": "Defense"}
 const LEVEL_MODES := ["defense", "assault"]   ## assault 的規則尚未實作，目前玩法和 defense 相同
 
 
@@ -41,6 +43,8 @@ static func validate(defs: Dictionary) -> String:
 		"turret": {"range": TYPE_FLOAT, "reload": TYPE_FLOAT, "damage": TYPE_FLOAT, "ammo": TYPE_DICTIONARY},
 		"cannon": {"range": TYPE_FLOAT, "reload": TYPE_FLOAT, "damage": TYPE_FLOAT, "splash": TYPE_FLOAT, "ammo": TYPE_DICTIONARY},
 		"router": {}, "wall": {}, "core": {"size": TYPE_FLOAT},
+		"pump": {"rate": TYPE_FLOAT}, "pipe": {"capacity": TYPE_FLOAT},
+		"tank": {"capacity": TYPE_FLOAT, "rate": TYPE_FLOAT},
 	}
 	for type in extra:
 		if not defs.buildings.has(type):
@@ -53,14 +57,27 @@ static func validate(defs: Dictionary) -> String:
 		var fields: Dictionary = common.duplicate()
 		fields.merge(extra.get(type, {}))
 		if d.get("buildable", true):
-			fields.merge({"key": TYPE_FLOAT, "cost": TYPE_DICTIONARY})
+			fields.merge({"key": TYPE_FLOAT, "cost": TYPE_DICTIONARY, "category": TYPE_STRING})
 		var err := _need(d, path, fields)
 		if err != "":
 			return err
 		if float(d.hp) <= 0.0:
 			return "%s.hp must be greater than 0" % path
+		if d.has("category") and not CATEGORIES.has(d.category):
+			return "%s.category must be one of: %s" % [path, ", ".join(CATEGORIES.keys())]
 		if d.has("ammo") and typeof(d.ammo) == TYPE_DICTIONARY and d.ammo.is_empty():
 			return "%s.ammo must list at least one item" % path
+		for key in ["rate", "capacity"]:
+			if extra.get(type, {}).has(key) and d[key] <= 0.0:
+				return "%s.%s must be greater than 0" % [path, key]
+		if d.has("water_use") or d.has("water_tank") or d.has("water_boost"):
+			err = _need(d, path, {"water_use": TYPE_FLOAT, "water_tank": TYPE_FLOAT, "water_boost": TYPE_FLOAT})
+			if err != "":
+				return err
+			if d.water_use <= 0.0 or d.water_tank <= 0.0:
+				return "%s.water_use and water_tank must be greater than 0" % path
+			if d.water_boost <= 0.0 or d.water_boost > 1.0:
+				return "%s.water_boost must be greater than 0 and at most 1" % path
 		for key in ["cost", "input", "output", "ammo"]:
 			if d.has(key):
 				var e := _item_counts(defs, d[key], "%s.%s" % [path, key], 0 if key == "cost" else 1)
@@ -122,7 +139,7 @@ static func _levels(defs: Dictionary) -> String:
 			return "%s.id \"%s\" is already used by another level" % [path, level.id]
 		ids.append(level.id)
 		for key in level:
-			if not (key in ["id", "name", "description", "mode", "buildable"] or key in LEVEL_RULE_KEYS):
+			if not (key in ["id", "name", "description", "mode", "buildable", "water", "map_size", "core_pos", "rock_count", "spawns", "walls"] or key in LEVEL_RULE_KEYS):
 				return "Unknown field %s.%s" % [path, key]
 		if not LEVEL_MODES.has(level.mode):
 			return "%s.mode must be one of: %s" % [path, ", ".join(LEVEL_MODES)]
@@ -130,6 +147,13 @@ static func _levels(defs: Dictionary) -> String:
 			err = _buildable_list(defs, level.buildable, "%s.buildable" % path)
 			if err != "":
 				return err
+		if level.has("water"):
+			err = _water(level.water, "%s.water" % path)
+			if err != "":
+				return err
+		err = _map_fields(level, path)
+		if err != "":
+			return err
 		var merged: Dictionary = defs.rules.duplicate()
 		for key in LEVEL_RULE_KEYS:
 			if level.has(key):
@@ -143,6 +167,86 @@ static func _levels(defs: Dictionary) -> String:
 			err = _wave_list(defs, level.wave_list, "%s.wave_list" % path)
 			if err != "":
 				return err
+	return ""
+
+
+## 關卡的地圖欄位（全部選填）：map_size、core_pos、rock_count、spawns、walls。
+static func _map_fields(level: Dictionary, path: String) -> String:
+	if level.has("map_size"):
+		var size = level.map_size
+		var ok: bool = typeof(size) == TYPE_ARRAY and size.size() == 2
+		if ok:
+			for v in size:
+				ok = ok and typeof(v) == TYPE_FLOAT and v == floorf(v) and v >= 16 and v <= 200
+		if not ok:
+			return "%s.map_size must be [width, height], integers from 16 to 200" % path
+	if level.has("core_pos") and not _is_position(level.core_pos):
+		return "%s.core_pos must be [x, y] between 0 and 1" % path
+	if level.has("rock_count"):
+		var n = level.rock_count
+		if typeof(n) != TYPE_FLOAT or n != floorf(n) or n < 0:
+			return "%s.rock_count must be an integer >= 0" % path
+	if level.has("spawns"):
+		if typeof(level.spawns) != TYPE_ARRAY or level.spawns.is_empty():
+			return "%s.spawns must be a non-empty list" % path
+		for i in level.spawns.size():
+			var spawn = level.spawns[i]
+			var spawn_path := "%s.spawns[%d]" % [path, i]
+			if typeof(spawn) != TYPE_DICTIONARY or not _is_position(spawn.get("pos")):
+				return "%s.pos must be [x, y] between 0 and 1" % spawn_path
+			var routes = spawn.get("routes", [])
+			if typeof(routes) != TYPE_ARRAY:
+				return "%s.routes must be a list of routes" % spawn_path
+			for route in routes:
+				if typeof(route) != TYPE_ARRAY or route.is_empty() or not _all_positions(route):
+					return "%s.routes must contain non-empty lists of [x, y] between 0 and 1" % spawn_path
+	if level.has("walls"):
+		if typeof(level.walls) != TYPE_ARRAY:
+			return "%s.walls must be a list of polygons" % path
+		for i in level.walls.size():
+			var wall = level.walls[i]
+			if typeof(wall) != TYPE_ARRAY or wall.size() < 3 or not _all_positions(wall):
+				return "%s.walls[%d] must list at least 3 [x, y] points between 0 and 1" % [path, i]
+	return ""
+
+
+static func _all_positions(list: Array) -> bool:
+	for p in list:
+		if not _is_position(p):
+			return false
+	return true
+
+
+static func _is_position(p) -> bool:
+	if typeof(p) != TYPE_ARRAY or p.size() != 2:
+		return false
+	for v in p:
+		if typeof(v) != TYPE_FLOAT or v < 0.0 or v > 1.0:
+			return false
+	return true
+
+
+## 關卡的 water：每一項是一塊橢圓水域 {"pos": [0..1, 0..1], "radius": [x 格, y 格]}。
+static func _water(list, path: String) -> String:
+	if typeof(list) != TYPE_ARRAY or list.is_empty():
+		return "%s must be a non-empty list of lakes" % path
+	for i in list.size():
+		var lake_path := "%s[%d]" % [path, i]
+		var err := _need(list[i], lake_path, {"pos": TYPE_ARRAY, "radius": TYPE_ARRAY})
+		if err != "":
+			return err
+		for key in ["pos", "radius"]:
+			var pair: Array = list[i][key]
+			if pair.size() != 2 or typeof(pair[0]) != TYPE_FLOAT or typeof(pair[1]) != TYPE_FLOAT:
+				return "%s.%s must be two numbers" % [lake_path, key]
+		for v in list[i].pos:
+			if v < 0.0 or v > 1.0:
+				return "%s.pos must be between 0 and 1" % lake_path
+		for v in list[i].radius:
+			if v <= 0.0:
+				return "%s.radius must be greater than 0" % lake_path
+		if list[i].has("angle") and typeof(list[i].angle) != TYPE_FLOAT:
+			return "%s.angle must be a number" % lake_path
 	return ""
 
 
@@ -212,13 +316,16 @@ static func _ore_layout(layout, base: String) -> String:
 			return "%s must be a non-empty list of [x, y] positions" % path
 		for i in list.size():
 			var p = list[i]
-			if typeof(p) != TYPE_ARRAY or p.size() != 2:
-				return "%s[%d] must be [x, y]" % [path, i]
-			for v in p:
+			if typeof(p) != TYPE_ARRAY or (p.size() != 2 and p.size() != 4):
+				return "%s[%d] must be [x, y] or [x, y, radius_x, radius_y]" % [path, i]
+			for k in p.size():
+				var v = p[k]
 				if typeof(v) != TYPE_FLOAT and typeof(v) != TYPE_INT:
 					return "%s[%d] must contain numbers" % [path, i]
-				if float(v) < 0.0 or float(v) > 1.0:
+				if k < 2 and (float(v) < 0.0 or float(v) > 1.0):
 					return "%s[%d] must be between 0 and 1 (a fraction of the map size)" % [path, i]
+				if k >= 2 and float(v) <= 0.0:
+					return "%s[%d] radius must be greater than 0" % [path, i]
 	return ""
 
 
@@ -247,11 +354,21 @@ static func _need(obj, path: String, fields: Dictionary) -> String:
 	return ""
 
 
-## 依數字鍵排序、可由玩家建造的建築清單；關卡有 buildable 時只留清單裡的。
+## 關卡有 buildable 時只能蓋清單裡的；沒有清單時，level_only 的建築（幫浦、水管）不開放。
+## 空字典代表沒有關卡（測試用的世界），不設限。
+static func allowed_in_level(defs: Dictionary, type: String, level: Dictionary) -> bool:
+	if level.has("buildable"):
+		return level.buildable.has(type)
+	return level.is_empty() or not defs.buildings[type].get("level_only", false)
+
+
+## 依數字鍵排序、可由玩家建造的建築清單。不指定關卡時不含 level_only 的建築。
 static func buildable_types(defs: Dictionary, level: Dictionary = {}) -> Array:
 	var result: Array = []
 	for type in defs.buildings:
-		if defs.buildings[type].get("buildable", true) and (not level.has("buildable") or level.buildable.has(type)):
+		var d: Dictionary = defs.buildings[type]
+		var listed: bool = level.buildable.has(type) if level.has("buildable") else not d.get("level_only", false)
+		if d.get("buildable", true) and listed:
 			result.append(type)
 	result.sort_custom(func(a, b): return defs.buildings[a].key < defs.buildings[b].key)
 	return result

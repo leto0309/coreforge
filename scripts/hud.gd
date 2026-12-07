@@ -2,6 +2,8 @@ extends CanvasLayer
 ## HUD：資源列、建造工具列、說明、標題畫面與結束畫面（全部用程式建立）。
 
 const Defs = preload("res://scripts/defs.gd")
+const BLOCK_COLUMNS := 3
+const BLOCK_SIZE := Vector2(92, 52)
 
 var game: Node2D
 var root: Control
@@ -11,7 +13,12 @@ var btn_pause: Button
 var btn_speed: Button
 var btn_wave: Button
 var tool_buttons: Dictionary = {}
-var tool_row: HBoxContainer
+var block_holder: VBoxContainer       ## 目前分類的建築按鈕（每個分類一個 GridContainer）
+var category_col: VBoxContainer       ## 分類按鈕和拆除按鈕
+var block_grids: Dictionary = {}      ## 分類 id -> GridContainer
+var category_buttons: Dictionary = {}
+var open_category := ""
+var last_selected := ""
 var help_label: Label
 var level_buttons: Array[Button] = []
 var btn_restart: Button
@@ -82,50 +89,97 @@ func _build_top_bar() -> void:
 
 
 func _build_bottom() -> void:
-	var holder := CenterContainer.new()
+	# 底部一列：左邊是說明文字（會換行），右下角是建造選單
+	var holder := HBoxContainer.new()
 	holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	holder.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
 	holder.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	holder.offset_left = 8
+	holder.offset_right = -8
 	holder.offset_bottom = -8
 	root.add_child(holder)
-	var col := VBoxContainer.new()
-	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	col.alignment = BoxContainer.ALIGNMENT_END
-	holder.add_child(col)
 	info_label = Label.new()
-	info_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	info_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	info_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	info_label.size_flags_vertical = Control.SIZE_SHRINK_END
+	info_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	info_label.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.9))
 	info_label.add_theme_constant_override("shadow_offset_x", 1)
 	info_label.add_theme_constant_override("shadow_offset_y", 1)
-	col.add_child(info_label)
+	holder.add_child(info_label)
 	var panel := PanelContainer.new()
+	panel.size_flags_vertical = Control.SIZE_SHRINK_END
 	panel.add_theme_stylebox_override("panel", _panel_style())
-	col.add_child(panel)
-	tool_row = HBoxContainer.new()
-	tool_row.add_theme_constant_override("separation", 6)
-	panel.add_child(tool_row)
+	holder.add_child(panel)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	panel.add_child(row)
+	block_holder = VBoxContainer.new()
+	row.add_child(block_holder)
+	category_col = VBoxContainer.new()
+	category_col.add_theme_constant_override("separation", 4)
+	row.add_child(category_col)
 	_fill_tools()
 
 
-## 建造列只放目前關卡可以蓋的建築。
-func _fill_tools() -> void:
-	for child in tool_row.get_children():
-		tool_row.remove_child(child)
-		child.queue_free()
-	tool_buttons.clear()
-	var types := Defs.buildable_types(game.defs, game.world.level)
-	types.append("demolish")
+func _types_in(category: String, types: Array) -> Array:
+	var result: Array = []
 	for type in types:
-		var label := "[X] Demolish\nFull refund"
-		if type != "demolish":
-			var d: Dictionary = game.defs.buildings[type]
-			label = "[%d] %s\n%s" % [int(d.key), d.name, Defs.cost_text(game.defs, d.cost)]
-		var b := _button(label, func(): game.select(type))
-		b.toggle_mode = true
-		b.custom_minimum_size = Vector2(92, 52)
-		b.add_theme_font_size_override("font_size", 14)
-		tool_row.add_child(b)
+		if game.defs.buildings[type].category == category:
+			result.append(type)
+	return result
+
+
+## 建造選單（像 Mindustry）：右邊是分類按鈕，左邊是目前分類的建築。只列目前關卡可以蓋的建築。
+func _fill_tools() -> void:
+	for box in [block_holder, category_col]:
+		for child in box.get_children():
+			box.remove_child(child)
+			child.queue_free()
+	tool_buttons.clear()
+	block_grids.clear()
+	category_buttons.clear()
+	var types := Defs.buildable_types(game.defs, game.world.level)
+	var rows := 1
+	for category in Defs.CATEGORIES:
+		var members := _types_in(category, types)
+		if members.is_empty():
+			continue
+		var grid := GridContainer.new()
+		grid.columns = BLOCK_COLUMNS
+		grid.add_theme_constant_override("h_separation", 6)
+		grid.add_theme_constant_override("v_separation", 6)
+		block_holder.add_child(grid)
+		block_grids[category] = grid
+		rows = maxi(rows, ceili(members.size() / float(BLOCK_COLUMNS)))
+		var cb := _button(Defs.CATEGORIES[category], func(): open_category = category)
+		cb.toggle_mode = true
+		cb.custom_minimum_size = Vector2(104, 40)
+		category_col.add_child(cb)
+		category_buttons[category] = cb
+	# 固定大小：換分類時選單不會跳動
+	block_holder.custom_minimum_size = Vector2(BLOCK_COLUMNS * BLOCK_SIZE.x + (BLOCK_COLUMNS - 1) * 6, rows * BLOCK_SIZE.y + (rows - 1) * 6)
+	for type in types:
+		var d: Dictionary = game.defs.buildings[type]
+		var label := "[%d] %s\n%s" % [int(d.key) % 10, d.name, Defs.cost_text(game.defs, d.cost)]
+		var b := _tool_button(label, func(): game.select(type))
+		block_grids[d.category].add_child(b)
 		tool_buttons[type] = b
+	var demolish := _tool_button("[X] Demolish\nFull refund", func(): game.select("demolish"))
+	demolish.custom_minimum_size = Vector2(104, 52)
+	category_col.add_child(demolish)
+	tool_buttons["demolish"] = demolish
+	if not block_grids.has(open_category):
+		open_category = block_grids.keys()[0]
+	last_selected = ""
+
+
+func _tool_button(label: String, cb: Callable) -> Button:
+	var b := _button(label, cb)
+	b.toggle_mode = true
+	b.custom_minimum_size = BLOCK_SIZE
+	b.add_theme_font_size_override("font_size", 14)
+	return b
 
 
 func _build_help() -> void:
@@ -145,16 +199,18 @@ func _build_help() -> void:
 
 func _help_text() -> String:
 	var types := Defs.buildable_types(game.defs, game.world.level)
-	var keys := "1–7"
-	if types.size() < Defs.buildable_types(game.defs).size():
-		keys = ", ".join(types.map(func(t): return str(int(game.defs.buildings[t].key))))
-	return "\n".join([
+	var numbers: Array = types.map(func(t): return int(game.defs.buildings[t].key))
+	var keys := ", ".join(numbers.map(func(n): return str(n % 10)))
+	if numbers.size() > 1 and numbers == range(1, numbers.size() + 1):
+		keys = "1–%d" % numbers.size() if numbers.size() <= 9 else "1–9, 0"
+	var rotatable := "conveyor or pipe" if types.has("pipe") else "conveyor"
+	var lines: Array = [
 		"Controls",
 		"WASD / arrows / middle drag: move camera",
-		"Mouse wheel: zoom (rotates a selected conveyor)",
+		"Mouse wheel: zoom (rotates a selected %s)" % rotatable,
 		"Ctrl + wheel: always zoom",
 		"%s: select building   R: rotate" % keys,
-		"Left click: place (drag for conveyors and walls)",
+		"Left click: place (drag for %s)" % ("conveyors, pipes and walls" if types.has("pipe") else "conveyors and walls"),
 		"Right click: cancel / demolish",
 		"X: demolish tool   Q: cancel",
 		"Space: pause   F: 2x speed",
@@ -164,7 +220,10 @@ func _help_text() -> String:
 		"Goal: drills mine ore → conveyors carry it to the core",
 		"Turrets need ammo delivered by conveyor",
 		"Survive %d waves to win" % game.world.max_wave,
-	])
+	]
+	if types.has("pump"):
+		lines.insert(lines.size() - 1, "Pumps and pipes bring water: it speeds up drills and turrets")
+	return "\n".join(lines)
 
 
 ## 換關卡後更新建造列與說明。
@@ -266,6 +325,13 @@ func update_view() -> void:
 	btn_wave.disabled = w.wave >= w.max_wave
 	btn_pause.text = "Resume (Space)" if game.paused else "Pause (Space)"
 	btn_speed.text = "Speed %dx (F)" % game.speed_mult
+	if game.selected != last_selected:   # 用數字鍵選了別的分類的建築：自動打開那個分類
+		last_selected = game.selected
+		if defs.buildings.has(game.selected) and block_grids.has(defs.buildings[game.selected].category):
+			open_category = defs.buildings[game.selected].category
+	for category in block_grids:
+		block_grids[category].visible = category == open_category
+		category_buttons[category].set_pressed_no_signal(category == open_category)
 	for type in tool_buttons:
 		var b: Button = tool_buttons[type]
 		b.set_pressed_no_signal(game.selected == type)
