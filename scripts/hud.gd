@@ -159,9 +159,12 @@ func _fill_tools() -> void:
 		category_buttons[category] = cb
 	# 固定大小：換分類時選單不會跳動
 	block_holder.custom_minimum_size = Vector2(BLOCK_COLUMNS * BLOCK_SIZE.x + (BLOCK_COLUMNS - 1) * 6, rows * BLOCK_SIZE.y + (rows - 1) * 6)
+	var counts := {}   # 每個分類的編號都從 1 開始
 	for type in types:
 		var d: Dictionary = game.defs.buildings[type]
-		var label := "[%d] %s\n%s" % [int(d.key) % 10, d.name, Defs.cost_text(game.defs, d.cost)]
+		var number: int = counts.get(d.category, 0) + 1
+		counts[d.category] = number
+		var label := "[%d] %s\n%s" % [number, d.name, Defs.cost_text(game.defs, d.cost)]
 		var b := _tool_button(label, func(): game.select(type))
 		block_grids[d.category].add_child(b)
 		tool_buttons[type] = b
@@ -172,6 +175,13 @@ func _fill_tools() -> void:
 	if not block_grids.has(open_category):
 		open_category = block_grids.keys()[0]
 	last_selected = ""
+
+
+## 數字鍵：選目前打開的分類裡的第 n 個建築。
+func select_by_number(n: int) -> void:
+	var members := _types_in(open_category, Defs.buildable_types(game.defs, game.world.level))
+	if n >= 1 and n <= members.size():
+		game.select(members[n - 1])
 
 
 func _tool_button(label: String, cb: Callable) -> Button:
@@ -199,17 +209,13 @@ func _build_help() -> void:
 
 func _help_text() -> String:
 	var types := Defs.buildable_types(game.defs, game.world.level)
-	var numbers: Array = types.map(func(t): return int(game.defs.buildings[t].key))
-	var keys := ", ".join(numbers.map(func(n): return str(n % 10)))
-	if numbers.size() > 1 and numbers == range(1, numbers.size() + 1):
-		keys = "1–%d" % numbers.size() if numbers.size() <= 9 else "1–9, 0"
 	var rotatable := "conveyor or pipe" if types.has("pipe") else "conveyor"
 	var lines: Array = [
 		"Controls",
 		"WASD / arrows / middle drag: move camera",
 		"Mouse wheel: zoom (rotates a selected %s)" % rotatable,
 		"Ctrl + wheel: always zoom",
-		"%s: select building   R: rotate" % keys,
+		"1–9: select from the open category   R: rotate",
 		"Left click: place (drag for %s)" % ("conveyors, pipes and walls" if types.has("pipe") else "conveyors and walls"),
 		"Right click: cancel / demolish",
 		"X: demolish tool   Q: cancel",

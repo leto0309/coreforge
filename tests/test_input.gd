@@ -567,22 +567,25 @@ func test_level_buildable_lists() -> void:
 		var expected: Array = allowed.duplicate()
 		expected.append("demolish")
 		check(game.hud.tool_buttons.keys() == expected, "第 %d 關建造列 %s" % [i + 1, game.hud.tool_buttons.keys()])
-		for type in Defs.buildable_types(game.defs):
-			game.cancel()
-			game._on_key(KEY_0 + int(game.defs.buildings[type].key), false)
-			check((game.selected == type) == allowed.has(type), "第 %d 關數字鍵：%s" % [i + 1, type])
-
+		# 數字鍵：每個分類都從 1 開始，選到該分類裡的第 N 個
+		for category in game.hud.block_grids:
+			var members: Array = allowed.filter(func(t): return game.defs.buildings[t].category == category)
+			game.hud.open_category = category
+			for n in range(1, 10):
+				game.cancel()
+				game._on_key(KEY_0 + n, false)
+				var want: String = members[n - 1] if n <= members.size() else ""
+				check(game.selected == want, "第 %d 關 %s 分類按 %d：%s" % [i + 1, category, n, game.selected])
 	# 清單較少的關卡：建造列和說明只列清單裡的建築
 	var original: Array = game.defs.levels[2].buildable
 	game.defs.levels[2].buildable = ["wall", "conveyor"]
 	game.start_level(2)
 	check(game.hud.tool_buttons.keys() == ["conveyor", "wall", "demolish"], "只顯示清單內建築 %s" % [game.hud.tool_buttons.keys()])
 	check(game.hud.block_grids.keys() == ["transport", "defense"], "只有用得到的分類 %s" % [game.hud.block_grids.keys()])
-	check(game.hud.help_label.text.contains("1, 7: select building"), "說明列出可用的數字鍵")
+	check(game.hud.tool_buttons["wall"].text.begins_with("[1]"), "每個分類的編號從 1 開始 (%s)" % game.hud.tool_buttons["wall"].text)
 	game.defs.levels[2].buildable = original
 
 
-## 只有一個關卡的資料：必填欄位先給好，再套上 fields。
 func _bad_level(fields) -> String:
 	var level = fields
 	if typeof(fields) == TYPE_DICTIONARY:
@@ -682,21 +685,17 @@ func test_pipe_rotation() -> void:
 
 func test_pipe_keys_per_level() -> void:
 	game.start_level(0)
-	for key in [KEY_8, KEY_9]:
-		game._on_key(key, false)
-		check(game.selected == "", "第 1 關沒有幫浦和水管")
-	check(not game.hud.tool_buttons.has("pump") and not game.hud.tool_buttons.has("pipe"), "第 1 關建造列沒有水的建築")
+	check(not game.hud.block_grids.has("liquid"), "第 1 關沒有 Liquid 分類")
+	check(not game.hud.tool_buttons.has("pump") and not game.hud.tool_buttons.has("pipe") and not game.hud.tool_buttons.has("tank"), "第 1 關建造列沒有水的建築")
 	game.start_level(1)
-	game._on_key(KEY_8, false)
-	check(game.selected == "pump", "第 2 關按 8 選幫浦")
-	game._on_key(KEY_9, false)
-	check(game.selected == "pipe", "第 2 關按 9 選水管")
-	check(game.hud.help_label.text.contains("1–9, 0: select building"), "說明列出 1–9, 0")
-	game._on_key(KEY_0, false)
-	check(game.selected == "tank", "第 2 關按 0 選儲水槽")
-	game.start_level(0)
-	game._on_key(KEY_0, false)
-	check(game.selected == "", "第 1 關按 0 沒有反應")
+	game.hud.category_buttons["liquid"].pressed.emit()
+	for pair in [[KEY_1, "pump"], [KEY_2, "pipe"], [KEY_3, "tank"]]:
+		game._on_key(pair[0], false)
+		check(game.selected == pair[1], "Liquid 分類按 %d 選 %s (%s)" % [pair[0] - KEY_0, pair[1], game.selected])
+	game.cancel()
+	game._on_key(KEY_4, false)
+	check(game.selected == "", "Liquid 分類只有 3 個建築")
+	check(game.hud.help_label.text.contains("1–9: select from the open category"), "說明提到數字鍵")
 
 
 ## 水管和輸送帶一樣可以拖曳連續放置，並自動轉向。
@@ -743,19 +742,23 @@ func test_pipe_drag() -> void:
 func test_build_menu() -> void:
 	var hud = game.hud
 	game.start_level(1)
-	check(hud.block_grids.keys() == ["transport", "mining", "crafting", "turret", "defense"], "第 2 關的分類 %s" % [hud.block_grids.keys()])
-	var expected := {"conveyor": "transport", "pipe": "transport", "router": "transport", "tank": "transport", "drill": "mining", "pump": "mining",
+	check(hud.block_grids.keys() == ["transport", "mining", "liquid", "crafting", "turret", "defense"], "第 2 關的分類 %s" % [hud.block_grids.keys()])
+	var expected := {"conveyor": "transport", "router": "transport", "drill": "mining", "pump": "liquid", "pipe": "liquid", "tank": "liquid",
 			"smelter": "crafting", "turret": "turret", "cannon": "turret", "wall": "defense"}
 	for type in expected:
 		check(hud.tool_buttons[type].get_parent() == hud.block_grids[expected[type]], "%s 在 %s" % [type, expected[type]])
 	check(hud.tool_buttons["demolish"].get_parent() == hud.category_col, "拆除按鈕在分類欄")
-	check(hud.category_buttons.size() == 5, "5 個分類按鈕")
+	check(hud.category_buttons.size() == 6, "6 個分類按鈕")
 	hud.category_buttons["mining"].pressed.emit()
 	hud.update_view()
 	check(hud.open_category == "mining" and hud.block_grids["mining"].visible and not hud.block_grids["transport"].visible, "點分類只顯示該分類")
-	game._on_key(KEY_5, false)
+	game._on_key(KEY_1, false)
+	check(game.selected == "drill", "Mining 分類按 1 選鑽頭")
+	game.select("cannon")
 	hud.update_view()
-	check(game.selected == "turret" and hud.open_category == "turret" and hud.block_grids["turret"].visible, "數字鍵選砲塔會打開砲塔分類")
+	check(hud.open_category == "turret" and hud.block_grids["turret"].visible, "選了加農砲會打開 Turrets 分類")
+	check(hud.tool_buttons["pump"].text.begins_with("[1]") and hud.tool_buttons["pipe"].text.begins_with("[2]") and hud.tool_buttons["wall"].text.begins_with("[1]"), "每個分類的編號都從 1 開始")
 	game.start_level(0)
 	check(not hud.tool_buttons.has("pump") and not hud.tool_buttons.has("tank") and hud.block_grids["mining"].get_child_count() == 1, "第 1 關採礦分類只有鑽頭")
 	check(hud.block_grids.keys() == ["transport", "mining", "crafting", "turret", "defense"], "第 1 關分類 %s" % [hud.block_grids.keys()])
+	check(hud.tool_buttons["conveyor"].text.begins_with("[1]") and hud.tool_buttons["router"].text.begins_with("[2]"), "第 1 關 Transport 編號 1、2")

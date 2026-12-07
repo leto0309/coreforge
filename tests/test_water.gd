@@ -346,7 +346,7 @@ func test_tank() -> void:
 
 
 func test_categories() -> void:
-	var expected := {"conveyor": "transport", "pipe": "transport", "router": "transport", "tank": "transport", "drill": "mining", "pump": "mining",
+	var expected := {"conveyor": "transport", "router": "transport", "drill": "mining", "pump": "liquid", "pipe": "liquid", "tank": "liquid",
 			"smelter": "crafting", "turret": "turret", "cannon": "turret", "wall": "defense"}
 	for type in expected:
 		check(defs.buildings[type].category == expected[type], "%s 的分類是 %s" % [type, expected[type]])

@@ -5,7 +5,7 @@ const DEFS_PATH := "res://data/defs.json"
 ## 關卡可以覆寫的 rules 欄位；沒寫的一律沿用 rules。wave_list 只有關卡有。
 const LEVEL_RULE_KEYS := ["start_resources", "first_wave_delay", "wave_interval", "max_wave", "spawn_interval", "hp_growth", "waves", "ore_layout", "wave_list"]
 ## 建造選單的分類（依顯示順序）：id -> 顯示名稱。每個可建造的建築要有 category。
-const CATEGORIES := {"transport": "Transport", "mining": "Mining", "crafting": "Crafting", "turret": "Turrets", "defense": "Defense"}
+const CATEGORIES := {"transport": "Transport", "mining": "Mining", "liquid": "Liquid", "crafting": "Crafting", "turret": "Turrets", "defense": "Defense"}
 const LEVEL_MODES := ["defense", "assault"]   ## assault 的規則尚未實作，目前玩法和 defense 相同
 
 
@@ -57,7 +57,7 @@ static func validate(defs: Dictionary) -> String:
 		var fields: Dictionary = common.duplicate()
 		fields.merge(extra.get(type, {}))
 		if d.get("buildable", true):
-			fields.merge({"key": TYPE_FLOAT, "cost": TYPE_DICTIONARY, "category": TYPE_STRING})
+			fields.merge({"cost": TYPE_DICTIONARY, "category": TYPE_STRING})
 		var err := _need(d, path, fields)
 		if err != "":
 			return err
@@ -362,7 +362,8 @@ static func allowed_in_level(defs: Dictionary, type: String, level: Dictionary) 
 	return level.is_empty() or not defs.buildings[type].get("level_only", false)
 
 
-## 依數字鍵排序、可由玩家建造的建築清單。不指定關卡時不含 level_only 的建築。
+## 可由玩家建造的建築清單（依 defs.json 的順序，也是建造選單每個分類裡的順序）。
+## 不指定關卡時不含 level_only 的建築。
 static func buildable_types(defs: Dictionary, level: Dictionary = {}) -> Array:
 	var result: Array = []
 	for type in defs.buildings:
@@ -370,7 +371,6 @@ static func buildable_types(defs: Dictionary, level: Dictionary = {}) -> Array:
 		var listed: bool = level.buildable.has(type) if level.has("buildable") else not d.get("level_only", false)
 		if d.get("buildable", true) and listed:
 			result.append(type)
-	result.sort_custom(func(a, b): return defs.buildings[a].key < defs.buildings[b].key)
 	return result
 
 

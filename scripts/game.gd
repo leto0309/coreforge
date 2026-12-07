@@ -478,13 +478,8 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _on_key(k: Key, shift: bool) -> void:
-	if k >= KEY_0 and k <= KEY_9:
-		var n := int(k - KEY_0)
-		if n == 0:
-			n = 10   # 0 鍵對應第 10 個建築
-		for type in Defs.buildable_types(defs, world.level):
-			if int(defs.buildings[type].key) == n:
-				select(type)
+	if k >= KEY_1 and k <= KEY_9:
+		hud.select_by_number(int(k - KEY_0))   # 目前打開的分類裡的第 N 個建築
 		return
 	match k:
 		KEY_R:
