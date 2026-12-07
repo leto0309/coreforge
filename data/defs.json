@@ -1,49 +1,77 @@
 {
   "items": {
-    "copper": { "name": "Copper", "color": "#e08a3c" },
-    "coal": { "name": "Coal", "color": "#2e2e33" },
-    "ingot": { "name": "Alloy", "color": "#8fd8ff" }
+	"copper": { "name": "Copper", "color": "#e08a3c" },
+	"coal": { "name": "Coal", "color": "#2e2e33" },
+	"ingot": { "name": "Alloy", "color": "#8fd8ff" }
   },
   "buildings": {
-    "conveyor": { "name": "Conveyor", "key": 1, "cost": { "copper": 1 }, "hp": 30, "speed": 3.0,
-      "desc": "Moves items in the direction of its arrow. Drag to lay a line." },
-    "drill": { "name": "Drill", "key": 2, "cost": { "copper": 10 }, "hp": 60, "time": 2.8,
-      "desc": "Place on ore. Produces ore and pushes it into neighboring buildings." },
-    "router": { "name": "Router", "key": 3, "cost": { "copper": 3 }, "hp": 40,
-      "desc": "Sends the items it receives to the other directions in turn." },
-    "smelter": { "name": "Smelter", "key": 4, "cost": { "copper": 30 }, "hp": 120, "time": 2.0,
-      "input": { "copper": 1, "coal": 1 }, "output": { "ingot": 1 },
-      "desc": "1 copper + 1 coal → 1 alloy." },
-    "turret": { "name": "Turret", "key": 5, "cost": { "copper": 25 }, "hp": 150,
-      "range": 6.0, "reload": 0.3, "damage": 8, "ammo": { "copper": 3 },
-      "desc": "Uses copper as ammo and rapidly fires at the nearest enemy in range." },
-    "cannon": { "name": "Cannon", "key": 6, "cost": { "copper": 20, "ingot": 15 }, "hp": 250,
-      "range": 8.5, "reload": 1.2, "damage": 40, "splash": 1.3, "ammo": { "ingot": 4 },
-      "desc": "Uses alloy as ammo and deals splash damage." },
-    "wall": { "name": "Wall", "key": 7, "cost": { "copper": 15 }, "hp": 400,
-      "desc": "High HP. Use it to block enemies." },
-    "core": { "name": "Core", "size": 3, "hp": 1500, "buildable": false,
-      "desc": "Stores all resources. If it is destroyed, you lose." }
+	"conveyor": { "name": "Conveyor", "key": 1, "cost": { "copper": 1 }, "hp": 30, "speed": 3.0,
+	  "desc": "Moves items in the direction of its arrow. Drag to lay a line." },
+	"drill": { "name": "Drill", "key": 2, "cost": { "copper": 10 }, "hp": 60, "time": 2.8,
+	  "desc": "Place on ore. Produces ore and pushes it into neighboring buildings." },
+	"router": { "name": "Router", "key": 3, "cost": { "copper": 3 }, "hp": 40,
+	  "desc": "Sends the items it receives to the other directions in turn." },
+	"smelter": { "name": "Smelter", "key": 4, "cost": { "copper": 30 }, "hp": 120, "time": 2.0,
+	  "input": { "copper": 1, "coal": 1 }, "output": { "ingot": 1 },
+	  "desc": "1 copper + 1 coal → 1 alloy." },
+	"turret": { "name": "Turret", "key": 5, "cost": { "copper": 25 }, "hp": 150,
+	  "range": 6.0, "reload": 0.3, "damage": 8, "ammo": { "copper": 3 },
+	  "desc": "Uses copper as ammo and rapidly fires at the nearest enemy in range." },
+	"cannon": { "name": "Cannon", "key": 6, "cost": { "copper": 20, "ingot": 15 }, "hp": 250,
+	  "range": 8.5, "reload": 1.2, "damage": 40, "splash": 1.3, "ammo": { "ingot": 4 },
+	  "desc": "Uses alloy as ammo and deals splash damage." },
+	"wall": { "name": "Wall", "key": 7, "cost": { "copper": 15 }, "hp": 400,
+	  "desc": "High HP. Use it to block enemies." },
+	"core": { "name": "Core", "size": 3, "hp": 1500, "buildable": false,
+	  "desc": "Stores all resources. If it is destroyed, you lose." }
   },
   "enemies": {
-    "crawler": { "name": "Crawler", "hp": 38, "speed": 1.6, "dps": 20, "radius": 0.28, "reward": 2, "color": "#ff5a5a" },
-    "brute": { "name": "Brute", "hp": 175, "speed": 0.9, "dps": 60, "radius": 0.4, "reward": 8, "color": "#b768ff" }
+	"crawler": { "name": "Crawler", "hp": 38, "speed": 1.6, "dps": 20, "radius": 0.28, "reward": 2, "color": "#ff5a5a" },
+	"brute": { "name": "Brute", "hp": 175, "speed": 0.9, "dps": 60, "radius": 0.4, "reward": 8, "color": "#b768ff" }
   },
   "rules": {
-    "start_resources": { "copper": 220 },
-    "first_wave_delay": 75.0,
-    "wave_interval": 40.0,
-    "max_wave": 10,
-    "spawn_interval": 0.7,
-    "max_ammo": 30,
-    "hp_growth": 0.12,
-    "ore_layout": {
-      "copper": [[0.56, 0.18], [0.56, 0.82], [0.42, 0.5]],
-      "coal": [[0.7, 0.1], [0.7, 0.9]]
-    },
-    "waves": {
-      "crawler_base": 3, "crawler_per_wave": 2,
-      "brute_start_wave": 4, "brute_per_wave": 1, "final_bonus_brutes": 2
-    }
-  }
+	"start_resources": { "copper": 220 },
+	"first_wave_delay": 75.0,
+	"wave_interval": 40.0,
+	"max_wave": 10,
+	"spawn_interval": 0.7,
+	"max_ammo": 30,
+	"hp_growth": 0.12,
+	"ore_layout": {
+	  "copper": [[0.56, 0.18], [0.56, 0.82], [0.42, 0.5]],
+	  "coal": [[0.7, 0.1], [0.7, 0.9]]
+	},
+	"waves": {
+	  "crawler_base": 3, "crawler_per_wave": 2,
+	  "brute_start_wave": 4, "brute_per_wave": 1, "final_bonus_brutes": 2
+	}
+  },
+  "levels": [
+	{ "id": "level_1", "name": "Level 1", "mode": "defense",
+	  "description": "Hold off the bugs and keep your core alive.",
+	  "buildable": ["conveyor", "drill", "router", "smelter", "turret", "cannon", "wall"] },
+	{ "id": "level_2", "name": "Level 2", "mode": "defense",
+	  "description": "More waves and stronger bugs.",
+	  "buildable": ["conveyor", "drill", "router", "smelter", "turret", "cannon", "wall"],
+	  "wave_list": [
+		{"enemies": {"crawler": 7}, "hp": 1.15},
+		{"enemies": {"crawler": 9}, "hp": 1.29},
+		{"enemies": {"crawler": 11, "brute": 1}, "hp": 1.43},
+		{"enemies": {"crawler": 13, "brute": 2}, "hp": 1.57},
+		{"enemies": {"crawler": 15, "brute": 3}, "hp": 1.71},
+		{"enemies": {"crawler": 17, "brute": 4}, "hp": 1.85},
+		{"enemies": {"crawler": 19, "brute": 5}, "hp": 1.99},
+		{"enemies": {"crawler": 21, "brute": 6}, "hp": 2.13},
+		{"enemies": {"crawler": 23, "brute": 7}, "hp": 2.27},
+		{"enemies": {"crawler": 25, "brute": 8}, "hp": 2.41},
+		{"enemies": {"crawler": 27, "brute": 9}, "hp": 2.55},
+		{"enemies": {"crawler": 29, "brute": 10}, "hp": 2.69},
+		{"enemies": {"crawler": 31, "brute": 11}, "hp": 2.83},
+		{"enemies": {"crawler": 33, "brute": 12}, "hp": 2.97},
+		{"enemies": {"crawler": 35, "brute": 16}, "hp": 3.11}
+	  ] },
+	{ "id": "level_3", "name": "Level 3", "mode": "assault",
+	  "description": "Assault on the enemy base (coming soon).",
+	  "buildable": ["conveyor", "drill", "router", "smelter", "turret", "cannon", "wall"] }
+  ]
 }

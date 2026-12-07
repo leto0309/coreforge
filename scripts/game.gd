@@ -25,6 +25,7 @@ const C_GRID := Color(1, 1, 1, 0.035)
 
 var defs: Dictionary
 var world: World
+var level_index := 0        ## 目前關卡（defs.levels 的索引）
 var font: Font
 var cam: Camera2D
 var hud: Hud
@@ -125,7 +126,7 @@ func _show_fatal(text: String) -> void:
 
 
 func new_game() -> void:
-	world = World.new(defs)
+	world = World.new(defs, World.DEFAULT_W, World.DEFAULT_H, World.DEFAULT_SEED, true, defs.levels[level_index])
 	selected = ""
 	rot = 0
 	accum = 0.0
@@ -143,9 +144,34 @@ func start_game() -> void:
 	paused = false
 
 
+## 重玩目前這一關。
 func restart() -> void:
 	new_game()
 	started = true
+
+
+## 從標題畫面選關：建立該關的地圖、換上該關的建造列並開始。
+func start_level(i: int) -> void:
+	level_index = i
+	new_game()
+	if world.error != "":
+		hud.visible = false
+		_show_fatal(map_error_text(world.error))
+		return
+	message_t = 0.0
+	hud.refresh_level()
+	start_game()
+	hud.update_view()
+
+
+## 回到選關畫面。
+func level_select() -> void:
+	started = false
+	panning = false
+	end_gesture()
+	new_game()
+	message_t = 0.0
+	hud.update_view()
 
 
 # ---------------------------------------------------------------- 迴圈
@@ -445,7 +471,7 @@ func _unhandled_input(event: InputEvent) -> void:
 func _on_key(k: Key, shift: bool) -> void:
 	if k >= KEY_1 and k <= KEY_9:
 		var n := int(k - KEY_0)
-		for type in Defs.buildable_types(defs):
+		for type in Defs.buildable_types(defs, world.level):
 			if int(defs.buildings[type].key) == n:
 				select(type)
 		return

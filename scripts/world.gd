@@ -3,6 +3,11 @@ extends RefCounted
 ## 不依賴任何節點或畫面，可以在 headless 自動測試中直接呼叫 step()。
 ## 座標單位是「格」：格子 (x, y) 的中心點是 Vector2(x + 0.5, y + 0.5)。
 
+const Defs = preload("res://scripts/defs.gd")
+const DEFAULT_W := 48
+const DEFAULT_H := 32
+const DEFAULT_SEED := 20261121
+
 const DIRS: Array[Vector2i] = [Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 0), Vector2i(0, -1)]
 const T_GROUND := 0
 const T_ROCK := 1
@@ -77,7 +82,8 @@ class Enemy:
 
 
 var defs: Dictionary
-var rules: Dictionary
+var rules: Dictionary             ## 這一關實際使用的規則
+var level: Dictionary             ## levels 裡的一項；空字典代表只用 rules
 var w: int
 var h: int
 var terrain: PackedByteArray
@@ -109,9 +115,10 @@ var rng := RandomNumberGenerator.new()
 var error := ""                  ## 產生地圖失敗的原因（空字串代表正常）
 
 
-func _init(p_defs: Dictionary, width: int = 48, height: int = 32, map_seed: int = 20261121, generate: bool = true) -> void:
+func _init(p_defs: Dictionary, width: int = DEFAULT_W, height: int = DEFAULT_H, map_seed: int = DEFAULT_SEED, generate: bool = true, p_level: Dictionary = {}) -> void:
 	defs = p_defs
-	rules = defs.rules
+	level = p_level
+	rules = Defs.level_rules(defs, level)
 	w = maxi(width, MIN_W)
 	h = maxi(height, MIN_H)
 	terrain.resize(w * h)
@@ -290,7 +297,7 @@ func can_afford(cost: Dictionary) -> bool:
 func can_place(type: String, c: Vector2i) -> String:
 	if state != "playing":
 		return "The game is over"
-	if not defs.buildings.has(type) or not defs.buildings[type].get("buildable", true):
+	if not defs.buildings.has(type) or not defs.buildings[type].get("buildable", true) or (level.has("buildable") and not level.buildable.has(type)):
 		return "This cannot be built"
 	if not in_bounds(c):
 		return "Outside the map"
@@ -881,6 +888,12 @@ func start_next_wave() -> void:
 	wave += 1
 	wave_timer = float(rules.wave_interval)
 	var hp_scale := 1.0 + float(rules.hp_growth) * (wave - 1)
+	if rules.has("wave_list"):
+		var entry: Dictionary = rules.wave_list[wave - 1]
+		for type in entry.enemies:
+			for i in int(entry.enemies[type]):
+				spawn_queue.append({"type": type, "hp": float(entry.get("hp", hp_scale))})
+		return
 	var wv: Dictionary = rules.waves
 	var crawlers := int(wv.crawler_base) + wave * int(wv.crawler_per_wave)
 	var brutes := maxi(0, wave - int(wv.brute_start_wave) + 1) * int(wv.brute_per_wave)

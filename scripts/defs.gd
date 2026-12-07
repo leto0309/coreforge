@@ -2,6 +2,9 @@ extends RefCounted
 ## 讀取 data/defs.json：所有建築、物品、敵人與規則都由資料定義（資料驅動）。
 
 const DEFS_PATH := "res://data/defs.json"
+## 關卡可以覆寫的 rules 欄位；沒寫的一律沿用 rules。wave_list 只有關卡有。
+const LEVEL_RULE_KEYS := ["start_resources", "first_wave_delay", "wave_interval", "max_wave", "spawn_interval", "hp_growth", "waves", "ore_layout", "wave_list"]
+const LEVEL_MODES := ["defense", "assault"]   ## assault 的規則尚未實作，目前玩法和 defense 相同
 
 
 ## 讀取失敗（檔案不存在或 JSON 不合法）時回傳空字典，由呼叫端用 validate() 顯示原因。
@@ -75,27 +78,135 @@ static func validate(defs: Dictionary) -> String:
 	var core_size: float = defs.buildings.core.size
 	if core_size != floorf(core_size) or core_size < 1 or core_size > 5:
 		return "buildings.core.size must be an integer from 1 to 5"
-	var err := _need(defs.rules, "rules", {"start_resources": TYPE_DICTIONARY, "first_wave_delay": TYPE_FLOAT, "wave_interval": TYPE_FLOAT, "max_wave": TYPE_FLOAT, "spawn_interval": TYPE_FLOAT, "max_ammo": TYPE_FLOAT, "hp_growth": TYPE_FLOAT, "waves": TYPE_DICTIONARY})
+	var rules_err := _rules(defs, defs.rules, "rules")
+	if rules_err != "":
+		return rules_err
+	return _levels(defs)
+
+
+static func _rules(defs: Dictionary, rules: Dictionary, path: String) -> String:
+	var err := _need(rules, path, {"start_resources": TYPE_DICTIONARY, "first_wave_delay": TYPE_FLOAT, "wave_interval": TYPE_FLOAT, "max_wave": TYPE_FLOAT, "spawn_interval": TYPE_FLOAT, "max_ammo": TYPE_FLOAT, "hp_growth": TYPE_FLOAT, "waves": TYPE_DICTIONARY})
 	if err != "":
 		return err
-	err = _item_counts(defs, defs.rules.start_resources, "rules.start_resources", 0)
+	err = _item_counts(defs, rules.start_resources, "%s.start_resources" % path, 0)
 	if err != "":
 		return err
-	if float(defs.rules.max_wave) < 1 or float(defs.rules.max_wave) != floorf(defs.rules.max_wave):
-		return "rules.max_wave must be a positive integer"
-	if defs.rules.has("ore_layout"):
-		err = _ore_layout(defs.rules.ore_layout)
+	if float(rules.max_wave) < 1 or float(rules.max_wave) != floorf(rules.max_wave):
+		return "%s.max_wave must be a positive integer" % path
+	if rules.has("ore_layout"):
+		err = _ore_layout(rules.ore_layout, "%s.ore_layout" % path)
 		if err != "":
 			return err
-	return _need(defs.rules.waves, "rules.waves", {"crawler_base": TYPE_FLOAT, "crawler_per_wave": TYPE_FLOAT, "brute_start_wave": TYPE_FLOAT, "brute_per_wave": TYPE_FLOAT, "final_bonus_brutes": TYPE_FLOAT})
+	return _need(rules.waves, "%s.waves" % path, {"crawler_base": TYPE_FLOAT, "crawler_per_wave": TYPE_FLOAT, "brute_start_wave": TYPE_FLOAT, "brute_per_wave": TYPE_FLOAT, "final_bonus_brutes": TYPE_FLOAT})
+
+
+## 檢查 levels：非空的清單，每關要有不重複的 id，以及 name、description、mode；
+## 其他欄位選填，打錯的欄位名稱會回報。
+static func _levels(defs: Dictionary) -> String:
+	if not defs.has("levels"):
+		return "Missing the \"levels\" section"
+	var levels = defs.levels
+	if typeof(levels) != TYPE_ARRAY or levels.is_empty():
+		return "levels must be a non-empty list"
+	var ids: Array = []
+	for i in levels.size():
+		var path := "levels[%d]" % i
+		var level = levels[i]
+		var err := _need(level, path, {"id": TYPE_STRING, "name": TYPE_STRING, "description": TYPE_STRING, "mode": TYPE_STRING})
+		if err != "":
+			return err
+		for key in ["id", "name", "description"]:
+			if level[key].strip_edges() == "":
+				return "%s.%s must not be empty" % [path, key]
+		if ids.has(level.id):
+			return "%s.id \"%s\" is already used by another level" % [path, level.id]
+		ids.append(level.id)
+		for key in level:
+			if not (key in ["id", "name", "description", "mode", "buildable"] or key in LEVEL_RULE_KEYS):
+				return "Unknown field %s.%s" % [path, key]
+		if not LEVEL_MODES.has(level.mode):
+			return "%s.mode must be one of: %s" % [path, ", ".join(LEVEL_MODES)]
+		if level.has("buildable"):
+			err = _buildable_list(defs, level.buildable, "%s.buildable" % path)
+			if err != "":
+				return err
+		var merged: Dictionary = defs.rules.duplicate()
+		for key in LEVEL_RULE_KEYS:
+			if level.has(key):
+				merged[key] = level[key]
+		err = _rules(defs, merged, path)
+		if err != "":
+			return err
+		if level.has("wave_list"):
+			if level.has("max_wave") or level.has("waves"):
+				return "%s.wave_list cannot be combined with max_wave or waves" % path
+			err = _wave_list(defs, level.wave_list, "%s.wave_list" % path)
+			if err != "":
+				return err
+	return ""
+
+
+static func _buildable_list(defs: Dictionary, list, path: String) -> String:
+	if typeof(list) != TYPE_ARRAY or list.is_empty():
+		return "%s must be a non-empty list of building types" % path
+	var seen: Array = []
+	for i in list.size():
+		var type = list[i]
+		if typeof(type) != TYPE_STRING or not defs.buildings.has(type):
+			return "%s[%d] refers to an unknown building \"%s\"" % [path, i, str(type)]
+		if not defs.buildings[type].get("buildable", true):
+			return "%s[%d]: \"%s\" cannot be built by the player" % [path, i, type]
+		if seen.has(type):
+			return "%s lists \"%s\" twice" % [path, type]
+		seen.append(type)
+	return ""
+
+
+## wave_list：每一項是一波 {"enemies": {類型: 數量}, "hp": 血量倍率（選填）}。
+static func _wave_list(defs: Dictionary, list, path: String) -> String:
+	if typeof(list) != TYPE_ARRAY or list.is_empty():
+		return "%s must be a non-empty list of waves" % path
+	for i in list.size():
+		var wave_path := "%s[%d]" % [path, i]
+		var entry = list[i]
+		var err := _need(entry, wave_path, {"enemies": TYPE_DICTIONARY})
+		if err != "":
+			return err
+		for key in entry:
+			if not key in ["enemies", "hp"]:
+				return "Unknown field %s.%s" % [wave_path, key]
+		if entry.enemies.is_empty():
+			return "%s.enemies must list at least one enemy" % wave_path
+		for type in entry.enemies:
+			if not defs.enemies.has(type):
+				return "%s.enemies refers to an unknown enemy \"%s\"" % [wave_path, type]
+			var n = entry.enemies[type]
+			if typeof(n) != TYPE_FLOAT or n != floorf(n) or n < 1:
+				return "%s.enemies.%s must be an integer >= 1" % [wave_path, type]
+		if entry.has("hp") and (typeof(entry.hp) != TYPE_FLOAT or entry.hp <= 0.0):
+			return "%s.hp must be a number greater than 0" % wave_path
+	return ""
+
+
+## 這一關實際使用的規則。關卡沒有覆寫任何欄位時直接回傳 defs.rules（和沒有關卡時完全相同）。
+static func level_rules(defs: Dictionary, level: Dictionary) -> Dictionary:
+	var overrides: Array = LEVEL_RULE_KEYS.filter(func(key): return level.has(key))
+	if overrides.is_empty():
+		return defs.rules
+	var result: Dictionary = defs.rules.duplicate()
+	for key in overrides:
+		result[key] = level[key]
+	if result.has("wave_list"):
+		result["max_wave"] = float(result.wave_list.size())
+	return result
 
 
 ## 檢查 rules.ore_layout：copper 和 coal 各是一串 [x, y]，數值是 0..1 的地圖比例，至少一個。
-static func _ore_layout(layout) -> String:
+static func _ore_layout(layout, base: String) -> String:
 	if typeof(layout) != TYPE_DICTIONARY:
-		return "rules.ore_layout must be an object"
+		return "%s must be an object" % base
 	for ore in ["copper", "coal"]:
-		var path := "rules.ore_layout.%s" % ore
+		var path := "%s.%s" % [base, ore]
 		var list = layout.get(ore)
 		if typeof(list) != TYPE_ARRAY or list.is_empty():
 			return "%s must be a non-empty list of [x, y] positions" % path
@@ -136,11 +247,11 @@ static func _need(obj, path: String, fields: Dictionary) -> String:
 	return ""
 
 
-## 依數字鍵排序、可由玩家建造的建築清單。
-static func buildable_types(defs: Dictionary) -> Array:
+## 依數字鍵排序、可由玩家建造的建築清單；關卡有 buildable 時只留清單裡的。
+static func buildable_types(defs: Dictionary, level: Dictionary = {}) -> Array:
 	var result: Array = []
 	for type in defs.buildings:
-		if defs.buildings[type].get("buildable", true):
+		if defs.buildings[type].get("buildable", true) and (not level.has("buildable") or level.buildable.has(type)):
 			result.append(type)
 	result.sort_custom(func(a, b): return defs.buildings[a].key < defs.buildings[b].key)
 	return result

@@ -3,6 +3,7 @@ extends SceneTree
 ## 用法：godot --headless --path . -s res://tests/test_input.gd
 
 const World = preload("res://scripts/world.gd")
+const Defs = preload("res://scripts/defs.gd")
 const L := MOUSE_BUTTON_MASK_LEFT
 const R := MOUSE_BUTTON_MASK_RIGHT
 
@@ -53,6 +54,13 @@ func _run_all() -> void:
 		"test_wheel_zooms_otherwise",
 		"test_wheel_rotation_debounce",
 		"test_r_key_still_rotates",
+		"test_level_loading_and_rules_fallback",
+		"test_level_1_is_unchanged",
+		"test_per_level_waves",
+		"test_level_buildable_lists",
+		"test_level_validation",
+		"test_choose_each_level_from_title",
+		"test_restart_and_level_select",
 	]
 	for t in tests:
 		_fresh_world()
@@ -475,3 +483,162 @@ func test_r_key_still_rotates() -> void:
 	game._on_key(KEY_R, true)
 	game._on_key(KEY_R, true)
 	check(game.rot == 3, "Shift+R 逆時針")
+
+
+# ---------------------------------------------------------------- 關卡
+
+func _level_world(level: Dictionary) -> World:
+	return World.new(game.defs, World.DEFAULT_W, World.DEFAULT_H, World.DEFAULT_SEED, true, level)
+
+
+## 依序開出每一波，回傳各波的出生佇列。
+func _all_waves(wd: World) -> Array:
+	var result: Array = []
+	while wd.wave < wd.max_wave:
+		wd.spawn_queue.clear()
+		wd.start_next_wave()
+		result.append(wd.spawn_queue.duplicate(true))
+	return result
+
+
+func _wave_hp(queue: Array) -> float:
+	var total := 0.0
+	for s in queue:
+		total += float(game.defs.enemies[s.type].hp) * float(s.hp)
+	return total
+
+
+func test_level_loading_and_rules_fallback() -> void:
+	var rules: Dictionary = game.defs.rules
+	check(game.defs.levels.size() == 3, "載入三個關卡 (%d)" % game.defs.levels.size())
+	check(Defs.level_rules(game.defs, {}) == rules, "沒有關卡資料時使用 rules")
+	var delay: float = rules.first_wave_delay
+	var r: Dictionary = Defs.level_rules(game.defs, {"name": "T", "first_wave_delay": delay + 5.0})
+	check(r.first_wave_delay == delay + 5.0, "關卡覆寫的欄位生效")
+	check(r.wave_interval == rules.wave_interval and r.max_wave == rules.max_wave, "沒覆寫的欄位沿用 rules")
+	check(rules.first_wave_delay == delay, "覆寫不會改到 rules 本身")
+
+
+func test_level_1_is_unchanged() -> void:
+	var old := World.new(game.defs)
+	var one := _level_world(game.defs.levels[0])
+	check(one.terrain == old.terrain and one.spawns == old.spawns, "地圖相同")
+	check(one.resources == old.resources, "起始資源相同")
+	check(one.wave_timer == old.wave_timer and one.max_wave == old.max_wave, "波次時間與總波數相同")
+	check(_all_waves(one) == _all_waves(old), "每一波的敵人相同")
+
+
+func test_per_level_waves() -> void:
+	var custom := _level_world({"name": "T", "wave_list": [
+		{"enemies": {"crawler": 2.0}},
+		{"enemies": {"brute": 1.0, "crawler": 1.0}, "hp": 3.0},
+	]})
+	check(custom.max_wave == 2, "總波數 = wave_list 長度")
+	var waves := _all_waves(custom)
+	check(waves[0].size() == 2 and waves[0][0].type == "crawler" and waves[0][0].hp == 1.0, "第一波照清單 %s" % [waves[0]])
+	check(waves[1].size() == 2 and waves[1][0].type == "brute" and waves[1][0].hp == 3.0, "第二波照清單與血量倍率 %s" % [waves[1]])
+	var level2: Dictionary = game.defs.levels[1]
+	check(level2.has("wave_list") and level2.get("mode", "defense") == "defense", "第 2 關有自己的波次表、防守規則")
+	var one := _all_waves(_level_world(game.defs.levels[0]))
+	var two := _all_waves(_level_world(level2))
+	check(two.size() == 15 and two.size() > one.size(), "第 2 關 15 波 (%d vs %d)" % [two.size(), one.size()])
+	for i in mini(one.size(), two.size()):
+		check(_wave_hp(two[i]) > _wave_hp(one[i]), "第 2 關第 %d 波較強 (%.0f vs %.0f)" % [i + 1, _wave_hp(two[i]), _wave_hp(one[i])])
+	var win := _level_world(level2)
+	win.wave = win.max_wave
+	win.step()
+	check(win.state == "won", "撐過所有波次獲勝")
+	var lose := _level_world(level2)
+	lose.damage_building(lose.core, 1.0e9)
+	check(lose.state == "lost", "核心被毀落敗")
+
+
+func test_level_buildable_lists() -> void:
+	var only := _level_world({"name": "T", "buildable": ["wall"]})
+	check(only.can_place("conveyor", only.core.pos - Vector2i(1, 0)) == "This cannot be built", "清單外的建築不能蓋")
+	check(only.can_place("wall", only.core.pos - Vector2i(1, 0)) != "This cannot be built", "清單內的建築可以蓋")
+	for i in game.defs.levels.size():
+		game.start_level(i)
+		var allowed: Array = Defs.buildable_types(game.defs, game.defs.levels[i])
+		var expected: Array = allowed.duplicate()
+		expected.append("demolish")
+		check(game.hud.tool_buttons.keys() == expected, "第 %d 關建造列 %s" % [i + 1, game.hud.tool_buttons.keys()])
+		for type in Defs.buildable_types(game.defs):
+			game.cancel()
+			game._on_key(KEY_0 + int(game.defs.buildings[type].key), false)
+			check((game.selected == type) == allowed.has(type), "第 %d 關數字鍵：%s" % [i + 1, type])
+
+
+## 只有一個關卡的資料：必填欄位先給好，再套上 fields。
+func _bad_level(fields) -> String:
+	var level = fields
+	if typeof(fields) == TYPE_DICTIONARY:
+		level = {"id": "t", "name": "T", "description": "D", "mode": "defense"}
+		level.merge(fields, true)
+	var bad: Dictionary = game.defs.duplicate(true)
+	bad.levels = [level]
+	return Defs.validate(bad)
+
+
+func test_level_validation() -> void:
+	check(Defs.validate(game.defs) == "", "正式資料通過檢查：%s" % Defs.validate(game.defs))
+	var missing: Dictionary = game.defs.duplicate(true)
+	missing.erase("levels")
+	check(Defs.validate(missing) == "Missing the \"levels\" section", "缺少 levels")
+	missing.levels = []
+	check(Defs.validate(missing) == "levels must be a non-empty list", "levels 是空的")
+	var cases := [
+		[5.0, "levels[0] must be an object"],
+		[{"id": ""}, "levels[0].id must not be empty"],
+		[{"mode": "attack"}, "levels[0].mode must be one of"],
+		[{"name": "T", "wavelist": []}, "Unknown field levels[0].wavelist"],
+		[{"name": "T", "mode": 1.0}, "levels[0].mode"],
+		[{"name": "T", "buildable": []}, "levels[0].buildable"],
+		[{"name": "T", "buildable": ["laser"]}, "unknown building"],
+		[{"name": "T", "buildable": ["core"]}, "cannot be built"],
+		[{"name": "T", "first_wave_delay": "soon"}, "levels[0].first_wave_delay"],
+		[{"name": "T", "wave_list": []}, "levels[0].wave_list"],
+		[{"name": "T", "wave_list": [{}]}, "levels[0].wave_list[0].enemies"],
+		[{"name": "T", "wave_list": [{"enemies": {"dragon": 1.0}}]}, "unknown enemy"],
+		[{"name": "T", "wave_list": [{"enemies": {"crawler": 0.0}}]}, "integer >= 1"],
+		[{"name": "T", "wave_list": [{"enemies": {"crawler": 1.0}, "hp": 0.0}]}, "wave_list[0].hp"],
+		[{"name": "T", "max_wave": 2.0, "wave_list": [{"enemies": {"crawler": 1.0}}]}, "cannot be combined"],
+	]
+	for c in cases:
+		var message := _bad_level(c[0])
+		check(message.contains(c[1]), "預期「%s」，得到「%s」" % [c[1], message])
+	check(_bad_level({"mode": "assault"}) == "", "assault 是合法的 mode")
+	for key in ["id", "name", "description", "mode"]:
+		var broken: Dictionary = game.defs.duplicate(true)
+		broken.levels[0].erase(key)
+		check(Defs.validate(broken) == "Missing field levels[0].%s" % key, "缺少 %s" % key)
+	var twice: Dictionary = game.defs.duplicate(true)
+	twice.levels[1].id = twice.levels[0].id
+	check(Defs.validate(twice).contains("already used"), "id 不可重複")
+
+
+func test_choose_each_level_from_title() -> void:
+	game.level_select()
+	check(game.hud.title_layer.visible and game.hud.level_buttons.size() == 3, "標題畫面列出三關")
+	for i in 3:
+		game.level_select()
+		var info: Dictionary = game.defs.levels[i]
+		check(game.hud.level_buttons[i].text == "%s\n%s" % [info.name, info.description], "按鈕顯示名稱與描述 %s" % game.hud.level_buttons[i].text)
+		game.hud.level_buttons[i].pressed.emit()
+		check(game.started and game.level_index == i, "選第 %d 關後開始" % (i + 1))
+		check(not game.hud.title_layer.visible, "標題畫面關閉")
+		check(game.world.level == game.defs.levels[i], "世界使用該關資料")
+
+
+func test_restart_and_level_select() -> void:
+	game.start_level(1)
+	game.world.damage_building(game.world.core, 1.0e9)
+	game.hud.update_view()
+	check(game.hud.end_layer.visible, "落敗後顯示結束畫面")
+	game.hud.btn_restart.pressed.emit()
+	check(game.level_index == 1 and game.world.level == game.defs.levels[1], "重玩同一關")
+	check(game.started and game.world.state == "playing" and not game.hud.end_layer.visible, "重新開始")
+	game.world.damage_building(game.world.core, 1.0e9)
+	game.hud.update_view()
+	game.hud.btn_levels.pressed.emit()
+	check(not game.started and game.hud.title_layer.visible and not game.hud.end_layer.visible, "回到選關畫面")

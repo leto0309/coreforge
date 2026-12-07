@@ -11,6 +11,11 @@ var btn_pause: Button
 var btn_speed: Button
 var btn_wave: Button
 var tool_buttons: Dictionary = {}
+var tool_row: HBoxContainer
+var help_label: Label
+var level_buttons: Array[Button] = []
+var btn_restart: Button
+var btn_levels: Button
 var info_label: Label
 var help_panel: PanelContainer
 var title_layer: Control
@@ -96,10 +101,19 @@ func _build_bottom() -> void:
 	var panel := PanelContainer.new()
 	panel.add_theme_stylebox_override("panel", _panel_style())
 	col.add_child(panel)
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 6)
-	panel.add_child(row)
-	var types := Defs.buildable_types(game.defs)
+	tool_row = HBoxContainer.new()
+	tool_row.add_theme_constant_override("separation", 6)
+	panel.add_child(tool_row)
+	_fill_tools()
+
+
+## 建造列只放目前關卡可以蓋的建築。
+func _fill_tools() -> void:
+	for child in tool_row.get_children():
+		tool_row.remove_child(child)
+		child.queue_free()
+	tool_buttons.clear()
+	var types := Defs.buildable_types(game.defs, game.world.level)
 	types.append("demolish")
 	for type in types:
 		var label := "[X] Demolish\nFull refund"
@@ -110,7 +124,7 @@ func _build_bottom() -> void:
 		b.toggle_mode = true
 		b.custom_minimum_size = Vector2(92, 52)
 		b.add_theme_font_size_override("font_size", 14)
-		row.add_child(b)
+		tool_row.add_child(b)
 		tool_buttons[type] = b
 
 
@@ -123,14 +137,23 @@ func _build_help() -> void:
 	help_panel.offset_right = -8
 	help_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(help_panel)
-	var l := Label.new()
-	l.add_theme_font_size_override("font_size", 14)
-	l.text = "\n".join([
+	help_label = Label.new()
+	help_label.add_theme_font_size_override("font_size", 14)
+	help_label.text = _help_text()
+	help_panel.add_child(help_label)
+
+
+func _help_text() -> String:
+	var types := Defs.buildable_types(game.defs, game.world.level)
+	var keys := "1–7"
+	if types.size() < Defs.buildable_types(game.defs).size():
+		keys = ", ".join(types.map(func(t): return str(int(game.defs.buildings[t].key))))
+	return "\n".join([
 		"Controls",
 		"WASD / arrows / middle drag: move camera",
 		"Mouse wheel: zoom (rotates a selected conveyor)",
 		"Ctrl + wheel: always zoom",
-		"1–7: select building   R: rotate",
+		"%s: select building   R: rotate" % keys,
 		"Left click: place (drag for conveyors and walls)",
 		"Right click: cancel / demolish",
 		"X: demolish tool   Q: cancel",
@@ -140,9 +163,14 @@ func _build_help() -> void:
 		"",
 		"Goal: drills mine ore → conveyors carry it to the core",
 		"Turrets need ammo delivered by conveyor",
-		"Survive %d waves to win" % int(game.defs.rules.max_wave),
+		"Survive %d waves to win" % game.world.max_wave,
 	])
-	help_panel.add_child(l)
+
+
+## 換關卡後更新建造列與說明。
+func refresh_level() -> void:
+	_fill_tools()
+	help_label.text = _help_text()
 
 
 func _overlay() -> Control:
@@ -170,15 +198,18 @@ func _build_title() -> void:
 	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	col.add_child(t)
 	var sub := Label.new()
-	var rules: Dictionary = game.defs.rules
-	sub.text = "Mine ore, lay conveyors and build turrets to protect your core through %d waves of bugs.\nThe first wave arrives in %d seconds. Get copper flowing into the core!" % [int(rules.max_wave), int(rules.first_wave_delay)]
+	sub.text = "Mine ore, lay conveyors and build turrets to protect your core from waves of bugs.\nChoose a level. Get copper flowing into the core!"
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	col.add_child(sub)
-	var start := _button("Start Game", func(): game.start_game())
-	start.custom_minimum_size = Vector2(220, 52)
-	start.add_theme_font_size_override("font_size", 22)
-	start.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	col.add_child(start)
+	var levels: Array = game.defs.levels
+	for i in levels.size():
+		var text := "%s\n%s" % [levels[i].name, levels[i].description]
+		var b := _button(text, func(): game.start_level(i))
+		b.custom_minimum_size = Vector2(360, 58)
+		b.add_theme_font_size_override("font_size", 18)
+		b.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		col.add_child(b)
+		level_buttons.append(b)
 
 
 func _build_end() -> void:
@@ -197,12 +228,16 @@ func _build_end() -> void:
 	end_stats = Label.new()
 	end_stats.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	col.add_child(end_stats)
-	var again := _button("Restart", func():
+	btn_restart = _button("Restart", func():
 		end_layer.visible = false
 		game.restart())
-	again.custom_minimum_size = Vector2(200, 48)
-	again.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	col.add_child(again)
+	btn_levels = _button("Level select", func():
+		end_layer.visible = false
+		game.level_select())
+	for b in [btn_restart, btn_levels]:
+		b.custom_minimum_size = Vector2(200, 48)
+		b.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		col.add_child(b)
 
 
 func toggle_help() -> void:
