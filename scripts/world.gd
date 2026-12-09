@@ -35,6 +35,9 @@ const INF := 1.0e9
 const TIME_EPS := 1.0e-6          ## 計時器歸零的容許誤差（0.7 秒 = 21 個 tick，浮點相減會留下極小餘數）
 const ENEMY_BULLET_SPEED := 9.0   ## 敵人子彈飛行速度（格/秒）
 const ENEMY_DEFAULT_RANGE := 2.0  ## 敵人攻擊射程（格），defs 可用 range 覆寫
+## 射程下限：站在擋路建築旁邊那一格（含出生偏移 ±0.22）就一定打得到它，核心最大 5×5 也一樣，
+## 所以敵人不必另外找射擊位置，也不會卡在打不到的地方。
+const ENEMY_MIN_RANGE := 1.5
 const ENEMY_DEFAULT_RELOAD := 0.8 ## 敵人射擊間隔（秒），defs 可用 reload 覆寫
 const MIN_W := 16                 ## 地圖最小尺寸（小於此值會自動放大）
 const MIN_H := 8
@@ -1141,7 +1144,7 @@ func spawn_enemy(type: String, pos: Vector2, hp_scale: float = 1.0) -> Enemy:
 	e.dps = float(d.dps)
 	e.radius = float(d.radius)
 	e.reward = int(d.reward)
-	e.attack_range = float(d.get("range", ENEMY_DEFAULT_RANGE)+rng.randf_range(-0.5,0.5))
+	e.attack_range = maxf(ENEMY_MIN_RANGE, float(d.get("range", ENEMY_DEFAULT_RANGE)) + rng.randf_range(-0.5, 0.5))
 	e.reload = maxf(float(d.get("reload", ENEMY_DEFAULT_RELOAD)), TICK)
 	e.shot_damage = float(d.get("damage", e.dps * e.reload))
 	e.offset = Vector2(rng.randf_range(-0.22, 0.22), rng.randf_range(-0.22, 0.22))
@@ -1174,13 +1177,9 @@ func _walk_field(e: Enemy, cell: Vector2i, field: PackedFloat64Array, dt: float)
 		return false
 	var blocker := building_at(next)
 	if blocker != null:
-		var reach := e.attack_range + float(blocker.size) * 0.5   # 和 _enemy_shoot 同一個射程判斷
-		var home := Vector2(cell) + Vector2(0.5, 0.5) + e.offset
-		if home.distance_to(blocker.center()) <= reach:
-			_move_toward(e, home, dt)   # 平常：站在自己的格子裡開火
-		elif e.pos.distance_to(blocker.center()) > reach:
-			_move_toward(e, _attack_spot(e, blocker, reach), dt)   # 射程太短：走到打得到的位置
-		_enemy_shoot(e, blocker)   # 射程內但回格子中心會出射程：原地開火，不來回走
+		# 站在自己的格子裡打它（射程下限 ENEMY_MIN_RANGE 保證打得到）
+		_move_toward(e, Vector2(cell) + Vector2(0.5, 0.5) + e.offset, dt)
+		_enemy_shoot(e, blocker)
 		return true
 	if e.cooldown <= TIME_EPS:   # 冷卻中不會開火，不必搜尋
 		var passing := nearest_building(e.pos, e.attack_range)
@@ -1188,20 +1187,6 @@ func _walk_field(e: Enemy, cell: Vector2i, field: PackedFloat64Array, dt: float)
 			_enemy_shoot(e, passing)
 	_move_toward(e, Vector2(next) + Vector2(0.5, 0.5) + e.offset, dt)
 	return true
-
-
-## 建築外、離建築中心不超過 reach 的位置（射程很短的敵人打擋路建築時站這裡）：
-## 從敵人那一側的邊往中間收，避開大建築的角落（角落離中心比 reach 遠）。
-func _attack_spot(e: Enemy, b: Building, reach: float) -> Vector2:
-	var c := b.center()
-	var half := float(b.size) * 0.5
-	var margin := 0.05   # 留在建築外一點
-	var r := maxf(reach - margin * 2.0, 0.0)
-	var band := sqrt(maxf(r * r - half * half, 0.0))   # 邊上離中線多遠還打得到
-	var d := e.pos - c
-	if absf(d.x) >= absf(d.y):
-		return Vector2(c.x + signf(d.x) * (half + margin), c.y + clampf(d.y, -band, band))
-	return Vector2(c.x + clampf(d.x, -band, band), c.y + signf(d.y) * (half + margin))
 
 
 ## 敵人還有路線點時朝下一個點走，規則和第一關相同（_walk_field）。
