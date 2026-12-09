@@ -75,6 +75,7 @@ class Building:
 	var boost := 0.0                   ## 耗水建築：加速標記剩餘秒數
 	var water := 0.0                   ## 水管內的水量，或耗水建築水槽裡的水量
 	var lanes: Array = [[], [], [], []] ## 交叉器：每個出口方向（DIRS 索引）一條通道，元素 {item, tick}（進入的 tick）
+	var lane_sent := [-1, -1, -1, -1]   ## 交叉器：每條通道上一次送出物品的 tick（那個空位下一步才能用）
 
 	func center() -> Vector2:
 		return Vector2(pos) + Vector2(size, size) * 0.5
@@ -671,7 +672,11 @@ func offer(b: Building, item: String, from_cell: Vector2i) -> bool:
 		"junction":
 			# 從哪邊進來就往對面直走：通道 = 物品前進的方向；每條通道有自己的容量
 			var lane := DIRS.find(b.pos - from_cell)
-			if lane < 0 or b.lanes[lane].size() >= int(defs.buildings.junction.capacity):
+			if lane < 0:
+				return false
+			# 這一步才送出去的空位不算（下一步才能用），所以串接的交叉器不管誰先更新，結果都一樣
+			var used: int = b.lanes[lane].size() + (1 if b.lane_sent[lane] == tick_no else 0)
+			if used >= int(defs.buildings.junction.capacity):
 				return false
 			b.lanes[lane].append({"item": item, "tick": tick_no})
 			return true
@@ -726,6 +731,7 @@ func _update_junction(b: Building) -> void:
 		var nb := building_at(b.pos + DIRS[lane])
 		if nb != null and nb != b and offer(nb, queue[0].item, b.pos):
 			queue.pop_front()
+			b.lane_sent[lane] = tick_no
 
 
 ## 把 b.out 最前面的物品輪流送給相鄰建築（每個 tick 最多送一個）。

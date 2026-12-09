@@ -1035,8 +1035,11 @@ func _draw_junction(b: World.Building, r: Rect2, c: Vector2) -> void:
 	var wait := float(world.junction_ticks())
 	for lane in 4:
 		var d := Vector2(World.DIRS[lane])
-		for it in b.lanes[lane]:
-			var p := clampf((world.tick_no - int(it.tick)) / wait, 0.0, 1.0)
+		var queue: Array = b.lanes[lane]
+		# 從隊尾畫到隊首（隊首蓋在最上面）；排隊的物品依順序往後錯開，不會疊在出口同一點
+		for i in range(queue.size() - 1, -1, -1):
+			var it: Dictionary = queue[i]
+			var p := minf(clampf((world.tick_no - int(it.tick)) / wait, 0.0, 1.0), 1.0 - 0.3 * i)
 			_draw_item(c + d * TS * (p - 0.5), it.item, 12.0)
 
 

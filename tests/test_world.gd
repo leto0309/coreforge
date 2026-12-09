@@ -22,6 +22,8 @@ func _initialize() -> void:
 		"test_junction_chain",
 		"test_junction_build_order",
 		"test_junction_validation",
+		"test_junction_chain_mirror",
+		"test_junction_direct_feeds",
 		"test_spawn_interval_not_rounded",
 		"test_no_build_on_enemies",
 		"test_drill_conveyor_to_core",
@@ -1361,12 +1363,11 @@ func test_junction_delay_and_capacity() -> void:
 	var wait := wd.junction_ticks()
 	check(wait == maxi(1, ceili(float(defs.buildings.junction.time) / World.TICK - 1.0e-6)), "延遲 %d 步" % wait)
 	check(wd.offer(j, "copper", Vector2i(7, 3)), "從西邊收進來")
-	var steps := 0
-	while j.lanes[0].size() > 0 and steps < 100:
+	for i in wait - 1:
 		wd.step()
-		steps += 1
-	check(steps == wait, "第 %d 步才送到東邊 (%d)" % [wait, steps])
-	check(wd.building_at(Vector2i(9, 3)).items.size() == 1, "東邊的輸送帶收到了")
+	check(j.lanes[0].size() == 1, "第 %d 步還在交叉器裡" % (wait - 1))
+	wd.step()
+	check(j.lanes[0].is_empty() and wd.building_at(Vector2i(9, 3)).items.size() == 1, "第 %d 步送到東邊的輸送帶" % wait)
 
 
 ## 兩個交叉器排在一起：物品直直穿過兩個。
@@ -1379,7 +1380,7 @@ func test_junction_chain() -> void:
 	wd.place("conveyor", Vector2i(9, 3), 0)
 	wd.place("conveyor", Vector2i(10, 3), 0)
 	var src := wd.building_at(Vector2i(6, 3))
-	for i in 90:
+	for i in 3 * 2 * wd.junction_ticks() + 90:   # 夠送 3 個以上穿過兩個交叉器（依資料的延遲計算）
 		if src.items.is_empty():
 			src.items.append({"item": "coal", "p": 1.0})
 		wd.step()
@@ -1419,3 +1420,58 @@ func test_junction_validation() -> void:
 		if level.has("buildable"):
 			level.buildable.erase("junction")
 	check(Defs.validate(old) == "", "沒有交叉器的舊資料照樣通過：%s" % Defs.validate(old))
+
+
+## 兩個塞滿的交叉器串在一起，出口一打開：往東和往西（鏡像）每一步的存量都一樣（不依更新順序）。
+func _full_chain(east: bool) -> World:
+	var wd := blank_world()
+	wd.resources.copper = 1000
+	var a := Vector2i(7, 3) if east else Vector2i(9, 3)   # 上游
+	var b := Vector2i(8, 3)                                 # 下游
+	wd.place("junction", a)
+	wd.place("junction", b)
+	var lane := 0 if east else 2
+	var cap := int(defs.buildings.junction.capacity)
+	for j in [wd.building_at(a), wd.building_at(b)]:
+		for i in cap:
+			j.lanes[lane].append({"item": "copper", "tick": -100})
+	return wd
+
+
+func test_junction_chain_mirror() -> void:
+	var east := _full_chain(true)
+	var west := _full_chain(false)
+	east.place("conveyor", Vector2i(9, 3), 0)    # 打開出口
+	west.place("conveyor", Vector2i(7, 3), 2)
+	var same := true
+	var log: Array = []
+	for i in 20:
+		east.step()
+		west.step()
+		var e := [east.building_at(Vector2i(7, 3)).lanes[0].size(), east.building_at(Vector2i(8, 3)).lanes[0].size()]
+		var w := [west.building_at(Vector2i(9, 3)).lanes[2].size(), west.building_at(Vector2i(8, 3)).lanes[2].size()]
+		if e != w and same:
+			same = false
+			log = [i + 1, e, w]
+	check(same, "往東、往西每一步的上下游存量都一樣 %s" % [log])
+
+
+## 鑽頭和分流器直接貼著交叉器交貨：都直直穿過去。
+func test_junction_direct_feeds() -> void:
+	var wd := blank_world()
+	wd.resources.copper = 1000
+	wd.set_terrain(Vector2i(7, 3), World.T_COPPER)
+	wd.place("drill", Vector2i(7, 3))          # 鑽頭在交叉器西邊
+	wd.place("junction", Vector2i(8, 3))
+	wd.place("conveyor", Vector2i(9, 3), 0)    # 東邊出口
+	wd.place("router", Vector2i(8, 4))         # 分流器在交叉器南邊
+	wd.place("conveyor", Vector2i(8, 2), 3)    # 北邊出口
+	var router := wd.building_at(Vector2i(8, 4))
+	for i in 300:
+		if router.out.is_empty():
+			wd.offer(router, "coal", Vector2i(8, 5))   # 從南邊餵煤給分流器
+		wd.step()
+	var east := wd.building_at(Vector2i(9, 3)).items
+	var north := wd.building_at(Vector2i(8, 2)).items
+	check(not east.is_empty() and east.all(func(it): return it.item == "copper"), "鑽頭的銅穿過交叉器到東邊 (%d)" % east.size())
+	check(not north.is_empty() and north.all(func(it): return it.item == "coal"), "分流器的煤穿過交叉器到北邊 (%d)" % north.size())

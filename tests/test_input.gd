@@ -1041,10 +1041,12 @@ func test_drag_into_junction() -> void:
 	var w = game.world
 	w.place("junction", Vector2i(8, 2))
 	game.select("conveyor")
-	game.press_left(Vector2i(8, 6))
-	game.pointer_moved(Vector2i(8, 2), L)   # 往北拖進交叉器
+	game.press_left(Vector2i(4, 3))
+	game.pointer_moved(Vector2i(8, 3), L)   # 先往東鋪到交叉器南邊
+	check(w.building_at(Vector2i(8, 3)).rot == 0, "還沒轉彎時朝東")
+	game.pointer_moved(Vector2i(8, 2), L)   # 再往北拖進交叉器
 	var last = w.building_at(Vector2i(8, 3))
-	check(last != null and last.type == "conveyor" and last.rot == 3, "最後一段朝北接進交叉器 (%s)" % [last.rot if last != null else -1])
+	check(last != null and last.type == "conveyor" and last.rot == 3, "最後一段從朝東轉成朝北，接進交叉器 (%s)" % [last.rot if last != null else -1])
 	check(not game.placing, "接上交叉器後手勢結束")
 	check(w.building_at(Vector2i(8, 2)).type == "junction", "交叉器沒被蓋掉")
 	game.cancel()
