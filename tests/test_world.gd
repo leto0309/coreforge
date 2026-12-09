@@ -974,8 +974,11 @@ func test_no_build_on_enemies() -> void:
 	e.pos = Vector2(5.9, 5.5)   # 半徑 0.28：蓋到右邊那格
 	check(wd.can_place("wall", Vector2i(6, 5)) == "Enemies are in the way", "身體蓋到的格子也不能蓋")
 	check(wd.can_place("wall", Vector2i(6, 6)) == "", "斜對角沒蓋到")
-	e.pos = Vector2(6.0 - e.radius, 5.5)   # 剛好碰到格線
-	check(wd.can_place("wall", Vector2i(6, 5)) == "", "只碰到格線不算")
+	for edge in [6, 12]:   # 剛好碰到格線不算（兩條不同格線，浮點誤差方向不同）
+		e.pos = Vector2(edge - e.radius, 5.5)
+		check(wd.can_place("wall", Vector2i(edge, 5)) == "", "只碰到格線 x = %d 不算" % edge)
+		e.pos = Vector2(edge - e.radius + 0.001, 5.5)
+		check(wd.can_place("wall", Vector2i(edge, 5)) == "Enemies are in the way", "蓋到 0.001 格就擋（x = %d）" % edge)
 	e.pos = Vector2(9.5, 9.5)   # 走開了
 	check(wd.can_place("wall", Vector2i(5, 5)) == "" and wd.place("wall", Vector2i(5, 5)), "敵人走開後可以蓋")
 	e.pos = Vector2(3.5, 3.5)

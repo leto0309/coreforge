@@ -887,4 +887,30 @@ func test_drag_skips_enemies() -> void:
 	game.pointer_moved(Vector2i(4, 9), L)
 	check(w.building_at(Vector2i(3, 9)) != null and w.building_at(Vector2i(4, 9)) != null, "拖出去之後照常放")
 	game.pointer_moved(Vector2i(4, 9), 0)
+	# 轉彎後第一格有敵人：前一段轉向缺口，缺口後繼續往下鋪（輸送帶、水管都一樣）
+	for tool in ["conveyor", "pipe"]:
+		var x0 := 10 if tool == "conveyor" else 12
+		e.pos = Vector2(x0 + 1.5, 2.5)
+		game.select(tool)
+		game.press_left(Vector2i(x0, 1))
+		game.pointer_moved(Vector2i(x0 + 1, 1), L)
+		game.pointer_moved(Vector2i(x0 + 1, 4), L)
+		var corner = w.building_at(Vector2i(x0 + 1, 1))
+		var after = w.building_at(Vector2i(x0 + 1, 3))
+		check(corner != null and corner.rot == 1, "%s：轉角那段朝向缺口（往下）%s" % [tool, corner.rot if corner != null else -1])
+		check(w.building_at(Vector2i(x0 + 1, 2)) == null, "%s：敵人那格留空" % tool)
+		check(after != null and after.rot == 1 and w.building_at(Vector2i(x0 + 1, 4)) != null, "%s：缺口後繼續往下鋪" % tool)
+		game.pointer_moved(Vector2i(x0 + 1, 4), 0)
+	# 敵人身體蓋到岩石：拖到岩石照舊停下，不會越過去；按在岩石上也不會開始拖
+	w.set_terrain(Vector2i(3, 11), World.T_ROCK)
+	e.pos = Vector2(3.5, 10.9)   # 站在 (3, 10)，身體蓋到下面的岩石 (3, 11)
+	game.select("wall")
+	var copper: int = w.resources.copper
+	game.press_left(Vector2i(1, 11))
+	game.pointer_moved(Vector2i(6, 11), L)
+	check(w.building_at(Vector2i(2, 11)) != null and w.building_at(Vector2i(4, 11)) == null and w.building_at(Vector2i(5, 11)) == null, "牆拖到岩石就停，不越過去")
+	check(w.resources.copper == copper - 2 * int(game.defs.buildings.wall.cost.copper), "只扣兩面牆的錢")
+	game.pointer_moved(Vector2i(6, 11), 0)
+	game.press_left(Vector2i(3, 11))
+	check(not game.placing, "按在岩石上不會開始拖（即使敵人身體蓋到）")
 	game.cancel()

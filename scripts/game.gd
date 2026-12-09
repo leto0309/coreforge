@@ -413,10 +413,11 @@ func _drag_to(pos: Vector2) -> void:
 				_rotate_placed(last_cell, step_rot)
 			end_gesture()
 			return
-		if existing == null and world.enemy_blocks(nxt):
-			flash("Enemies are in the way")
+		if existing == null and world.can_place(selected, nxt) == World.MSG_ENEMIES:   # 只有被敵人擋住才跳格；岩石、水照舊停下
+			flash(World.MSG_ENEMIES)
 			if directional:
-				rot = step_rot   # 下一段沿拖曳方向接下去
+				_rotate_placed(last_cell, step_rot)   # 前一段轉向缺口，敵人走後補上就接得起來
+				rot = step_rot
 			last_cell = nxt
 			continue
 		var old_rot := rot
@@ -462,7 +463,7 @@ func press_left(c: Vector2i, pos: Vector2 = Vector2(c) + Vector2(0.5, 0.5)) -> v
 		gesture_mask = MOUSE_BUTTON_MASK_LEFT
 		world.demolish(c)
 	elif selected != "":
-		var blocked := world.building_at(c) == null and world.enemy_blocks(c)   # 按在敵人身上：這格不蓋，但可以開始拖
+		var blocked := world.building_at(c) == null and world.can_place(selected, c) == World.MSG_ENEMIES   # 按在敵人身上：這格不蓋，但可以開始拖
 		if (try_place(c) or blocked) and DRAG_TYPES.has(selected):
 			placing = true
 			gesture_mask = MOUSE_BUTTON_MASK_LEFT
