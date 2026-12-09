@@ -16,7 +16,7 @@ extends SceneTree
 ##   turret-head.png    朝上，轉軸在 53.5% 高，兩根砲管在中線 ±1.4/38 寬、頂端在 14% 高
 ##   cannon-head.png    朝上，轉軸在 62% 高，砲口在 12% 高
 
-const GameScript = preload("res://scripts/game.gd")   ## 砲頭尺寸、轉軸、砲口距離和畫面程式共用
+const GameScript = preload("res://scripts/weapon_heads.gd")   ## 砲頭幾何和畫面程式共用（這個檔不載入貼圖，沒有圖也能重建）
 const SS := 2   ## 超取樣倍數：先畫大兩倍再縮小，邊緣自然平滑
 
 # 調色盤（橄欖灰金屬）
@@ -674,18 +674,85 @@ func outputs() -> Dictionary:
 	}
 
 
-const IMAGE_EXTS := ["png", "webp", "jpg", "jpeg", "svg", "bmp", "tga", "exr", "hdr", "dds", "ktx"]
-
-
-## assets/ 下所有圖片檔（遞迴、副檔名不分大小寫），res:// 路徑保留實際大小寫。
-func _asset_images(dir: String) -> Array:
+## assets/ 下所有檔案（遞迴，含隱藏檔與隱藏資料夾），res:// 路徑保留實際大小寫。
+func _asset_files(dir: String) -> Array:
 	var found: Array = []
-	for f in DirAccess.get_files_at(dir):
-		if IMAGE_EXTS.has(f.get_extension().to_lower()):
-			found.append(dir.path_join(f))
-	for sub in DirAccess.get_directories_at(dir):
-		found.append_array(_asset_images(dir.path_join(sub)))
+	var d := DirAccess.open(dir)
+	if d == null:
+		return found
+	d.include_hidden = true
+	for f in d.get_files():
+		found.append(dir.path_join(f))
+	for sub in d.get_directories():
+		found.append_array(_asset_files(dir.path_join(sub)))
 	return found
+
+
+## 檢查：assets/ 下只能有腳本畫的圖（和 Godot 為它們產生的 .import），不多也不少，而且逐像素相同。
+func _check(images: Dictionary) -> int:
+	var bad := 0
+	var on_disk := _asset_files("res://assets")
+	for path in on_disk:
+		var own: String = path.trim_suffix(".import")
+		if not images.has(own):
+			printerr("not drawn by tools/art_gen.gd: ", path)
+			bad += 1
+	for path in images:
+		if not on_disk.has(path):
+			printerr("missing (or wrong letter case): ", path)
+			bad += 1
+			continue
+		var im: Image = images[path]
+		var old := Image.load_from_file(ProjectSettings.globalize_path(path))
+		if old == null:
+			printerr("cannot read: ", path)
+			bad += 1
+			continue
+		old.convert(Image.FORMAT_RGBA8)
+		if old.get_size() != im.get_size() or old.get_data() != im.get_data():
+			printerr("differs from tools/art_gen.gd: ", path)
+			bad += 1
+	if bad == 0:
+		print("ART OK: ", images.size(), " images match tools/art_gen.gd")
+	return bad
+
+
+## 重新產生：先把整批寫到暫存資料夾，全部成功才替換正式檔；替換途中失敗就把已替換的還原。
+func _write(images: Dictionary) -> int:
+	var tmp := OS.get_temp_dir().path_join("coreforge-art-%d" % Time.get_ticks_usec())
+	if DirAccess.make_dir_recursive_absolute(tmp) != OK:
+		printerr("cannot create ", tmp)
+		return 1
+	var staged := {}
+	var i := 0
+	for path in images:
+		var file := tmp.path_join("%02d.png" % i)
+		i += 1
+		if (images[path] as Image).save_png(file) != OK:
+			printerr("cannot save ", file)
+			return 1
+		staged[path] = file
+	var backups := {}   # 正式檔路徑 -> 原本的內容（原本沒有就是 null）
+	for path in staged:
+		var target := ProjectSettings.globalize_path(path)
+		backups[target] = FileAccess.get_file_as_bytes(target) if FileAccess.file_exists(target) else null
+		var ok := DirAccess.make_dir_recursive_absolute(target.get_base_dir()) == OK
+		ok = ok and DirAccess.copy_absolute(staged[path], target) == OK
+		if not ok:
+			printerr("cannot replace ", path, "; restoring the files replaced so far")
+			for restored in backups:
+				if backups[restored] == null:
+					DirAccess.remove_absolute(restored)
+				else:
+					var f := FileAccess.open(restored, FileAccess.WRITE)
+					if f != null:
+						f.store_buffer(backups[restored])
+			return 1
+		print("wrote ", path, " ", (images[path] as Image).get_size())
+	for file in staged.values():
+		DirAccess.remove_absolute(file)
+	DirAccess.remove_absolute(tmp)
+	return 0
 
 
 func _initialize() -> void:
@@ -699,46 +766,5 @@ func _initialize() -> void:
 		printerr("use either --write or --check, not both")
 		quit(2)
 		return
-	var check := not args.has("--write")
-	var bad := 0
 	var images := outputs()
-	if check:   # 不能有腳本以外的圖（例如合併時帶回來的外部素材），也不能少；檔名大小寫也要一致
-		var on_disk := _asset_images("res://assets")
-		for path in on_disk:
-			if not images.has(path):
-				printerr("not drawn by tools/art_gen.gd: ", path)
-				bad += 1
-		for path in images:
-			if not on_disk.has(path):
-				printerr("missing (or wrong letter case): ", path)
-				bad += 1
-	else:   # 寫檔前先建立資料夾，不會只寫一半
-		for path in images:
-			var folder: String = ProjectSettings.globalize_path(path).get_base_dir()
-			if DirAccess.make_dir_recursive_absolute(folder) != OK:
-				printerr("cannot create ", folder)
-				quit(1)
-				return
-	for path in images:
-		var im: Image = images[path]
-		var file := ProjectSettings.globalize_path(path)
-		if check:
-			var old := Image.load_from_file(file)
-			if old == null:
-				printerr("missing: ", path)
-				bad += 1
-				continue
-			old.convert(Image.FORMAT_RGBA8)
-			if old.get_size() != im.get_size() or old.get_data() != im.get_data():
-				printerr("differs from tools/art_gen.gd: ", path)
-				bad += 1
-		else:
-			var err := im.save_png(file)
-			if err != OK:
-				printerr("cannot save ", path, " (error ", err, ")")
-				bad += 1
-			else:
-				print("wrote ", path, " ", im.get_size())
-	if check and bad == 0:
-		print("ART OK: ", images.size(), " images match tools/art_gen.gd")
-	quit(1 if bad > 0 else 0)
+	quit(1 if (_write(images) if args.has("--write") else _check(images)) > 0 else 0)

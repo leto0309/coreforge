@@ -5,6 +5,7 @@ extends Node2D
 const World = preload("res://scripts/world.gd")
 const Defs = preload("res://scripts/defs.gd")
 const Hud = preload("res://scripts/hud.gd")
+const WeaponHeads = preload("res://scripts/weapon_heads.gd")
 
 const CRAWLER_SLIME := Color("82ef39")
 const BRUTE_ACID := Color("bc50fa")
@@ -840,14 +841,14 @@ func _draw_ammo(b: World.Building, r: Rect2) -> void:
 		draw_rect(r.grow(-1), Color("ff5555"), false, 2.0)
 
 
-const TURRET_BARREL_OFFSET := 1.4
-const TURRET_BARREL_LENGTH := 15.0
-## 砲頭貼圖畫多大（像素）、轉軸在貼圖高度的哪裡；tools/art_gen.gd 依這些值畫砲管。
-const TURRET_HEAD_SIZE := 38.0
-const TURRET_HEAD_PIVOT := 0.535
-const CANNON_HEAD_SIZE := 30.0
-const CANNON_HEAD_PIVOT := 0.62
-const CANNON_MUZZLE := 15.0   ## 加農砲砲口離轉軸的距離（像素）
+## 砲頭幾何在 scripts/weapon_heads.gd（tools/art_gen.gd 也用它畫砲管）。
+const TURRET_BARREL_OFFSET := WeaponHeads.TURRET_BARREL_OFFSET
+const TURRET_BARREL_LENGTH := WeaponHeads.TURRET_BARREL_LENGTH
+const TURRET_HEAD_SIZE := WeaponHeads.TURRET_HEAD_SIZE
+const TURRET_HEAD_PIVOT := WeaponHeads.TURRET_HEAD_PIVOT
+const CANNON_HEAD_SIZE := WeaponHeads.CANNON_HEAD_SIZE
+const CANNON_HEAD_PIVOT := WeaponHeads.CANNON_HEAD_PIVOT
+const CANNON_MUZZLE := WeaponHeads.CANNON_MUZZLE
 
 
 ## 加農砲砲口位置（像素）。
