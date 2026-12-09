@@ -994,8 +994,8 @@ func _draw_building(b: World.Building) -> void:
 func _draw_enemy(e: World.Enemy) -> void:
 	var p := e.pos * TS
 	var rad := e.radius * TS
-	var since_shot := e.reload - e.cooldown
-	var spitting := e.cooldown > 0.0 and since_shot < World.SHOT_POSE_TIME
+	var since_shot := World.since_shot(e)
+	var spitting := since_shot < World.SHOT_POSE_TIME
 	var facing := World.facing(e)   # 攻擊時面向目標，即使同一步還在往前走
 	if e.type == "crawler":
 		var frame := floori(e.distance_walked * 8.0) % 8

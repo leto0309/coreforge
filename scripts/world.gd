@@ -75,6 +75,7 @@ class Building:
 class Enemy:
 	var heading := 0.0
 	var shot_heading := 0.0   ## 最近一次開火的方向（攻擊動畫用；移動不會改它）
+	var shot_at := -1.0e9     ## 最近一次開火時的 animation_time
 	var animation_time := 0.0
 	var is_moving := false
 	var distance_walked := 0.0
@@ -1235,13 +1236,21 @@ func _enemy_shoot(e: Enemy, b: Building) -> void:
 	projectiles.append({"pos": e.pos, "from": e.pos, "tid": b.id, "dmg": e.shot_damage, "kind": e.type})
 	e.shot_heading = Vector2.UP.angle_to(tc - e.pos)
 	e.heading = e.shot_heading
+	e.shot_at = e.animation_time
+
+
+## 攻擊姿勢的長度（秒）。和裝填時間無關，裝填很快的敵人也會擺完整個姿勢。
+const SHOT_POSE_TIME := 0.24
+
+
+## 距離最近一次開火過了幾秒。
+static func since_shot(e: Enemy) -> float:
+	return e.animation_time - e.shot_at
 
 
 ## 敵人現在面向哪裡：剛開火的 SHOT_POSE_TIME 秒內面向目標，其餘時間面向行進方向（畫面與死亡特效共用）。
-const SHOT_POSE_TIME := 0.24
 static func facing(e: Enemy) -> float:
-	var since_shot := e.reload - e.cooldown
-	return e.shot_heading if e.cooldown > 0.0 and since_shot < SHOT_POSE_TIME else e.heading
+	return e.shot_heading if since_shot(e) < SHOT_POSE_TIME else e.heading
 
 
 ## 子彈追著目標建築飛行；抵達時造成傷害，目標已被拆掉則子彈消失。

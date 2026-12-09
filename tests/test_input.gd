@@ -849,3 +849,7 @@ func test_resource_counter_icons() -> void:
 	copper.free()
 	crystal.free()
 	hud.resource_counts = kept   # 還原成畫面上的標籤
+	for amount in [37, 512]:   # 畫面上的銅數量會跟著更新
+		game.world.resources.copper = amount
+		hud.update_view()
+		check(hud.resource_counts["copper"].text == str(amount), "頂欄銅數量顯示 %d（%s）" % [amount, hud.resource_counts["copper"].text])

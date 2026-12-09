@@ -100,6 +100,13 @@ try {
     if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw "Export did not produce $exe" }
 
     # 3. Package the whole export folder (exe plus any runtime files, subfolders included) and the player notes.
+    $creditsBlock = @"
+Credits: crawler walking sprite "Top-down insectoid enemy animations"
+(Chitiniac) from Warlock's Gauntlet by rAum, jackFlower, DrZoliparia and
+Neil2D, https://opengameart.org/content/top-down-insectoid-enemy-animations
+License: CC BY 3.0, https://creativecommons.org/licenses/by/3.0/
+Used without modification.
+"@
     $readme = @"
 CoreForge v$Version (Windows 64-bit)
 
@@ -120,11 +127,7 @@ Goal: drills mine ore, conveyors carry it to the core, and turrets protect the c
 On Level 2, pumps and pipes bring water that speeds up drills and turrets.
 Survive the last wave to win.
 
-Credits: crawler walking sprite "Top-down insectoid enemy animations"
-(Chitiniac) from Warlock's Gauntlet by rAum, jackFlower, DrZoliparia and
-Neil2D, https://opengameart.org/content/top-down-insectoid-enemy-animations
-License: CC BY 3.0, https://creativecommons.org/licenses/by/3.0/
-Used without modification.
+$creditsBlock
 "@
     Set-Content -LiteralPath (Join-Path $export 'README.txt') -Value $readme -Encoding utf8BOM
     $zipName = "CoreForge-v$Version-windows-x64.zip"
@@ -144,11 +147,8 @@ Used without modification.
     foreach ($k in $expectedKeys) { if ($expected[$k] -ne $actual[$k]) { throw "Zipped file differs: $k" } }
     Write-Host "Packaged files: $($expectedKeys -join ', ')"
     $notes = Get-Content -LiteralPath (Join-Path $check 'README.txt') -Raw
-    $credits = @('rAum', 'jackFlower', 'DrZoliparia', 'Neil2D', 'CC BY 3.0',
-        'https://opengameart.org/content/top-down-insectoid-enemy-animations',
-        'https://creativecommons.org/licenses/by/3.0/')
-    $missing = @($credits | Where-Object { -not $notes.Contains($_) })
-    if ($missing) { throw "README.txt in the zip is missing asset credits: $($missing -join ', ')" }
+    # The whole credits block must be there word for word (CC BY 3.0 attribution).
+    if (-not $notes.Contains($creditsBlock)) { throw 'README.txt in the zip is missing the asset credits block' }
     Invoke-Checked 'self-check of the unzipped exe' (Join-Path $check 'CoreForge.exe') @('--headless', '--', '--self-check') 'SELF-CHECK OK' $check
 
     $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()

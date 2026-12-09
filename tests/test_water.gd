@@ -34,6 +34,7 @@ func _initialize() -> void:
 		"test_route_two_wall_layers",
 		"test_shot_heading_while_moving",
 		"test_death_keeps_attack_facing",
+		"test_short_reload_keeps_full_pose",
 		"test_level_map_seed",
 		"test_validate_baseline",
 		"test_boost_mark_with_partial_water",
@@ -627,3 +628,21 @@ func test_death_keeps_attack_facing() -> void:
 	w.step()
 	var deaths: Array = w.effects.filter(func(fx): return fx.type == "flower_death")
 	check(deaths.size() == 1 and absf(absf(deaths[0].heading) - PI) < 0.01, "死亡特效延續攻擊方向 %s" % [deaths])
+
+
+## 裝填 0.1 秒的敵人開火後目標被拆掉：攻擊姿勢仍維持 SHOT_POSE_TIME（0.24 秒），之後才轉回行進方向。
+func test_short_reload_keeps_full_pose() -> void:
+	var w := _world()
+	_put(w, "wall", Vector2i(5, 6))
+	w.recompute_flow()
+	var e := w.spawn_enemy("crawler", Vector2(5.5, 5.5))
+	e.reload = 0.1
+	w._update_enemy(e, World.TICK)
+	check(e.cooldown > 0.0, "開火了")
+	w.demolish(Vector2i(5, 6))
+	for i in 5:   # 約 0.17 秒：冷卻已歸零，但仍在攻擊姿勢內
+		w._update_enemy(e, World.TICK)
+	check(e.cooldown == 0.0 and absf(absf(World.facing(e)) - PI) < 0.01, "0.17 秒：仍面向剛才的目標 (%.2f)" % World.facing(e))
+	for i in 5:   # 約 0.33 秒
+		w._update_enemy(e, World.TICK)
+	check(absf(World.facing(e) - e.heading) < 1e-6 and absf(absf(e.heading) - PI) > 0.5, "0.33 秒：轉回行進方向 (%.2f)" % World.facing(e))
