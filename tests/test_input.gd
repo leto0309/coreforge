@@ -577,7 +577,7 @@ func test_per_level_waves() -> void:
 		var hp := 0.0
 		for q in two[i]:
 			hp = maxf(hp, float(q.hp))
-		check(hp <= 1.6, "第 2 關第 %d 波血量倍率 %.2f <= 1.6" % [i + 1, hp])
+		check(hp <= 1.56 + 1e-9, "第 2 關第 %d 波血量倍率 %.2f <= 1.56" % [i + 1, hp])
 		if i > 0:
 			check(two[i].size() > two[i - 1].size(), "第 2 關第 %d 波敵人比前一波多 (%d vs %d)" % [i + 1, two[i].size(), two[i - 1].size()])
 	var win := _level_world(level2)

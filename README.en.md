@@ -89,7 +89,7 @@ All numbers live in [data/defs.json](data/defs.json). Edit that file to rebalanc
 
 - `buildings`: cost, HP, range, fire rate, damage, ammo, smelter recipe
 - `enemies`: HP, speed, damage per second, kill reward
-- `rules`: starting resources, first-wave countdown `first_wave_delay`, time between waves, total waves `max_wave`, spawn interval, HP growth per wave `hp_growth` (now 0: waves get harder by count), demolish refund ratio `refund_ratio` (0 to 1, now 0.5, rounded down; full refund when missing)
+- `rules`: starting resources, first-wave countdown `first_wave_delay`, time between waves, total waves `max_wave`, spawn interval, HP growth per wave `hp_growth` (now 0: waves get harder by count), demolish refund ratio `refund_ratio` (0.00 to 1.00 in whole percent steps of 0.01, now 0.5; each resource's refund is rounded down; full refund when missing)
 - `rules.waves`: enemies per wave. Crawlers = `crawler_base + wave × crawler_per_wave`.
   Brutes start at wave `brute_start_wave`, with `brute_per_wave` more each wave after that, plus `final_bonus_brutes` extra in the final wave.
 - `levels`: per level `id` (unique), `name`, `description`, `mode` (`defense` or `assault`), `buildable` (building list), `wave_list` (that level's waves; not together with `max_wave` or `waves`), and the map fields `map_size`, `core_pos`, `rock_count`, `map_seed`, `ore_layout`, `water`, `walls`, `spawns` (with routes). `Defs.validate()` reports bad data with the field path.

@@ -1238,10 +1238,9 @@ func test_refund_ratio() -> void:
 
 ## 出生間隔不是步長的整數倍（0.35 秒 = 10.5 步）：連續出怪時保留跨步的剩餘時間，20 隻總共花 19 × 0.35 秒（誤差一步內）。
 func test_spawn_interval_not_rounded() -> void:
+	check(float(defs.rules.spawn_interval) == 0.35, "正式資料的出生間隔是 0.35 秒 (%.2f)" % float(defs.rules.spawn_interval))
 	var wd := blank_world()
 	wd.spawns = [Vector2i(1, 6)]
-	wd.rules = wd.rules.duplicate()
-	wd.rules.spawn_interval = 0.35
 	for i in 20:
 		wd.spawn_queue.append({"type": "crawler", "hp": 1.0})
 	var times: Array = []
@@ -1255,7 +1254,8 @@ func test_spawn_interval_not_rounded() -> void:
 			e.speed = 0.0
 	check(times.size() == 20, "20 隻都出生了 (%d)" % times.size())
 	var span: float = times[-1] - times[0]
-	check(absf(span - 19 * 0.35) <= World.TICK + 1e-6, "總時間 %.3f 秒，接近 19 × 0.35 = 6.65" % span)
+	var interval := float(defs.rules.spawn_interval)
+	check(absf(span - 19 * interval) <= World.TICK + 1e-6, "總時間 %.3f 秒，接近 19 × %.2f" % [span, interval])
 	# 佇列空了之後不累積：下一隻立刻出生，之後又照間隔
 	for t in 60:
 		wd.step()
