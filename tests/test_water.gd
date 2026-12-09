@@ -32,6 +32,7 @@ func _initialize() -> void:
 		"test_level_map_seed",
 		"test_validate_baseline",
 		"test_boost_mark_with_partial_water",
+		"test_building_groups",
 		"test_enemies_do_not_cross_water",
 		"test_level_2_map",
 		"test_level_2_routes",
@@ -432,3 +433,22 @@ func test_boost_mark_with_partial_water() -> void:
 	check(drill.water == 0.0 and drill.boost > 0.0, "水用完的那一步仍有加速標記 (%.3f)" % drill.boost)
 	_run(w, 10)
 	check(drill.boost == 0.0, "沒水之後標記消失")
+
+
+## 效能用的分組（依類型、物流、砲塔）要和位置順序的建築清單一致，蓋或拆之後也要更新。
+func test_building_groups() -> void:
+	var w := _world()
+	w.resources.copper = 1000
+	w.resources.ingot = 100
+	for c in [Vector2i(3, 2), Vector2i(1, 2), Vector2i(2, 4)]:
+		w.place("conveyor", c, 0)
+	w.place("turret", Vector2i(5, 1))
+	w.place("cannon", Vector2i(4, 1))
+	w.place("pipe", Vector2i(8, 8), 0)
+	check(w.buildings_of("conveyor").size() == 3, "三條輸送帶")
+	var xs: Array = w.buildings_of("conveyor").map(func(b): return b.pos)
+	check(xs == [Vector2i(1, 2), Vector2i(3, 2), Vector2i(2, 4)], "輸送帶依位置（列、行）順序 %s" % [xs])
+	check(w._turrets.size() == 2 and w._turrets[0].type == "cannon", "砲塔與加農砲依位置順序")
+	w.demolish(Vector2i(3, 2))
+	check(w.buildings_of("conveyor").size() == 2 and w.buildings_of("pipe").size() == 1, "拆除後分組更新")
+	check(w.buildings_of("laser").is_empty(), "沒有的類型回傳空陣列")

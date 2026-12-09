@@ -18,6 +18,7 @@ var category_col: VBoxContainer       ## 分類按鈕和拆除按鈕
 var block_grids: Dictionary = {}      ## 分類 id -> GridContainer
 var category_buttons: Dictionary = {}
 var open_category := ""
+var info_color := Color(0, 0, 0, 0)   ## info_label 目前的字色
 var last_selected := ""
 var help_label: Label
 var level_buttons: Array[Button] = []
@@ -310,6 +311,13 @@ func toggle_help() -> void:
 	help_panel.visible = not help_panel.visible
 
 
+## 只在顏色真的改變時才設定（每次設定都會讓控制項重新排版）。
+func _set_info_color(c: Color) -> void:
+	if info_color != c:
+		info_color = c
+		info_label.add_theme_color_override("font_color", c)
+
+
 func update_view() -> void:
 	if root == null:
 		return
@@ -346,13 +354,13 @@ func update_view() -> void:
 			b.modulate = Color.WHITE if w.can_afford(defs.buildings[type].cost) else Color(1, 0.55, 0.55)
 	if game.message_t > 0.0:
 		info_label.text = game.message
-		info_label.add_theme_color_override("font_color", Color("ff7b7b"))
+		_set_info_color(Color("ff7b7b"))
 	else:
 		var text: String = game.hover_text()
 		if text == "" and game.selected != "" and game.selected != "demolish":
 			text = "%s: %s (R to rotate)" % [defs.buildings[game.selected].name, defs.buildings[game.selected].desc]
 		info_label.text = text
-		info_label.add_theme_color_override("font_color", Color("e6edf5"))
+		_set_info_color(Color("e6edf5"))
 	if w.state != "playing" and not end_layer.visible:
 		end_layer.visible = true
 		var won: bool = w.state == "won"

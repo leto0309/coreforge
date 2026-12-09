@@ -51,6 +51,73 @@ var last_pos := Vector2.ZERO   ## 拖曳手勢上一個滑鼠位置（單位是�
 var message := ""
 var message_t := 0.0
 var item_colors: Dictionary = {}
+var enemy_colors: Dictionary = {}   ## 敵人類型 -> Color（避免每幀解析色碼）
+var terrain_layer: Node2D
+var wave_layer: Node2D
+var wave_t := 0.0
+var hud_frame := 0
+
+
+## 地形不會變，畫一次就留著（Godot 會保留繪圖指令，不用每幀重畫）。
+class TerrainLayer extends Node2D:
+	var game
+
+	func _draw() -> void:
+		var w = game.world
+		if w == null:
+			return
+		var ts: float = game.TS
+		draw_rect(Rect2(Vector2.ZERO, Vector2(w.w, w.h) * ts), game.C_GROUND_A)
+		for y in w.h:
+			for x in w.w:
+				var c := Vector2i(x, y)
+				var r := Rect2(Vector2(c) * ts, Vector2(ts, ts))
+				var t: int = w.get_terrain(c)
+				if t == w.T_ROCK:
+					draw_rect(r, game.C_ROCK)
+					draw_rect(Rect2(r.position, Vector2(ts, 4)), game.C_ROCK_EDGE)
+				elif t == w.T_WATER:
+					draw_rect(r, game.C_WATER)
+				else:
+					if (x + y) % 2 == 1:
+						draw_rect(r, game.C_GROUND_B)
+					if w.ORE_ITEM.has(t):
+						var col: Color = game.item_colors[w.ORE_ITEM[t]]
+						draw_rect(r, Color(col.lightened(0.3), 0.12))
+						var hsh := absi(x * 73856093 ^ y * 19349663)
+						for k in 3:
+							var ox := float((hsh >> (k * 5)) % 22) + 5.0
+							var oy := float((hsh >> (k * 5 + 3)) % 22) + 5.0
+							draw_circle(r.position + Vector2(ox, oy), 4.2, col.lightened(0.45))
+							draw_circle(r.position + Vector2(ox, oy), 3.5, col)
+		var lines := PackedVector2Array()
+		for x in range(w.w + 1):
+			lines.append(Vector2(x, 0) * ts)
+			lines.append(Vector2(x, w.h) * ts)
+		for y in range(w.h + 1):
+			lines.append(Vector2(0, y) * ts)
+			lines.append(Vector2(w.w, y) * ts)
+		draw_multiline(lines, game.C_GRID, 1.0)
+
+
+## 水面的小波紋：一次畫完，每 0.2 秒更新一次就夠。
+class WaveLayer extends Node2D:
+	var game
+
+	func _draw() -> void:
+		var w = game.world
+		if w == null or not w.terrain.has(w.T_WATER):
+			return
+		var ts: float = game.TS
+		var pts := PackedVector2Array()
+		for y in w.h:
+			for x in w.w:
+				if w.get_terrain(Vector2i(x, y)) == w.T_WATER:
+					var wave_y := 10.0 + float((x * 7 + y * 13) % 12) + sin(w.time * 2.0 + x) * 1.5
+					var p := Vector2(x, y) * ts + Vector2(7, wave_y)
+					pts.append(p)
+					pts.append(p + Vector2(12, 0))
+		draw_multiline(pts, Color(game.C_WATER_LIGHT, 0.35), 1.5)
 
 
 func _ready() -> void:
@@ -61,7 +128,17 @@ func _ready() -> void:
 		return
 	for item in defs.items:
 		item_colors[item] = Color(defs.items[item].color)
+	for type in defs.enemies:
+		enemy_colors[type] = Color(defs.enemies[type].color)
 	font = Defs.make_font()
+	terrain_layer = TerrainLayer.new()
+	terrain_layer.game = self
+	terrain_layer.show_behind_parent = true
+	add_child(terrain_layer)
+	wave_layer = WaveLayer.new()
+	wave_layer.game = self
+	wave_layer.show_behind_parent = true
+	add_child(wave_layer)
 	cam = Camera2D.new()
 	add_child(cam)
 	cam.make_current()
@@ -137,6 +214,9 @@ func new_game() -> void:
 	placing = false
 	removing = false
 	cam.zoom = Vector2.ONE
+	if terrain_layer != null:   # 新地圖：地形重畫一次
+		terrain_layer.queue_redraw()
+		wave_layer.queue_redraw()
 	if world.core != null:
 		cam.position = world.core.center() * TS - Vector2(260, 0)
 
@@ -193,8 +273,14 @@ func _process(delta: float) -> void:
 				# 電腦跟不上時放棄多出的完整步（遊戲變慢而不是卡死），但保留不足一步的餘數
 				accum = fmod(accum, World.TICK)
 	message_t = maxf(message_t - delta, 0.0)
+	wave_t += delta
+	if wave_t >= 0.2:   # 水波紋每 0.2 秒更新一次
+		wave_t = 0.0
+		wave_layer.queue_redraw()
 	queue_redraw()
-	hud.update_view()
+	hud_frame += 1
+	if hud_frame % 3 == 0:   # 介面文字不用每幀更新；有輸入時會立刻更新
+		hud.update_view()
 
 
 func _pan_with_keys(delta: float) -> void:
@@ -446,6 +532,7 @@ func _zoom_at(factor: float, screen_pos: Vector2) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	hud_frame = 2   # 下一幀就更新介面
 	if not started:
 		return
 	if event is InputEventMouseButton:
@@ -556,20 +643,24 @@ func _draw() -> void:
 	if world == null:
 		return
 	var view := _visible_cells()
-	_draw_terrain(view)
 	if show_flow:
 		_draw_flow(view)
+	var px := Rect2(Vector2(view.position) * TS, Vector2(view.size) * TS).grow(TS)   # 畫面範圍（像素）
 	for s in world.spawns:
 		var pulse := 0.5 + 0.5 * sin(world.time * 4.0)
 		var sc := (Vector2(s) + Vector2(0.5, 0.5)) * TS
+		if not px.has_point(sc):
+			continue
 		draw_circle(sc, TS * (0.9 + pulse * 0.15), Color(1, 0.25, 0.25, 0.12))
 		draw_arc(sc, TS * 0.9, 0, TAU, 32, Color(1, 0.3, 0.3, 0.7), 2.0)
 	for b in world.buildings.values():
-		_draw_building(b)
+		if px.intersects(Rect2(Vector2(b.pos) * TS, Vector2(b.size, b.size) * TS)):
+			_draw_building(b)
 	for e in world.enemies:
-		_draw_enemy(e)
-	_draw_projectile()
-	_draw_effects()
+		if px.has_point(e.pos * TS):
+			_draw_enemy(e)
+	_draw_projectile(px)
+	_draw_effects(px)
 	_draw_ghost()
 	draw_rect(Rect2(Vector2.ZERO, Vector2(world.w, world.h) * TS), Color(1, 1, 1, 0.25), false, 2.0)
 
@@ -583,34 +674,6 @@ func _visible_cells() -> Rect2i:
 	var x1 := clampi(ceili(br.x) + 1, 0, world.w)
 	var y1 := clampi(ceili(br.y) + 1, 0, world.h)
 	return Rect2i(x0, y0, x1 - x0, y1 - y0)
-
-
-func _draw_terrain(view: Rect2i) -> void:
-	for y in range(view.position.y, view.end.y):
-		for x in range(view.position.x, view.end.x):
-			var c := Vector2i(x, y)
-			var r := Rect2(Vector2(c) * TS, Vector2(TS, TS))
-			var t := world.get_terrain(c)
-			if t == World.T_ROCK:
-				draw_rect(r, C_ROCK)
-				draw_rect(Rect2(r.position, Vector2(TS, 4)), C_ROCK_EDGE)
-				continue
-			if t == World.T_WATER:
-				draw_rect(r, C_WATER)
-				var wave_y := 10.0 + float((x * 7 + y * 13) % 12) + sin(world.time * 2.0 + x) * 1.5
-				draw_line(r.position + Vector2(7, wave_y), r.position + Vector2(19, wave_y), Color(C_WATER_LIGHT, 0.35), 1.5)
-				continue
-			draw_rect(r, C_GROUND_A if (x + y) % 2 == 0 else C_GROUND_B)
-			if World.ORE_ITEM.has(t):
-				var col: Color = item_colors[World.ORE_ITEM[t]]
-				draw_rect(r, Color(col.lightened(0.3), 0.12))
-				var hsh := absi(x * 73856093 ^ y * 19349663)
-				for k in 3:
-					var ox := float((hsh >> (k * 5)) % 22) + 5.0
-					var oy := float((hsh >> (k * 5 + 3)) % 22) + 5.0
-					draw_circle(r.position + Vector2(ox, oy), 3.5, col)
-					draw_arc(r.position + Vector2(ox, oy), 3.5, 0, TAU, 10, col.lightened(0.45), 1.0)
-			draw_rect(r, C_GRID, false, 1.0)
 
 
 func _draw_flow(view: Rect2i) -> void:
@@ -887,7 +950,7 @@ func _draw_building(b: World.Building) -> void:
 func _draw_enemy(e: World.Enemy) -> void:
 	var p := e.pos * TS
 	var rad := e.radius * TS
-	var col := Color(defs.enemies[e.type].color)
+	var col: Color = enemy_colors[e.type]
 	draw_circle(p, rad, col)
 	draw_arc(p, rad, 0, TAU, 20, col.darkened(0.5), 2.0)
 	draw_circle(p + Vector2(rad * 0.35, -rad * 0.2), rad * 0.18, Color(1, 1, 0.8))
@@ -896,8 +959,10 @@ func _draw_enemy(e: World.Enemy) -> void:
 		draw_rect(Rect2(p + Vector2(-rad, -rad - 6), Vector2(rad * 2 * e.hp / e.max_hp, 3)), Color("ff6b6b"))
 
 
-func _draw_effects() -> void:
+func _draw_effects(px: Rect2) -> void:
 	for fx in world.effects:
+		if not px.has_point(fx.a * TS) and not (fx.type == "shot" and px.has_point(fx.b * TS)):
+			continue
 		var a: float = clampf(fx.t / fx.max, 0.0, 1.0)
 		match fx.type:
 			"shot":
@@ -938,8 +1003,10 @@ func _draw_ghost() -> void:
 	var d: Dictionary = defs.buildings[selected]
 	if d.has("range"):
 		draw_arc(c, float(d.range) * TS, 0, TAU, 64, Color(1, 1, 1, 0.35), 1.5)
-func _draw_projectile()->void:
+func _draw_projectile(px: Rect2) -> void:
 	for p in world.projectiles:
+		if not px.has_point(p.pos * TS):
+			continue
 		var head :Vector2= p.pos * TS
 		var target = world.buildings.get(p.tid)
 		var dir :=Vector2.RIGHT

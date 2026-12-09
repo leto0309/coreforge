@@ -19,6 +19,7 @@ const ROUTE_DETOUR_MAX := BUILDING_PATH_COST - 1.0 + DETOUR_SLACK   ## 沿路線
 const BOOST_GLOW := 0.25         ## 用過水之後，加速標記多留幾秒（供水不足時也看得到）
 const WALL_CLEARANCE := 2.0      ## 關卡畫的牆周圍不放隨機岩石的距離（格）
 const WATER_EPS := 1.0e-6
+const LOGISTICS_TYPES := ["conveyor", "drill", "smelter", "router"]
 const ORE_ITEM := {T_COPPER: "copper", T_COAL: "coal"}
 
 const TICK := 1.0 / 30.0          ## 固定模擬步長（秒）
@@ -100,6 +101,10 @@ var cell_bld: PackedInt32Array
 var buildings: Dictionary = {}   ## id -> Building
 var _ordered: Array = []         ## 依位置（列、行）排序的建築，更新順序與建造順序無關
 var _order_dirty := true
+var _by_type: Dictionary = {}     ## 類型 -> 建築陣列（位置順序），隨 _ordered 一起重建
+var _logistics: Array = []        ## 輸送帶、鑽頭、熔爐、分流器（位置順序）
+var _turrets: Array = []          ## 機槍塔與加農砲（位置順序）
+var _boosted: Array = []          ## boost 標記還在倒數的建築
 var next_id := 1
 var core: Building
 var resources: Dictionary = {}
@@ -862,6 +867,8 @@ func _use_water(b: Building, dt: float) -> float:
 	if b.water < WATER_EPS:
 		b.water = 0.0
 	if used > 0.0:
+		if b.boost <= 0.0:
+			_boosted.append(b)
 		b.boost = BOOST_GLOW
 	return lerpf(1.0, 1.0 / float(d.water_boost), used / need)
 
@@ -1069,9 +1076,10 @@ func _update_enemy(e: Enemy, dt: float) -> void:
 	# 有缺口，且繞路成本 <= 破牆成本 + DETOUR_SLACK：繞過去，不停下；射程內有建築就順便開火
 	var open_cost := flow_open_at(cell)
 	if open_cost < INF and open_cost <= flow_at(cell) + DETOUR_SLACK:
-		var passing := nearest_building(e.pos, e.attack_range)
-		if passing != null:
-			_enemy_shoot(e, passing)
+		if e.cooldown <= TIME_EPS:   # 冷卻中不會開火，不必搜尋
+			var passing := nearest_building(e.pos, e.attack_range)
+			if passing != null:
+				_enemy_shoot(e, passing)
 		var next := _best_neighbor(cell, flow_open_at)
 		if next == cell:
 			_move_toward(e, Vector2(cell) + Vector2(0.5, 0.5), dt)
@@ -1112,9 +1120,10 @@ func _follow_route(e: Enemy, cell: Vector2i, dt: float) -> bool:
 	if open[i] < INF and open[i] <= through[i] + ROUTE_DETOUR_MAX:
 		var around := _best_neighbor(cell, func(c): return open[idx(c)] if in_bounds(c) else INF)
 		if around != cell:
-			var near_a := nearest_building(e.pos, e.attack_range)
-			if near_a != null:
-				_enemy_shoot(e, near_a)
+			if e.cooldown <= TIME_EPS:
+				var near_a := nearest_building(e.pos, e.attack_range)
+				if near_a != null:
+					_enemy_shoot(e, near_a)
 			_move_toward(e, Vector2(around) + Vector2(0.5, 0.5) + e.offset, dt)
 			return true
 	var next := _best_neighbor(cell, func(c): return through[idx(c)] if in_bounds(c) else INF)
@@ -1125,9 +1134,10 @@ func _follow_route(e: Enemy, cell: Vector2i, dt: float) -> bool:
 	if blocker != null:
 		_enemy_shoot(e, blocker)
 		return true
-	var near_b := nearest_building(e.pos, e.attack_range)
-	if near_b != null:
-		_enemy_shoot(e, near_b)
+	if e.cooldown <= TIME_EPS:
+		var near_b := nearest_building(e.pos, e.attack_range)
+		if near_b != null:
+			_enemy_shoot(e, near_b)
 	_move_toward(e, Vector2(next) + Vector2(0.5, 0.5) + e.offset, dt)
 	return true
 
@@ -1237,8 +1247,21 @@ func ordered_buildings() -> Array:
 	if _order_dirty:
 		_ordered = buildings.values()
 		_ordered.sort_custom(func(a, b): return a.pos.y < b.pos.y or (a.pos.y == b.pos.y and a.pos.x < b.pos.x))
+		_by_type.clear()
+		for b in _ordered:   # 依類型分組（保持位置順序），每個 tick 就不用掃全部建築好幾遍
+			if not _by_type.has(b.type):
+				_by_type[b.type] = []
+			_by_type[b.type].append(b)
+		_logistics = _ordered.filter(func(b): return LOGISTICS_TYPES.has(b.type))
+		_turrets = _ordered.filter(func(b): return b.type == "turret" or b.type == "cannon")
 		_order_dirty = false
 	return _ordered
+
+
+## 某個類型的建築，位置順序。
+func buildings_of(type: String) -> Array:
+	ordered_buildings()
+	return _by_type.get(type, [])
 
 
 func step(dt: float = TICK) -> void:
@@ -1248,37 +1271,36 @@ func step(dt: float = TICK) -> void:
 	tick_no += 1
 	if flow_dirty:
 		recompute_flow()
-	var blds := ordered_buildings()
-	for b in blds:
-		if b.boost > 0.0:
+	ordered_buildings()
+	if not _boosted.is_empty():   # 只處理有加速標記的建築
+		for b in _boosted:
 			b.boost = maxf(b.boost - dt, 0.0)
+		_boosted = _boosted.filter(func(b): return b.boost > 0.0)
 	# 0. 水：水管先送出本步開始時的水量，幫浦再注入
-	var carried := {}
-	for b in blds:
-		if b.type == "pipe" and b.water > 0.0:
-			carried[b] = b.water
-	for b in carried:
-		_transfer_pipe(b, carried[b])
-	for b in blds:
-		if b.type == "pump":
-			_update_pump(b, dt)
-	for b in blds:
-		if b.type == "tank":
-			_update_tank(b, dt)
+	var pipes: Array = buildings_of("pipe")
+	if not pipes.is_empty():
+		var carried := {}
+		for b in pipes:
+			if b.water > 0.0:
+				carried[b] = b.water
+		for b in carried:
+			_transfer_pipe(b, carried[b])
+	for b in buildings_of("pump"):
+		_update_pump(b, dt)
+	for b in buildings_of("tank"):
+		_update_tank(b, dt)
 	# 1. 物流：先在格內推進，再依位置順序交貨（與建造順序無關）
-	for b in blds:
-		if b.type == "conveyor":
-			_move_conveyor(b, dt)
-	for b in blds:
+	for b in buildings_of("conveyor"):
+		_move_conveyor(b, dt)
+	for b in _logistics:
 		match b.type:
 			"conveyor": _transfer_conveyor(b)
 			"drill": _update_drill(b, dt)
 			"smelter": _update_smelter(b, dt)
 			"router": _push_out(b)
-	# 2. 戰鬥：本步送到的彈藥一律可用
-	for b in blds:
-		if b.type == "turret" or b.type == "cannon":
-			_update_turret(b, dt)
+	# 2. 戰鬥：本步送到的彈藥一律可用。機槍塔與加農砲依位置順序一起更新（與原本相同）
+	for b in _turrets:
+		_update_turret(b, dt)
 	for e in enemies:
 		if e.hp <= 0.0:
 			continue   # 這一步已被砲塔擊殺的敵人不再行動
