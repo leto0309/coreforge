@@ -533,7 +533,7 @@ func enemy_blocks(c: Vector2i) -> bool:
 		if cell.has_point(e.pos):   # 站在這一格（半徑再小都算）
 			return true
 		var nearest: Vector2 = e.pos.clamp(cell.position, cell.end)
-		if nearest.distance_to(e.pos) < e.radius - TOUCH_EPS:
+		if nearest.distance_to(e.pos) < e.radius - minf(TOUCH_EPS, e.radius * 0.001):   # 容差隨半徑縮小
 			return true
 	return false
 

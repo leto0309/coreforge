@@ -967,6 +967,7 @@ func test_no_build_on_enemies() -> void:
 	var wd := blank_world()
 	wd.resources.copper = 1000
 	var e := wd.spawn_enemy("crawler", Vector2(5.5, 5.5))
+	e.radius = 0.28   # 固定的測試幾何，不跟著正式數值變
 	for type in ["wall", "conveyor", "turret"]:
 		check(wd.can_place(type, Vector2i(5, 5)) == "Enemies are in the way", "%s 不能蓋在敵人站的格子：%s" % [type, wd.can_place(type, Vector2i(5, 5))])
 	check(not wd.place("wall", Vector2i(5, 5)) and wd.building_at(Vector2i(5, 5)) == null, "place() 也拒絕")
@@ -982,7 +983,9 @@ func test_no_build_on_enemies() -> void:
 	e.radius = 0.00005   # 半徑極小的自訂敵人：站的那一格仍然不能蓋
 	e.pos = Vector2(7.5, 7.5)
 	check(wd.can_place("wall", Vector2i(7, 7)) == "Enemies are in the way", "半徑極小的敵人站的格子也擋")
-	e.radius = float(defs.enemies.crawler.radius)
+	e.pos = Vector2(8.0, 5.5)   # 極小敵人的中心剛好在格線上：兩邊都擋
+	check(wd.can_place("wall", Vector2i(7, 5)) == "Enemies are in the way" and wd.can_place("wall", Vector2i(8, 5)) == "Enemies are in the way", "極小敵人在格線上：兩側都擋")
+	e.radius = 0.28
 	e.pos = Vector2(9.5, 9.5)   # 走開了
 	check(wd.can_place("wall", Vector2i(5, 5)) == "" and wd.place("wall", Vector2i(5, 5)), "敵人走開後可以蓋")
 	e.pos = Vector2(3.5, 3.5)

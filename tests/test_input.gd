@@ -860,6 +860,7 @@ func test_resource_counter_icons() -> void:
 func test_drag_skips_enemies() -> void:
 	var w = game.world
 	var e = w.spawn_enemy("crawler", Vector2(5.5, 3.5))
+	e.radius = 0.28   # 固定的測試幾何，不跟著正式數值變
 	game.select("conveyor")
 	game.press_left(Vector2i(3, 3))
 	game.pointer_moved(Vector2i(8, 3), L)
@@ -904,6 +905,7 @@ func test_drag_skips_enemies() -> void:
 	# 敵人身體蓋到岩石：拖到岩石照舊停下，不會越過去；按在岩石上也不會開始拖
 	w.set_terrain(Vector2i(3, 11), World.T_ROCK)
 	e.pos = Vector2(3.5, 10.9)   # 站在 (3, 10)，身體蓋到下面的岩石 (3, 11)
+	check(w.enemy_blocks(Vector2i(3, 11)), "前提：敵人身體蓋到岩石")
 	game.select("wall")
 	var copper: int = w.resources.copper
 	game.press_left(Vector2i(1, 11))
@@ -921,11 +923,15 @@ func test_drag_skips_enemies() -> void:
 	e.pos = Vector2(7.5, 8.5)
 	game.press_left(Vector2i(6, 7))
 	game.pointer_moved(Vector2i(7, 7), L)
-	game.pointer_moved(Vector2i(7, 9), L)
+	game.pointer_moved(Vector2i(7, 8), L)   # 一步一步：先到敵人格就要停
 	var last_belt = w.building_at(Vector2i(7, 7))
 	check(last_belt != null and last_belt.rot == 0, "錢用完後上一段保留原方向（%s）" % [last_belt.rot if last_belt != null else -1])
-	check(w.building_at(Vector2i(7, 9)) == null and not game.placing, "錢不夠時不跳格、拖曳結束")
+	check(not game.placing, "到敵人格就結束拖曳，不跳格")
 	check(game.message == "Not enough resources", "顯示錢不夠：%s" % game.message)
+	w.resources.copper = belt_cost   # 補錢後繼續移動也不會再放
+	game.pointer_moved(Vector2i(7, 9), L)
+	check(w.building_at(Vector2i(7, 9)) == null, "拖曳已結束，下一格不放")
+	w.resources.copper = 0
 	game.pointer_moved(Vector2i(7, 9), 0)
 	game.press_left(Vector2i(7, 8))
 	check(not game.placing and w.building_at(Vector2i(7, 8)) == null, "零銅按在敵人格不會開始拖")
