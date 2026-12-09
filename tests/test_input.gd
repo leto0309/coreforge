@@ -69,6 +69,7 @@ func _run_all() -> void:
 		"test_resource_counter_icons",
 		"test_drag_skips_enemies",
 		"test_art_layouts",
+		"test_demolish_label_shows_refund",
 	]
 	for t in tests:
 		_fresh_world()
@@ -571,6 +572,14 @@ func test_per_level_waves() -> void:
 	check(two.size() == 15 and two.size() > one.size(), "第 2 關 15 波 (%d vs %d)" % [two.size(), one.size()])
 	for i in mini(one.size(), two.size()):
 		check(_wave_hp(two[i]) > _wave_hp(one[i]), "第 2 關第 %d 波較強 (%.0f vs %.0f)" % [i + 1, _wave_hp(two[i]), _wave_hp(one[i])])
+	# #20：第 2 關靠數量變難：每一波的敵人數都比前一波多，血量倍率不超過 1.6
+	for i in two.size():
+		var hp := 0.0
+		for q in two[i]:
+			hp = maxf(hp, float(q.hp))
+		check(hp <= 1.6, "第 2 關第 %d 波血量倍率 %.2f <= 1.6" % [i + 1, hp])
+		if i > 0:
+			check(two[i].size() > two[i - 1].size(), "第 2 關第 %d 波敵人比前一波多 (%d vs %d)" % [i + 1, two[i].size(), two[i - 1].size()])
 	var win := _level_world(level2)
 	win.wave = win.max_wave
 	win.step()
@@ -1010,3 +1019,17 @@ func test_art_layouts() -> void:
 	for tex in [G.WALL_ARMOR, G.TURRET_BASE, G.TURRET_HEAD, G.CANNON_BASE, G.CANNON_HEAD, G.MINER_BASE, G.CORE_FORTRESS]:
 		var s: Vector2 = tex.get_size()
 		check(s.x == s.y and s.x <= 256.0, "建築貼圖是正方形、不超過 256 (%s)" % s)
+
+
+## 拆除按鈕寫出退費比例：正式資料 50%，沒寫比例是全額。
+func test_demolish_label_shows_refund() -> void:
+	game.start_level(0)
+	check(game.hud.tool_buttons["demolish"].text == "[X] Demolish
+50% refund", "拆除按鈕：%s" % game.hud.tool_buttons["demolish"].text)
+	var saved = game.defs.rules.refund_ratio
+	game.defs.rules.erase("refund_ratio")
+	game.start_level(0)
+	check(game.hud.tool_buttons["demolish"].text == "[X] Demolish
+Full refund", "沒寫比例：%s" % game.hud.tool_buttons["demolish"].text)
+	game.defs.rules.refund_ratio = saved
+	game.start_level(0)

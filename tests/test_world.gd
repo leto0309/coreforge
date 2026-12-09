@@ -15,6 +15,7 @@ func _initialize() -> void:
 		"test_map_generation",
 		"test_placement_rules",
 		"test_refund_ratio",
+		"test_spawn_interval_not_rounded",
 		"test_no_build_on_enemies",
 		"test_drill_conveyor_to_core",
 		"test_conveyor_backflow_and_spacing",
@@ -1016,7 +1017,7 @@ func test_no_build_on_enemies() -> void:
 
 
 ## #15（像 Mindustry）：建築是「可以打穿、但很貴」的格子，越硬越貴。
-## 同一排、同一個缺口（多走 12 格）：輸送帶（打穿多 6.5）直接咬穿；牆（打穿多 25）就繞過去。
+## 同一排、同一個缺口（多走 12 格）：輸送帶（打穿多 6.5）直接咬穿；牆（250 耐久，打穿多 17.5）就繞過去。
 func test_building_cost_scales_with_hp() -> void:
 	var results := {}
 	for type in ["conveyor", "wall"]:
@@ -1044,7 +1045,7 @@ func test_building_cost_scales_with_hp() -> void:
 	check(results.wall[0] == 0 and results.wall[1] > 5.0 and results.wall[2] > 10.0, "牆很硬：從缺口繞過去，沒有打穿牆 %s" % [results.wall])
 
 
-## 牆越厚，敵人願意繞的路越遠：缺口在最上方（多走約 30 格）。一層牆（打穿 +25）直接打；兩層（+50）就繞。
+## 牆越厚，敵人願意繞的路越遠：缺口在最上方（多走約 30 格）。一層牆（250 耐久，打穿 +17.5）直接打；兩層（+35）就繞。
 func test_thicker_wall_longer_detour() -> void:
 	var results := []
 	for layers in [[20], [20, 21]]:
@@ -1222,3 +1223,46 @@ func test_refund_ratio() -> void:
 		var d := defs.duplicate(true)
 		d.rules.refund_ratio = bad
 		check(Defs.validate(d) == "rules.refund_ratio must be a number from 0 to 1", "refund_ratio %.1f 被拒絕：%s" % [bad, Defs.validate(d)])
+	var odd := defs.duplicate(true)
+	odd.rules.refund_ratio = 0.3333333333
+	check(Defs.validate(odd).contains("whole percent"), "refund_ratio 必須是整數百分比：%s" % Defs.validate(odd))
+	var third := defs.duplicate(true)
+	third.rules.refund_ratio = 0.33
+	var w33 := World.new(third, 20, 12, 1, false)
+	check(w33.refund_amount(3) == 0 and w33.refund_amount(100) == 33 and w33.refund_amount(1) == 0, "33%%：3 銅退 0、100 退 33（整數計算、捨去）")
+	var almost := defs.duplicate(true)
+	almost.rules.refund_ratio = 0.99
+	var w99 := World.new(almost, 20, 12, 1, false)
+	check(w99.refund_amount(1) == 0 and w99.refund_amount(100) == 99, "99%%：1 銅退 0")
+
+
+## 出生間隔不是步長的整數倍（0.35 秒 = 10.5 步）：連續出怪時保留跨步的剩餘時間，20 隻總共花 19 × 0.35 秒（誤差一步內）。
+func test_spawn_interval_not_rounded() -> void:
+	var wd := blank_world()
+	wd.spawns = [Vector2i(1, 6)]
+	wd.rules = wd.rules.duplicate()
+	wd.rules.spawn_interval = 0.35
+	for i in 20:
+		wd.spawn_queue.append({"type": "crawler", "hp": 1.0})
+	var times: Array = []
+	var seen := 0
+	for t in 300:
+		wd.step()
+		if wd.enemies.size() > seen:
+			seen = wd.enemies.size()
+			times.append(wd.time)
+		for e in wd.enemies:
+			e.speed = 0.0
+	check(times.size() == 20, "20 隻都出生了 (%d)" % times.size())
+	var span: float = times[-1] - times[0]
+	check(absf(span - 19 * 0.35) <= World.TICK + 1e-6, "總時間 %.3f 秒，接近 19 × 0.35 = 6.65" % span)
+	# 佇列空了之後不累積：下一隻立刻出生，之後又照間隔
+	for t in 60:
+		wd.step()
+	wd.spawn_queue.append({"type": "crawler", "hp": 1.0})
+	wd.spawn_queue.append({"type": "crawler", "hp": 1.0})
+	var n := wd.enemies.size()
+	wd.step()
+	check(wd.enemies.size() == n + 1, "佇列閒置後第一隻立刻出生")
+	wd.step()
+	check(wd.enemies.size() == n + 1, "第二隻要等出生間隔")

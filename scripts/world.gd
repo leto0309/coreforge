@@ -132,6 +132,7 @@ var route_cost: Dictionary = {}   ## 路線點 -> 和 flow 同樣成本的成本
 var wave := 0
 var max_wave := 10
 var refund_ratio := 1.0   ## 拆除（和輸送帶／分流器互換）退回成本的比例，無條件捨去；rules.refund_ratio，沒寫是 1
+var refund_percent := 100 ## 同一個比例的整數百分比（驗證保證 refund_ratio 是 0.01 的倍數），退費用整數計算
 var wave_timer := 0.0
 var spawn_queue: Array = []
 var spawn_timer := 0.0
@@ -167,6 +168,7 @@ func _init(p_defs: Dictionary, width: int = DEFAULT_W, height: int = DEFAULT_H, 
 		resources[item] = int(rules.start_resources[item])
 	max_wave = int(rules.max_wave)
 	refund_ratio = float(rules.get("refund_ratio", 1.0))
+	refund_percent = roundi(refund_ratio * 100.0)
 	wave_timer = float(rules.first_wave_delay)
 	rng.seed = map_seed
 	if generate:
@@ -595,7 +597,7 @@ func _refund(cost: Dictionary) -> void:
 
 
 func refund_amount(n: int) -> int:
-	return floori(n * refund_ratio + 1.0e-9)
+	return n * refund_percent / 100   # 整數除法 = 無條件捨去，沒有浮點誤差
 
 
 func _add_building(type: String, pos: Vector2i, size: int, rot: int) -> Building:
@@ -1317,11 +1319,15 @@ func _update_waves(dt: float) -> void:
 		wave_timer -= dt
 		if wave_timer <= 0.0:
 			start_next_wave()
-	# 出生冷卻一律隨時間遞減（佇列空的時候也是），提前開波不會縮短間隔
-	spawn_timer = maxf(spawn_timer - dt, 0.0)
+	# 出生冷卻一律隨時間遞減（佇列空的時候也是），提前開波不會縮短間隔。
+	# 連續出怪時保留跨步的剩餘時間（間隔不是步長的整數倍也不會被捨到下一步，平均剛好是 spawn_interval）；
+	# 佇列空著時不累積，下一波的第一隻照舊立刻出生。
+	var fresh := spawn_timer <= 0.0   # 冷卻已歸零（佇列閒置過）：這一隻從頭計間隔，不拿這一步的時間當額度
+	spawn_timer -= dt
 	if not spawn_queue.is_empty() and not spawns.is_empty():
 		if spawn_timer <= TIME_EPS:
-			spawn_timer = float(rules.spawn_interval)
+			var interval := float(rules.spawn_interval)
+			spawn_timer = interval if fresh else maxf(spawn_timer + interval, 0.0)
 			var s: Dictionary = spawn_queue.pop_front()
 			var at := spawn_rr % spawns.size()
 			var turn := spawn_rr / spawns.size()
@@ -1329,6 +1335,8 @@ func _update_waves(dt: float) -> void:
 			var e := spawn_enemy(s.type, Vector2(spawns[at]) + Vector2(0.5, 0.5), s.hp)
 			if at < spawn_routes.size() and not spawn_routes[at].is_empty():
 				e.route = spawn_routes[at][turn % spawn_routes[at].size()].duplicate()
+	else:
+		spawn_timer = maxf(spawn_timer, 0.0)
 	if wave >= max_wave and spawn_queue.is_empty() and enemies.is_empty():
 		state = "won"
 

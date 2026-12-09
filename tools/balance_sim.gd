@@ -8,10 +8,12 @@ extends SceneTree
 ## replacement for playtesting: real players also use walls and cannons.
 ##
 ## Options (after "--"):
-##   --from=N          start the turret search at N (the result is then "first win from N", not "fewest")
+##   --from=N          start the turret search at N (the result is then "first win from N", not "fewest");
+##                     the search starts at 0 turrets when cannons are placed, else at 1
 ##   --only-current    skip the baseline
 ##   --baseline=PATH   compare with another defs file (default: the v0.4.1 file below), e.g.
-##                     --baseline=res://tools/defs_v050.json
+##                     --baseline=res://tools/defs_pre20.json (main before the second balance round, #20:
+##                     data/defs.json at commit 024e167; Level 1 numbers equal v0.5.0, and it has Level 2)
 ##   --cannons=N       place N cannons first (ammo refilled too), then search the turret count;
 ##                     compare with 0 to see what cannons are worth
 ##   --level=N         use level N's map, spawns and waves (default: the rules map and waves, = Level 1)
@@ -30,6 +32,7 @@ const CLEAR_TIME := 400.0     ## extra time after the last wave starts before a 
 const BASELINE_PATH := "res://tools/defs_v041.json"
 
 var start_k := 1
+var from_given := false
 var cannons := 0
 var level_index := -1   ## -1: no level (the rules map and waves); otherwise an index into defs.levels
 var baseline_path := BASELINE_PATH
@@ -46,10 +49,11 @@ func _initialize() -> void:
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--from="):
 			var n := arg.trim_prefix("--from=")
-			if not n.is_valid_int() or int(n) < 1 or int(n) > MAX_TURRETS:
-				_die("--from needs a whole number from 1 to %d: %s" % [MAX_TURRETS, arg])
+			if not n.is_valid_int() or int(n) < 0 or int(n) > MAX_TURRETS:
+				_die("--from needs a whole number from 0 to %d: %s" % [MAX_TURRETS, arg])
 				return
 			start_k = int(n)
+			from_given = true
 		elif arg == "--only-current":
 			only_current = true
 		elif arg.begins_with("--cannons="):
@@ -74,6 +78,8 @@ func _initialize() -> void:
 		else:
 			_die("unknown option: %s" % arg)
 			return
+	if not from_given and cannons > 0:
+		start_k = 0   # cannons alone may already hold
 	err = Defs.validate(cur)
 	if err == "":
 		err = _sim_preconditions(cur)
@@ -83,11 +89,12 @@ func _initialize() -> void:
 	var a := {}
 	if not only_current:
 		var old := Defs.load_defs(baseline_path)
-		err = Defs.validate(old, false)   # an old baseline may have no levels or categories
-		if err == "":
-			err = _sim_preconditions(old)
+		# an old baseline (v0.4.1) has no levels or categories: check only what it has; a newer one is checked fully
+		err = Defs.validate(old, old.has("levels"))
 		if err == "" and level_index >= 0 and (not old.has("levels") or old.levels.size() <= level_index):
 			err = "it has no level %d" % (level_index + 1)
+		if err == "":
+			err = _sim_preconditions(old)
 		if err != "":
 			_die("the baseline %s is invalid: %s" % [baseline_path, err])
 			return
@@ -100,12 +107,12 @@ func _initialize() -> void:
 	print("")
 	if a.is_empty():
 		print("no baseline (--only-current)")
-	elif a.status == "won" and b.status == "won" and a.from == 1 and b.from == 1 and not a.undetermined and not b.undetermined:
+	elif a.status == "won" and b.status == "won" and a.fewest and b.fewest:
 		print("fewest turrets   baseline %d  ->  current %d" % [a.k, b.k])
 		print("drills overall   baseline %.1f  ->  current %.1f" % [a.drills, b.drills])
 		print("drills for ammo in the busiest %ds   baseline %.1f  ->  current %.1f" % [int(WINDOW), a.peak_drills, b.peak_drills])
 	else:
-		print("not compared: both configs need a fewest-turret count (search from 1, no timeouts)")
+		print("not compared: both configs need a fewest-turret count (full search, no timeouts)")
 	quit(0)
 
 
@@ -123,6 +130,24 @@ func _sim_preconditions(defs: Dictionary) -> String:
 	for item in tdef.cost:
 		if item != "copper" and int(tdef.cost[item]) > 0:
 			return "the report only prices copper, but turrets also cost %s" % item
+	var level := _level(defs)
+	if not Defs.allowed_in_level(defs, "turret", level):
+		return "turrets cannot be built on this level"
+	if cannons > 0:
+		if not defs.buildings.has("cannon") or not Defs.allowed_in_level(defs, "cannon", level):
+			return "cannons cannot be built on this level"
+		var cdef: Dictionary = defs.buildings.cannon
+		var per_ingot := int(cdef.ammo.get("ingot", 0))
+		if per_ingot <= 0:
+			return "the cannon must use alloy (ingot) as ammo for this report"
+		if per_ingot > int(defs.rules.max_ammo):
+			return "rules.max_ammo (%d) is below the shots one alloy gives (%d), so cannons can never reload" % [int(defs.rules.max_ammo), per_ingot]
+		for item in cdef.cost:
+			if item != "copper" and item != "ingot" and int(cdef.cost[item]) > 0:
+				return "the report only prices copper and alloy, but cannons also cost %s" % item
+		var sdef: Dictionary = defs.buildings.smelter
+		if int(sdef.output.get("ingot", 0)) <= 0:
+			return "the smelter must make alloy (ingot) for this report"
 	return ""
 
 
@@ -188,8 +213,12 @@ func _report(label: String, defs: Dictionary) -> Dictionary:
 	var timeouts := 0
 	for k in range(start_k, MAX_TURRETS + 1):
 		var run := _run(defs, k)
-		print("  turrets %2d: %-7s t=%5.0fs core %4.0f/%d  turrets left %d  shots %d" % [
-			k, run.state, run.time, run.core_hp, int(defs.buildings.core.hp), run.turrets_left, run.shots])
+		if run.state == "short":
+			print("  only %d cannon(s) and %d turret(s) fit near the core (asked for %d and %d); stopping the search" % [run.placed_cannons, run.placed_turrets, cannons, k])
+			break
+		print("  turrets %2d: %-7s t=%5.0fs core %4.0f/%d  turrets left %d  shots %d%s" % [
+			k, run.state, run.time, run.core_hp, int(defs.buildings.core.hp), run.turrets_left, run.shots,
+			"  cannon shots %d" % run.cannon_shots if cannons > 0 else ""])
 		if run.state == "timeout":
 			timeouts += 1
 		if run.state == "won":
@@ -202,7 +231,8 @@ func _report(label: String, defs: Dictionary) -> Dictionary:
 	# "fewest" only when every smaller count was tried and actually lost
 	r["from_k"] = start_k
 	r["undetermined"] = timeouts > 0
-	if start_k == 1 and timeouts == 0:
+	var lowest := 0 if cannons > 0 else 1
+	if start_k <= lowest and timeouts == 0:
 		print("  fewest turrets: %d" % r.k)
 	elif timeouts > 0:
 		print("  won with %d turrets; fewest undetermined (%d smaller runs timed out)" % [r.k, timeouts])
@@ -222,15 +252,41 @@ func _report(label: String, defs: Dictionary) -> Dictionary:
 	for s in r.turret_shots:
 		ammo += ceili(float(s) / float(tdef.ammo.copper))
 	var game_short: int = maxi(build - start_cu - int(r.reward), 0) + ammo
-	var out := {"status": "won", "from": r.from_k, "k": r.k, "drills": INF, "peak_drills": INF, "undetermined": r.undetermined}
+	# cannons: build cost and alloy ammo; alloy comes from smelters fed with copper and coal by drills
+	var coal_needed := 0
+	var peak_alloy_s := 0.0
+	if cannons > 0:
+		var cdef: Dictionary = defs.buildings.cannon
+		var sdef: Dictionary = defs.buildings.smelter
+		var per_alloy := float(sdef.output.ingot)
+		var cu_in := float(sdef.input.get("copper", 0)) / per_alloy
+		var coal_in := float(sdef.input.get("coal", 0)) / per_alloy
+		var build_alloy := cannons * int(cdef.cost.get("ingot", 0))
+		var ammo_alloy := ceili(float(r.cannon_shots) / float(cdef.ammo.ingot))
+		var alloy := build_alloy + ammo_alloy
+		var alloy_cu := ceili(alloy * cu_in)
+		coal_needed = ceili(alloy * coal_in)
+		build += cannons * int(cdef.cost.get("copper", 0))
+		game_short += cannons * int(cdef.cost.get("copper", 0)) + alloy_cu
+		print("  cannons: build %d copper + %d alloy; ammo %d alloy (%d shots); all %d alloy = %d copper + %d coal through smelters" % [
+			cannons * int(cdef.cost.get("copper", 0)), build_alloy, ammo_alloy, r.cannon_shots, alloy, alloy_cu, coal_needed])
+		peak_alloy_s = float(r.peak_cannon_shots) / float(cdef.ammo.ingot) / WINDOW
+		print("  busiest %ds for cannons: %d shots = %.2f alloy/s -> %.1f smelters, %.1f copper + %.1f coal drills" % [
+			int(WINDOW), r.peak_cannon_shots, peak_alloy_s, peak_alloy_s * float(sdef.time) / per_alloy,
+			peak_alloy_s * cu_in * maxf(drill_t, World.TICK), peak_alloy_s * coal_in * maxf(drill_t, World.TICK)])
+		peak_alloy_s *= cu_in   # copper per second that goes into alloy, for the drill total below
+	var out := {"status": "won", "from": r.from_k, "k": r.k, "drills": INF, "peak_drills": INF, "undetermined": r.undetermined,
+		"fewest": start_k <= lowest and timeouts == 0}
 	if per_drill <= 0:
 		print("  a drill makes no copper in %.0f s, so drills cannot supply the %d copper needed" % [r.time, game_short])
 		return out
 	var drills := float(game_short) / float(per_drill)
-	print("  ammo %d copper, all from drills; one drill makes %d per game -> %.1f drills overall" % [ammo, per_drill, drills])
-	var peak_copper_s: float = float(r.peak_shots) / float(tdef.ammo.copper) / WINDOW
+	print("  ammo %d copper, all from drills; one drill makes %d per game -> %.1f copper drills overall%s" % [
+		ammo, per_drill, drills, " (+ %.1f coal drills)" % (float(coal_needed) / float(per_drill)) if coal_needed > 0 else ""])
+	var peak_copper_s: float = float(r.peak_shots) / float(tdef.ammo.copper) / WINDOW + peak_alloy_s
 	var peak_drills := peak_copper_s * maxf(drill_t, World.TICK)
-	print("  busiest %ds: %d shots = %.2f copper/s -> %.1f drills just to keep turrets fed" % [int(WINDOW), r.peak_shots, peak_copper_s, peak_drills])
+	print("  busiest %ds: %d turret shots%s = %.2f copper/s -> %.1f copper drills just to keep the guns fed" % [
+		int(WINDOW), r.peak_shots, " + cannon alloy" if cannons > 0 else "", peak_copper_s, peak_drills])
 	print("  copper mined by 4 drills before wave 1 (not counting belt travel): %d" % (4 * _mined(float(Defs.level_rules(defs, _level(defs)).first_wave_delay), drill_t)))
 	out.drills = drills
 	out.peak_drills = peak_drills
@@ -313,6 +369,8 @@ func _run(defs: Dictionary, k: int) -> Dictionary:
 				ok = false
 		if ok and w.place("turret", c):
 			turrets.append(w.building_at(c))
+	if guns.size() < cannons or turrets.size() < k:
+		return {"state": "short", "placed_cannons": guns.size(), "placed_turrets": turrets.size()}
 	w.resources["copper"] = int(Defs.level_rules(defs, _level(defs)).start_resources.get("copper", 0))   # so kill rewards can be measured
 	var reward := 0
 	var max_ammo := int(defs.rules.max_ammo)
@@ -325,12 +383,18 @@ func _run(defs: Dictionary, k: int) -> Dictionary:
 	ring.resize(window_ticks)
 	var ring_sum := 0
 	var peak := 0
+	var gun_ring := PackedInt32Array()
+	gun_ring.resize(window_ticks)
+	var gun_sum := 0
+	var gun_peak := 0
 	var tick := 0
 	while w.state == "playing" and w.time < cap:
 		var before_shots: Array = []
+		var before_gun: Array = []
 		for g in guns:
 			if w.buildings.has(g.id):
 				g.ammo = max_ammo
+			before_gun.append(g.shots)
 		for t in turrets:
 			if w.buildings.has(t.id):
 				t.ammo = max_ammo
@@ -346,6 +410,12 @@ func _run(defs: Dictionary, k: int) -> Dictionary:
 		ring_sum += tick_shots - ring[slot]
 		ring[slot] = tick_shots
 		peak = maxi(peak, ring_sum)
+		var gun_shots := 0
+		for i in guns.size():
+			gun_shots += guns[i].shots - int(before_gun[i])
+		gun_sum += gun_shots - gun_ring[slot]
+		gun_ring[slot] = gun_shots
+		gun_peak = maxi(gun_peak, gun_sum)
 		tick += 1
 		reward += maxi(int(w.resources.copper) - before, 0)
 	var left := 0
@@ -357,6 +427,10 @@ func _run(defs: Dictionary, k: int) -> Dictionary:
 	var total := 0
 	for s in per_turret:
 		total += s
+	var cannon_total := 0
+	for g in guns:
+		cannon_total += g.shots
 	var state := w.state if w.state != "playing" else "timeout"
 	return {"state": state, "time": w.time, "core_hp": w.core.hp if w.core else 0.0,
-		"turrets_left": left, "shots": total, "turret_shots": per_turret, "reward": reward, "peak_shots": peak}
+		"turrets_left": left, "shots": total, "turret_shots": per_turret, "reward": reward, "peak_shots": peak,
+		"cannon_shots": cannon_total, "peak_cannon_shots": gun_peak}

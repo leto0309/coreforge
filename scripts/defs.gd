@@ -119,8 +119,12 @@ static func _rules(defs: Dictionary, rules: Dictionary, path: String) -> String:
 		return err
 	if float(rules.max_wave) < 1 or float(rules.max_wave) != floorf(rules.max_wave):
 		return "%s.max_wave must be a positive integer" % path
-	if rules.has("refund_ratio") and (typeof(rules.refund_ratio) != TYPE_FLOAT or rules.refund_ratio < 0.0 or rules.refund_ratio > 1.0):
-		return "%s.refund_ratio must be a number from 0 to 1" % path
+	if rules.has("refund_ratio"):
+		var r = rules.refund_ratio
+		if typeof(r) != TYPE_FLOAT or r < 0.0 or r > 1.0:
+			return "%s.refund_ratio must be a number from 0 to 1" % path
+		if absf(r * 100.0 - roundf(r * 100.0)) > 1.0e-6:
+			return "%s.refund_ratio must be a whole percent (a multiple of 0.01)" % path
 	if rules.has("ore_layout"):
 		err = _ore_layout(rules.ore_layout, "%s.ore_layout" % path)
 		if err != "":
