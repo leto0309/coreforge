@@ -66,6 +66,7 @@ func _run_all() -> void:
 		"test_pipe_drag",
 		"test_build_menu",
 		"test_hover_shows_empty_water_tank",
+		"test_resource_counter_icons",
 	]
 	for t in tests:
 		_fresh_world()
@@ -832,3 +833,19 @@ func test_hover_shows_empty_water_tank() -> void:
 	text = game.hover_text()
 	check(not text.contains("Water"), "第 1 關不顯示水：%s" % text)
 	game.hover = Vector2i(-1, -1)
+
+
+## 頂欄資源：有圖示的顯示圖示和數量；沒有圖示的資源顯示名稱和數量。
+func test_resource_counter_icons() -> void:
+	var hud = game.hud
+	var kept: Dictionary = hud.resource_counts.duplicate()
+	var copper: HBoxContainer = hud._resource_counter("copper")
+	check(copper.get_child_count() == 2 and copper.get_child(0) is TextureRect and copper.get_child(1) is Label, "銅：圖示 + 數量")
+	game.defs.items["crystal"] = {"name": "Crystal", "color": "#88ffee"}
+	var crystal: HBoxContainer = hud._resource_counter("crystal")
+	check(crystal.get_child_count() == 2 and crystal.get_child(0) is Label and crystal.get_child(0).text == "Crystal", "沒有圖示的資源顯示名稱")
+	check(hud.resource_counts["crystal"] == crystal.get_child(1), "數量標籤有登記")
+	game.defs.items.erase("crystal")
+	copper.free()
+	crystal.free()
+	hud.resource_counts = kept   # 還原成畫面上的標籤

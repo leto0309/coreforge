@@ -127,6 +127,10 @@ scripts/package.ps1 打包發行版 zip（見「匯出 Windows 執行檔」）
    新增**全新類型**的建築仍需寫程式：`world.gd` 的 `offer()`（收什麼貨）、`step()`（每步做什麼）、`ACCEPTORS`（輸送帶能否接上），以及 `game.gd` 的 `_draw_building()`（外觀）。
 6. **更新順序固定**：建築依位置（列、行）排序更新，先物流、後戰鬥。相同配置不論建造順序，結果都一樣；兩條輸送帶匯流時會輪流收貨。
 
+## 素材來源
+
+- 爬蟲的行走貼圖：Warlock's Gauntlet 的「Top-down insectoid enemy animations」（Chitiniac），作者 rAum、jackFlower、DrZoliparia、Neil2D，來源 https://opengameart.org/content/top-down-insectoid-enemy-animations ，授權 CC BY 3.0（https://creativecommons.org/licenses/by/3.0/），未經修改。見 [assets/enemies/ATTRIBUTION.txt](assets/enemies/ATTRIBUTION.txt)。
+
 ## 兩週時程建議
 
 MVP 已經可以完整遊玩，剩下的時間可以這樣安排：

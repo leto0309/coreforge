@@ -81,20 +81,7 @@ func _build_top_bar() -> void:
 	resources.add_theme_constant_override("separation", 12)
 	row.add_child(resources)
 	for item in game.defs.items:
-		var counter := HBoxContainer.new()
-		counter.add_theme_constant_override("separation", 4)
-		resources.add_child(counter)
-		var icon := TextureRect.new()
-		icon.texture = game.item_icons.get(item)
-		icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-		icon.custom_minimum_size = Vector2(24, 24)
-		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		icon.tooltip_text = str(game.defs.items[item].name)
-		icon.mouse_filter = Control.MOUSE_FILTER_PASS
-		counter.add_child(icon)
-		var count := Label.new()
-		counter.add_child(count)
-		resource_counts[item] = count
+		resources.add_child(_resource_counter(item))
 	core_label = Label.new()
 	row.add_child(core_label)
 	wave_label = Label.new()
@@ -107,6 +94,30 @@ func _build_top_bar() -> void:
 	for b in [btn_wave, btn_pause, btn_speed, btn_help]:
 		row.add_child(b)
 
+
+## 頂欄的一種資源：圖示 + 數量。沒有圖示的資源改顯示名稱。
+func _resource_counter(item: String) -> HBoxContainer:
+	var counter := HBoxContainer.new()
+	counter.add_theme_constant_override("separation", 4)
+	var name_text := str(game.defs.items[item].name)
+	var texture: Texture2D = game.item_icons.get(item)
+	if texture != null:
+		var icon := TextureRect.new()
+		icon.texture = texture
+		icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		icon.custom_minimum_size = Vector2(24, 24)
+		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		icon.tooltip_text = name_text
+		icon.mouse_filter = Control.MOUSE_FILTER_PASS
+		counter.add_child(icon)
+	else:
+		var name_label := Label.new()
+		name_label.text = name_text
+		counter.add_child(name_label)
+	var count := Label.new()
+	counter.add_child(count)
+	resource_counts[item] = count
+	return counter
 
 func _build_bottom() -> void:
 	# 底部一列：左邊是說明文字（會換行），右下角是建造選單

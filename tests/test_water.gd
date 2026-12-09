@@ -32,6 +32,7 @@ func _initialize() -> void:
 		"test_categories",
 		"test_route_detours_around_walls",
 		"test_route_two_wall_layers",
+		"test_shot_heading_while_moving",
 		"test_level_map_seed",
 		"test_validate_baseline",
 		"test_boost_mark_with_partial_water",
@@ -597,3 +598,16 @@ func test_route_two_wall_layers() -> void:
 	check(cost[w.idx(Vector2i(9, 10))] == World.BUILDING_PATH_COST, "旁邊的空格打穿抵達格的牆，成本 = %d (%.1f)" % [int(World.BUILDING_PATH_COST), cost[w.idx(Vector2i(9, 10))]])
 	var edge := _wall_run([10], 24, false, 9)
 	check(edge.arrived and edge.max_y < 13.0 and edge.broken == [10], "牆在抵達格上：打牆，不繞缺口 %s" % [edge])
+
+
+## 敵人邊走邊打側面的建築：攻擊方向朝目標，行進方向朝前，同一步移動不會蓋掉攻擊方向。
+func test_shot_heading_while_moving() -> void:
+	var w := _world()
+	_put(w, "wall", Vector2i(5, 6))
+	w.recompute_flow()
+	var e := w.spawn_enemy("crawler", Vector2(5.5, 5.5))
+	w._update_enemy(e, World.TICK)
+	check(e.cooldown > 0.0, "同一步開火了")
+	check(e.is_moving, "同一步也在移動")
+	check(absf(absf(e.shot_heading) - PI) < 0.01, "攻擊方向朝南邊的牆 (%.2f)" % e.shot_heading)
+	check(absf(e.heading - PI * 0.5) < 0.3, "行進方向朝東邊的核心 (%.2f)" % e.heading)

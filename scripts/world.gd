@@ -74,6 +74,7 @@ class Building:
 
 class Enemy:
 	var heading := 0.0
+	var shot_heading := 0.0   ## 最近一次開火的方向（攻擊動畫用；移動不會改它）
 	var animation_time := 0.0
 	var is_moving := false
 	var distance_walked := 0.0
@@ -1232,7 +1233,8 @@ func _enemy_shoot(e: Enemy, b: Building) -> void:
 		return
 	e.cooldown = e.reload
 	projectiles.append({"pos": e.pos, "from": e.pos, "tid": b.id, "dmg": e.shot_damage, "kind": e.type})
-	e.heading = Vector2.UP.angle_to(tc - e.pos)
+	e.shot_heading = Vector2.UP.angle_to(tc - e.pos)
+	e.heading = e.shot_heading
 
 
 ## 子彈追著目標建築飛行；抵達時造成傷害，目標已被拆掉則子彈消失。

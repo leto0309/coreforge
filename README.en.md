@@ -125,6 +125,10 @@ Key techniques:
    A **brand-new kind** of building still needs code: `offer()` (what it accepts), `step()` (what it does each tick) and `ACCEPTORS` (whether conveyors connect to it) in `world.gd`, plus `_draw_building()` (how it looks) in `game.gd`.
 6. **Fixed update order**: buildings update sorted by position (row, then column), logistics before combat. The same layout gives the same result no matter the build order, and two conveyors merging into one take turns.
 
+## Credits
+
+- Crawler walking sprite: "Top-down insectoid enemy animations" (Chitiniac) from Warlock's Gauntlet by rAum, jackFlower, DrZoliparia and Neil2D, https://opengameart.org/content/top-down-insectoid-enemy-animations, licensed under CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/). Used without modification. See [assets/enemies/ATTRIBUTION.txt](assets/enemies/ATTRIBUTION.txt).
+
 ## Two-week plan
 
 The MVP is fully playable. One way to use the remaining time:
