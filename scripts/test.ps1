@@ -50,7 +50,7 @@ function Invoke-GodotStep([string]$Name, [string[]]$GodotArgs) {
 }
 
 Invoke-GodotStep 'import' @('--headless', '--path', $project, '--import')
-Invoke-GodotStep 'art matches tools/art_gen.gd' @('--headless', '--path', $project, '-s', 'res://tools/art_gen.gd', '--', '--check')
+Invoke-GodotStep 'art matches tools/art_gen.gd' @('--headless', '--path', $project, '-s', 'res://tools/art_gen.gd')
 Invoke-GodotStep 'simulation tests' @('--headless', '--path', $project, '-s', 'res://tests/test_world.gd')
 Invoke-GodotStep 'water and level 2 tests' @('--headless', '--path', $project, '-s', 'res://tests/test_water.gd')
 Invoke-GodotStep 'input tests' @('--headless', '--path', $project, '-s', 'res://tests/test_input.gd')

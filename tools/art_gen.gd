@@ -2,10 +2,10 @@ extends SceneTree
 ## CoreForge 原創美術產生器：所有貼圖都由這個腳本用程式畫出來（不使用外部素材）。
 ## 風格參考團隊的素材方向：橄欖灰軍用金屬、斜切邊角、鉚釘、黃黑警示條；食人花甲蟲、橘色爬蟲；像素風礦物。
 ##
-## 產生（覆寫 assets/ 下的 PNG）：
+## 檢查（預設，不寫檔）：assets/ 下的 PNG 剛好是這個腳本的輸出（不多也不少），逐像素相同；否則回傳 1：
 ##   godot --headless --path . -s tools/art_gen.gd
-## 只檢查（不寫檔，和 assets/ 下的檔案逐像素比對，不同就回傳 1）：
-##   godot --headless --path . -s tools/art_gen.gd -- --check
+## 重新產生（覆寫 assets/ 下的 PNG，必須明確指定）：
+##   godot --headless --path . -s tools/art_gen.gd -- --write
 ##
 ## 圖集排版必須和 scripts/game.gd 一致：
 ##   crawler-walk.png   8 格 × 64×64，朝上（Rect2(frame * 64, 0, 64, 64)）
@@ -419,7 +419,7 @@ func crawler() -> Image:
 				var swing := sin(phase + pair * PI + (0.0 if side < 0.0 else PI)) * 0.42
 				var hip := Vector2(32 + side * 4, 24 + pair * 5.5)
 				var base_a := deg_to_rad(-40.0 + pair * 40.0)   # 前腳往前，後腳往後
-				var dir := Vector2(side * cos(base_a + swing * side), sin(base_a + swing * side))
+				var dir := Vector2(side * cos(base_a + swing), sin(base_a + swing))   # 左右只鏡射 x，相位差保留（三腳步態）
 				var knee := hip + dir * 9
 				var foot := knee + Vector2(side * 3.0, dir.y * 6.0 + 2.0)
 				cv.line(hip, knee, 3.2, outline)
@@ -673,10 +673,33 @@ func outputs() -> Dictionary:
 	}
 
 
+## assets/ 下所有 PNG（遞迴），res:// 路徑。
+func _asset_pngs(dir: String) -> Array:
+	var found: Array = []
+	for f in DirAccess.get_files_at(dir):
+		if f.ends_with(".png"):
+			found.append(dir.path_join(f))
+	for sub in DirAccess.get_directories_at(dir):
+		found.append_array(_asset_pngs(dir.path_join(sub)))
+	return found
+
+
 func _initialize() -> void:
-	var check := OS.get_cmdline_user_args().has("--check")
+	var args := OS.get_cmdline_user_args()
+	for a in args:
+		if a != "--write" and a != "--check":
+			printerr("unknown argument: ", a, " (use --write to regenerate; no argument or --check only checks)")
+			quit(2)
+			return
+	var check := not args.has("--write")
 	var bad := 0
 	var images := outputs()
+	if check:   # 不能有腳本以外的圖（例如合併時帶回來的外部素材），也不能少
+		var on_disk := _asset_pngs("res://assets")
+		for path in on_disk:
+			if not images.has(path):
+				printerr("not drawn by tools/art_gen.gd: ", path)
+				bad += 1
 	for path in images:
 		var im: Image = images[path]
 		var file := ProjectSettings.globalize_path(path)

@@ -952,6 +952,29 @@ func test_art_layouts() -> void:
 		check(s.x == s.y and int(s.x) % 2 == 0, "礦物圖集：2×2 正方形 (%s)" % s)
 	for item in ["copper", "coal", "ingot"]:
 		check(game.item_icons.has(item), "%s 有圖示" % item)
+	# 甲蟲死亡列（第 2 列）：可見面積逐格縮小
+	var fimg: Image = G.BRUTE_FLOWER.get_image()
+	var cell := int(flower.x) / 4
+	var areas: Array = []
+	for f in 4:
+		var n := 0
+		for y in range(2 * cell, 3 * cell):
+			for x in range(f * cell, (f + 1) * cell):
+				if fimg.get_pixel(x, y).a > 0.5:
+					n += 1
+		areas.append(n)
+	check(areas[0] > areas[1] and areas[1] > areas[2] and areas[2] > areas[3] and areas[3] > 0, "死亡列逐格縮小 %s" % [areas])
+	# 砲口：game.gd 算出的砲口位置換回貼圖座標，那裡要有砲管（不透明）
+	var head: Image = G.TURRET_HEAD.get_image()
+	var hs := float(head.get_width())
+	for side in [-1.0, 1.0]:
+		var mx: float = hs * 0.5 + side * G.TURRET_BARREL_OFFSET * hs / 38.0
+		var my: float = hs * 0.535 - G.TURRET_BARREL_LENGTH * hs / 38.0 + 3.0
+		check(head.get_pixel(int(mx), int(my)).a > 0.5, "機槍塔砲口 %s 有砲管 (%d, %d)" % [side, int(mx), int(my)])
+	check(head.get_pixel(int(hs * 0.5), int(hs * 0.535 - 15.0 * hs / 38.0 + 3.0)).a < 0.5, "兩根砲管中間是空的")
+	var cimg: Image = G.CANNON_HEAD.get_image()
+	var cs := float(cimg.get_width())
+	check(cimg.get_pixel(int(cs * 0.5), int(cs * 0.62 - 15.0 * cs / 30.0 + 3.0)).a > 0.5, "加農砲砲口有砲管")
 	for tex in [G.WALL_ARMOR, G.TURRET_BASE, G.TURRET_HEAD, G.CANNON_BASE, G.CANNON_HEAD, G.MINER_BASE, G.CORE_FORTRESS]:
 		var s: Vector2 = tex.get_size()
 		check(s.x == s.y and s.x <= 256.0, "建築貼圖是正方形、不超過 256 (%s)" % s)

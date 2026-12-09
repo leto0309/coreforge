@@ -129,8 +129,8 @@ Key techniques:
 
 All graphics are original. [tools/art_gen.gd](tools/art_gen.gd) draws them in code, following the team's art direction: olive military metal, a carnivorous-flower brute, an orange crawler and pixel-art ore. No third-party assets are used.
 
-- Regenerate: `godot --headless --path . -s tools/art_gen.gd` (overwrites the PNGs under `assets/`)
-- Check: `godot --headless --path . -s tools/art_gen.gd -- --check` (`scripts/test.ps1` runs it to confirm `assets/` matches the script)
+- Check (the default, writes nothing): `godot --headless --path . -s tools/art_gen.gd`. The PNGs under `assets/` must be exactly the ones the script draws, pixel for pixel; `scripts/test.ps1` runs it
+- Regenerate: `godot --headless --path . -s tools/art_gen.gd -- --write` (overwrites the PNGs under `assets/`)
 - To change a picture, edit the script and regenerate. The atlas layouts (frame counts, facing, barrel positions) are listed at the top of the script and must match `scripts/game.gd`
 
 ## Two-week plan

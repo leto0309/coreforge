@@ -131,8 +131,8 @@ scripts/package.ps1 打包發行版 zip（見「匯出 Windows 執行檔」）
 
 所有貼圖都是原創，由 [tools/art_gen.gd](tools/art_gen.gd) 用程式畫出來（風格參考團隊的素材方向：橄欖灰軍用金屬、食人花甲蟲、橘色爬蟲、像素風礦物），沒有使用外部素材。
 
-- 重新產生：`godot --headless --path . -s tools/art_gen.gd`（覆寫 `assets/` 下的 PNG）
-- 檢查：`godot --headless --path . -s tools/art_gen.gd -- --check`（`scripts/test.ps1` 會跑，確認 `assets/` 和腳本畫出來的一致）
+- 檢查（預設，不寫檔）：`godot --headless --path . -s tools/art_gen.gd`。`assets/` 下的 PNG 必須剛好是腳本畫的那些、逐像素相同；`scripts/test.ps1` 會跑
+- 重新產生：`godot --headless --path . -s tools/art_gen.gd -- --write`（覆寫 `assets/` 下的 PNG）
 - 要改圖就改腳本再重新產生；圖集排版（格數、朝向、砲管位置）寫在腳本開頭，必須和 `scripts/game.gd` 一致
 
 ## 兩週時程建議

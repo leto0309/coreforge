@@ -16,7 +16,7 @@
 | AC9a | 關卡：每關的建造清單、波次與規則覆蓋（沒寫的沿用 `rules`）生效；結束畫面可 Restart 同一關或 Level select；`Defs.validate()` 對錯誤的關卡資料回報清楚訊息；第 1 關行為與原本相同 | 自動測試（`tests/test_input.gd`、`tests/smoke.gd`） |
 | AC9b | 水（Issue #13）：水格只有幫浦能蓋；水管可旋轉、拖曳放置；儲水槽最多 1000；鑽頭 ×2、砲塔裝填 ×0.6 且耗水；敵人不能穿過水；第 1 關不受影響 | 自動測試（`tests/test_water.gd`） |
 | AC9 | 模擬邏輯與畫面分離；headless 自動測試涵蓋 AC2–AC7 與 AC9a、AC9b 的規則並全部通過；主場景 headless 煙霧測試沒有腳本錯誤 | `scripts/test.ps1` |
-| AC10 | 名稱、美術、地圖皆為原創，不使用其他遊戲的素材、名稱或地圖；所有貼圖由 `tools/art_gen.gd` 用程式畫出，`assets/` 必須和腳本的輸出一致 | 檢查、`tools/art_gen.gd --check`（`scripts/test.ps1`） |
+| AC10 | 名稱、美術、地圖皆為原創，不使用其他遊戲的素材、名稱或地圖；所有貼圖由 `tools/art_gen.gd` 用程式畫出，`assets/` 必須和腳本的輸出一致 | 檢查、`godot --headless --path . -s tools/art_gen.gd`（預設只檢查，`scripts/test.ps1` 會跑） |
 
 ## 尋路（Issue #15，像 Mindustry）
 
