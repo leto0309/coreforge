@@ -109,8 +109,11 @@ func _initialize() -> void:
 		print("no baseline (--only-current)")
 	elif a.status == "won" and b.status == "won" and a.fewest and b.fewest:
 		print("fewest turrets   baseline %d  ->  current %d" % [a.k, b.k])
-		print("drills overall   baseline %.1f  ->  current %.1f" % [a.drills, b.drills])
-		print("drills for ammo in the busiest %ds   baseline %.1f  ->  current %.1f" % [int(WINDOW), a.peak_drills, b.peak_drills])
+		print("copper drills overall   baseline %.1f  ->  current %.1f" % [a.drills, b.drills])
+		print("copper drills for ammo in the busiest %ds   baseline %.1f  ->  current %.1f" % [int(WINDOW), a.peak_drills, b.peak_drills])
+		if a.coal_drills > 0.0 or b.coal_drills > 0.0:
+			print("coal drills overall   baseline %.1f  ->  current %.1f" % [a.coal_drills, b.coal_drills])
+			print("coal drills for cannons in the busiest %ds   baseline %.1f  ->  current %.1f" % [int(WINDOW), a.peak_coal_drills, b.peak_coal_drills])
 	else:
 		print("not compared: both configs need a fewest-turret count (full search, no timeouts)")
 	quit(0)
@@ -122,18 +125,8 @@ func _sim_preconditions(defs: Dictionary) -> String:
 	if not is_finite(t) or t <= 0.0:
 		return "buildings.drill.time must be a positive number"
 	var level := _level(defs)
-	if _turrets_allowed(defs):
-		var tdef: Dictionary = defs.buildings.turret
-		var per_copper := int(tdef.ammo.get("copper", 0))
-		if per_copper <= 0:
-			return "the turret must use copper as ammo for this report"
-		if per_copper > int(defs.rules.max_ammo):
-			return "rules.max_ammo (%d) is below the shots one copper gives (%d), so turrets can never reload" % [int(defs.rules.max_ammo), per_copper]
-		for item in tdef.cost:
-			if item != "copper" and int(tdef.cost[item]) > 0:
-				return "the report only prices copper, but turrets also cost %s" % item
-	elif cannons == 0:
-		return "turrets cannot be built on this level (add --cannons=N to try cannons only)"
+	if cannons == 0 and _turret_problem(defs) != "":   # with cannons, turret limits only matter once the search adds one
+		return _turret_problem(defs)
 	if cannons > 0:
 		if not defs.buildings.has("cannon") or not Defs.allowed_in_level(defs, "cannon", level):
 			return "cannons cannot be built on this level"
@@ -149,17 +142,39 @@ func _sim_preconditions(defs: Dictionary) -> String:
 	return ""
 
 
-func _turrets_allowed(defs: Dictionary) -> bool:
-	return Defs.allowed_in_level(defs, "turret", _level(defs))
+## Why turrets can't be part of the search on this level, or "".
+func _turret_problem(defs: Dictionary) -> String:
+	if not Defs.allowed_in_level(defs, "turret", _level(defs)):
+		return "turrets cannot be built on this level (add --cannons=N to try cannons only)"
+	var tdef: Dictionary = defs.buildings.turret
+	var per_copper := int(tdef.ammo.get("copper", 0))
+	if per_copper <= 0:
+		return "the turret must use copper as ammo for this report"
+	if per_copper > int(defs.rules.max_ammo):
+		return "rules.max_ammo (%d) is below the shots one copper gives (%d), so turrets can never reload" % [int(defs.rules.max_ammo), per_copper]
+	for item in tdef.cost:
+		if item != "copper" and int(tdef.cost[item]) > 0:
+			return "the report only prices copper, but turrets also cost %s" % item
+	return ""
+
+
+## A smelter batch takes whole simulation steps (progress resets when it finishes), like World._update_smelter().
+func _batch_time(defs: Dictionary) -> float:
+	return ceili(float(defs.buildings.smelter.time) / World.TICK - 1.0e-6) * World.TICK
 
 
 ## Why alloy can't be made on this level with this recipe, or "" when smelters can supply it.
 func _alloy_problem(defs: Dictionary) -> String:
 	if not defs.buildings.has("smelter") or not Defs.allowed_in_level(defs, "smelter", _level(defs)):
 		return "smelters cannot be built on this level"
+	if not Defs.allowed_in_level(defs, "drill", _level(defs)):
+		return "drills cannot be built on this level, so the smelter gets no copper or coal"
 	var sdef: Dictionary = defs.buildings.smelter
 	if int(sdef.output.get("ingot", 0)) <= 0:
 		return "the smelter does not make alloy"
+	for item in sdef.input:
+		if item != "copper" and item != "coal" and int(sdef.input[item]) > 0:
+			return "the smelter needs %s, which this report cannot price (only copper and coal from drills)" % item
 	var batch := 0
 	for item in sdef.output:
 		batch += int(sdef.output[item])
@@ -231,9 +246,11 @@ func _report(label: String, defs: Dictionary) -> Dictionary:
 	print("copper ore tiles %d, mean distance to core centre %.1f, nearest %.1f" % [ore.count, ore.mean, ore.nearest])
 	var r := {}
 	var timeouts := 0
-	var max_k := MAX_TURRETS if _turrets_allowed(defs) else 0
-	if max_k == 0:
-		print("  turrets cannot be built here: cannons only")
+	var max_k := MAX_TURRETS
+	var turret_problem := _turret_problem(defs)
+	if turret_problem != "":
+		max_k = 0
+		print("  cannons only: %s" % turret_problem)
 	for k in range(start_k, max_k + 1):
 		var run := _run(defs, k)
 		if run.state == "short":
@@ -281,6 +298,7 @@ func _report(label: String, defs: Dictionary) -> Dictionary:
 		ammo += ceili(float(shots) / float(tdef.ammo.copper))
 	var game_short: int = maxi(build - start_cu - int(r.reward), 0) + ammo
 	var coal_needed := 0
+	var peak_coal_drills := 0.0
 	var supply_ok := true
 	if cannons > 0:
 		var cdef: Dictionary = defs.buildings.cannon
@@ -302,11 +320,11 @@ func _report(label: String, defs: Dictionary) -> Dictionary:
 			print("  cannons: build %d alloy (%d from the start stock) + ammo %d alloy (%d shots) -> %d smelter batches = %d copper + %d coal" % [
 				build_alloy, mini(build_alloy, int(start.get("ingot", 0))), ammo_alloy, r.cannon_shots, batches, alloy_cu, coal_needed])
 			var alloy_s := float(r.peak_cannon_shots) / float(cdef.ammo.ingot) / WINDOW
-			print("  busiest %ds for cannons alone: %d shots = %.2f alloy/s -> %.1f smelters, %.1f coal drills" % [
-				int(WINDOW), r.peak_cannon_shots, alloy_s, alloy_s * float(sdef.time) / per_batch,
-				alloy_s * float(sdef.input.get("coal", 0)) / per_batch * maxf(drill_t, World.TICK)])
-	var out := {"status": "won", "from": r.from_k, "k": r.k, "drills": INF, "peak_drills": INF, "undetermined": r.undetermined,
-		"fewest": start_k <= lowest and timeouts == 0}
+			peak_coal_drills = alloy_s * float(sdef.input.get("coal", 0)) / per_batch * maxf(drill_t, World.TICK)
+			print("  busiest %ds for cannons alone: %d shots = %.2f alloy/s -> %.1f smelters (%.3f s per batch), %.1f coal drills" % [
+				int(WINDOW), r.peak_cannon_shots, alloy_s, alloy_s * _batch_time(defs) / per_batch, _batch_time(defs), peak_coal_drills])
+	var out := {"status": "won", "from": r.from_k, "k": r.k, "drills": INF, "peak_drills": INF, "coal_drills": INF,
+		"peak_coal_drills": INF, "undetermined": r.undetermined, "fewest": start_k <= lowest and timeouts == 0}
 	if not supply_ok:
 		return out
 	if per_drill <= 0:
@@ -323,6 +341,8 @@ func _report(label: String, defs: Dictionary) -> Dictionary:
 	print("  copper mined by 4 drills before wave 1 (not counting belt travel): %d" % (4 * _mined(float(Defs.level_rules(defs, _level(defs)).first_wave_delay), drill_t)))
 	out.drills = drills
 	out.peak_drills = peak_drills
+	out.coal_drills = float(coal_needed) / float(per_drill)
+	out.peak_coal_drills = peak_coal_drills
 	return out
 
 
