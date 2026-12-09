@@ -1,0 +1,5 @@
+Chitiniac movement sprite from Warlock's Gauntlet.
+Artists: rAum, jackFlower, DrZoliparia, Neil2D.
+Source: https://opengameart.org/content/top-down-insectoid-enemy-animations
+License: CC BY 3.0, https://creativecommons.org/licenses/by/3.0/
+The original PNG is used without modification.

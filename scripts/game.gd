@@ -6,6 +6,21 @@ const World = preload("res://scripts/world.gd")
 const Defs = preload("res://scripts/defs.gd")
 const Hud = preload("res://scripts/hud.gd")
 
+const CRAWLER_SLIME := Color("82ef39")
+const BRUTE_ACID := Color("bc50fa")
+const CRAWLER_WALK := preload("res://assets/enemies/chitiniac-move.png")
+const BRUTE_FLOWER := preload("res://assets/enemies/brute-flower.png")
+const ORE_VEIN_ATLAS := preload("res://assets/resources/ore-veins.png")
+const RESOURCE_ATLAS := preload("res://assets/resources/ore-icons.png")
+const RESOURCE_ICON_CELLS := {"copper": Vector2i(0, 0), "coal": Vector2i(1, 0), "ingot": Vector2i(0, 1)}
+const CORE_FORTRESS := preload("res://assets/buildings/core-fortress.png")
+const WALL_ARMOR := preload("res://assets/buildings/wall-armor.png")
+const TURRET_BASE := preload("res://assets/buildings/turret-base.png")
+const TURRET_HEAD := preload("res://assets/buildings/turret-head.png")
+const CANNON_BASE := preload("res://assets/buildings/cannon-base.png")
+const CANNON_HEAD := preload("res://assets/buildings/cannon-head.png")
+const MINER_BASE := preload("res://assets/buildings/miner-base.png")
+const MINER_DRILL := preload("res://assets/buildings/miner-drill.png")
 const TS := 32.0                 ## 每格像素
 const MAX_STEPS_PER_FRAME := 8   ## 掉幀時最多補幾個模擬步
 const PAN_SPEED := 700.0
@@ -51,6 +66,7 @@ var last_pos := Vector2.ZERO   ## 拖曳手勢上一個滑鼠位置（單位是�
 var message := ""
 var message_t := 0.0
 var item_colors: Dictionary = {}
+var item_icons: Dictionary = {}
 var enemy_colors: Dictionary = {}   ## 敵人類型 -> Color（避免每幀解析色碼）
 var terrain_layer: Node2D
 var wave_layer: Node2D
@@ -67,6 +83,8 @@ class TerrainLayer extends Node2D:
 		if w == null:
 			return
 		var ts: float = game.TS
+		var atlas: Texture2D = game.ORE_VEIN_ATLAS
+		var ore_tile := atlas.get_size() * 0.5
 		draw_rect(Rect2(Vector2.ZERO, Vector2(w.w, w.h) * ts), game.C_GROUND_A)
 		for y in w.h:
 			for x in w.w:
@@ -81,15 +99,12 @@ class TerrainLayer extends Node2D:
 				else:
 					if (x + y) % 2 == 1:
 						draw_rect(r, game.C_GROUND_B)
-					if w.ORE_ITEM.has(t):
-						var col: Color = game.item_colors[w.ORE_ITEM[t]]
-						draw_rect(r, Color(col.lightened(0.3), 0.12))
+					if w.ORE_ITEM.has(t):   # 礦脈貼圖：兩種變化，顏色稍微深淺不同
 						var hsh := absi(x * 73856093 ^ y * 19349663)
-						for k in 3:
-							var ox := float((hsh >> (k * 5)) % 22) + 5.0
-							var oy := float((hsh >> (k * 5 + 3)) % 22) + 5.0
-							draw_circle(r.position + Vector2(ox, oy), 4.2, col.lightened(0.45))
-							draw_circle(r.position + Vector2(ox, oy), 3.5, col)
+						var variant := (hsh >> 4) % 2
+						var ore_row := 0 if t == w.T_COPPER else 1
+						var tint := Color.WHITE.lerp(Color("9c9eab"), float(hsh % 5) * 0.055)
+						draw_texture_rect_region(atlas, r, Rect2(Vector2(variant, ore_row) * ore_tile, ore_tile), tint)
 		var lines := PackedVector2Array()
 		for x in range(w.w + 1):
 			lines.append(Vector2(x, 0) * ts)
@@ -148,6 +163,7 @@ func _ready() -> void:
 	if world.error != "":
 		_show_fatal(map_error_text(world.error))
 		return
+	_load_item_icons()
 	hud.setup(self)
 	if _self_check_requested():
 		_run_self_check()
@@ -725,7 +741,7 @@ func _draw_conveyor(b: World.Building, r: Rect2, c: Vector2) -> void:
 			var t := fmod(phase + k * 0.5, 1.0) - 0.5
 			_draw_arrow(c + dir * t * TS * 0.7, dir, 8.0, C_BELT_ARROW)
 		for it in b.items:
-			_draw_item(item_point(b.rot, it, c), it.item)
+			_draw_belt_item(item_point(b.rot, it, c), it.item)
 		return
 	var arc := _corner_arc(shape, c, dir)
 	var corner: Vector2 = arc[0]
@@ -738,7 +754,7 @@ func _draw_conveyor(b: World.Building, r: Rect2, c: Vector2) -> void:
 		var ang := a0 + sweep * u
 		_draw_arrow(corner + Vector2.from_angle(ang) * TS * 0.5, Vector2.from_angle(ang + signf(sweep) * PI * 0.5), 8.0, C_BELT_ARROW)
 	for it in b.items:
-		_draw_item(item_point(b.rot, it, c), it.item)
+		_draw_belt_item(item_point(b.rot, it, c), it.item)
 
 
 ## 物品的位置（像素）：依物品自己的入口走直線或弧線；輸送帶轉向過的物品從轉向時的位置平滑接到新出口。
@@ -760,10 +776,39 @@ static func belt_point(shape: String, c: Vector2, dir: Vector2, p: float) -> Vec
 	return c + World.belt_offset(shape, dir, p) * TS
 
 
-func _draw_item(pos: Vector2, item: String) -> void:
-	var ic: Color = item_colors[item]
-	draw_circle(pos, 6.0, ic)
-	draw_arc(pos, 6.0, 0, TAU, 12, ic.lightened(0.5), 1.5)
+func _load_item_icons() -> void:
+	var atlas := RESOURCE_ATLAS.get_image()
+	var cell := atlas.get_size() / 2
+	for item in RESOURCE_ICON_CELLS:
+		var tile := atlas.get_region(Rect2i(RESOURCE_ICON_CELLS[item] * cell, cell))
+		var bounds := tile.get_used_rect()
+		if not bounds.has_area():
+			continue
+		var sprite := tile.get_region(bounds)
+		var scale := 24.0 / float(maxi(bounds.size.x, bounds.size.y))
+		sprite.resize(maxi(1, roundi(bounds.size.x * scale)),
+			maxi(1, roundi(bounds.size.y * scale)), Image.INTERPOLATE_LANCZOS)
+		item_icons[item] = ImageTexture.create_from_image(sprite)
+
+
+## Keep belt cargo legible against the rails and terrain.
+func _draw_belt_item(pos: Vector2, item: String) -> void:
+	if item == "ingot":
+		draw_circle(pos, 13.0, Color(0.23, 0.62, 1.0, 0.08), true, -1.0, true)
+		draw_circle(pos, 11.0, Color(0.27, 0.68, 1.0, 0.14), true, -1.0, true)
+	var tint := Color(1.16, 1.02, 0.72) if item == "copper" else Color.WHITE
+	_draw_item(pos, item, 20.0, tint)
+
+
+func _draw_item(pos: Vector2, item: String, pixels: float = 16.0, tint: Color = Color.WHITE) -> void:
+	var icon: Texture2D = item_icons.get(item)
+	if icon == null:
+		var color: Color = item_colors[item]
+		draw_circle(pos, pixels * 0.375, color)
+		return
+	var dimensions := icon.get_size()
+	var size := dimensions * (pixels / maxf(dimensions.x, dimensions.y))
+	draw_texture_rect(icon, Rect2(pos - size * 0.5, size), false, tint)
 
 
 ## 剛開火時為 1，FIRE_FLASH_TIME 秒內降到 0（用於閃光與後座力）。
@@ -786,7 +831,7 @@ func _draw_ammo(b: World.Building, r: Rect2) -> void:
 		draw_rect(r.grow(-1), Color("ff5555"), false, 2.0)
 
 
-const TURRET_BARREL_OFFSET := 3.2
+const TURRET_BARREL_OFFSET := 1.4
 const TURRET_BARREL_LENGTH := 15.0
 
 
@@ -811,43 +856,40 @@ static func shot_start(fx: Dictionary) -> Vector2:
 	return center
 
 
-## 機槍塔：小方底座、銅色機身、兩根細砲管輪流開火。
+## Draw an upward-facing head around its bearing, independently of its base.
+func _draw_weapon_head(texture: Texture2D, center: Vector2, direction: Vector2, size: float, pivot_y: float) -> void:
+	draw_set_transform(center, Vector2.UP.angle_to(direction))
+	draw_texture_rect(texture, Rect2(Vector2(-0.5, -pivot_y) * size, Vector2.ONE * size), false)
+	draw_set_transform(Vector2.ZERO)
+
+
 func _draw_turret(b: World.Building, r: Rect2, c: Vector2) -> void:
-	var accent: Color = item_colors["copper"]
-	draw_rect(r.grow(-3), Color("3a3f49"))
-	draw_rect(r.grow(-3), accent.darkened(0.35), false, 2.0)
-	draw_circle(c, 8.5, accent.darkened(0.15))
-	draw_arc(c, 8.5, 0, TAU, 16, accent.darkened(0.5), 1.5)
-	var bv := Vector2.from_angle(b.aim)
+	draw_texture_rect(TURRET_BASE, r, false)
+	var aim := Vector2.from_angle(b.aim)
+	draw_arc(c, 12.5, 0.0, TAU, 24, Color("ed9d4d"), 1.5, true)
+	_draw_weapon_head(TURRET_HEAD, c, aim, 38.0, 0.535)
+	for barrel in 2:
+		var muzzle := turret_muzzle(c, aim, barrel)
+		draw_line(muzzle - aim * 9.0, muzzle - aim * 2.0, Color("ffc277"), 1.0, true)
 	var fire := _fire_amount(b)
-	for k in 2:
-		var tip := turret_muzzle(c, bv, k)
-		draw_line(tip - bv * TURRET_BARREL_LENGTH, tip, Color("e6d3a3"), 3.0)
-		if fire > 0.0 and k == turret_barrel(b.shots):   # 兩根砲管輪流閃光
-			draw_circle(tip + bv * 2.0, 4.0 * fire, Color(1, 0.9, 0.45, fire))
+	if fire > 0.0 and b.shots > 0:
+		var tip := turret_muzzle(c, aim, turret_barrel(b.shots))
+		draw_circle(tip + aim * 2.0, 4.0 * fire, Color(1, 0.9, 0.45, fire))
 	_draw_ammo(b, r)
 
 
-## 加農砲：大八角底座、淡藍機身、一根粗短砲管，開火時有後座力。
 func _draw_cannon(b: World.Building, r: Rect2, c: Vector2) -> void:
-	var accent: Color = item_colors["ingot"]
-	var octagon := PackedVector2Array()
-	for k in 8:
-		octagon.append(c + Vector2.from_angle(PI / 8.0 + k * PI / 4.0) * 15.5)
-	draw_colored_polygon(octagon, Color("2b3a4d"))
-	octagon.append(octagon[0])
-	draw_polyline(octagon, accent.darkened(0.45), 2.0)
-	draw_circle(c, 11.0, accent.darkened(0.2))
-	draw_arc(c, 11.0, 0, TAU, 20, accent.darkened(0.55), 2.0)
-	var bv := Vector2.from_angle(b.aim)
+	draw_texture_rect(CANNON_BASE, r, false)
+	var aim := Vector2.from_angle(b.aim)
 	var fire := _fire_amount(b)
-	var recoil := 3.0 * fire
-	var start := c - bv * recoil
-	var tip := c + bv * (17.0 - recoil)
-	draw_line(start, tip, Color("c8dbe8"), 9.0)
-	draw_line(tip - bv * 3.0, tip, Color("1d2733"), 9.0)    # 砲口
+	var center := c - aim * (3.0 * fire)
+	draw_rect(r.grow(-2.5), Color("79c9ff"), false, 2.0)
+	_draw_weapon_head(CANNON_HEAD, center, aim, 30.0, 0.62)
+	var muzzle := center + aim * 15.0
+	var side := aim.orthogonal() * 3.0
+	draw_line(muzzle - side, muzzle + side, Color("a5e5ff"), 2.0, true)
 	if fire > 0.0:
-		draw_circle(tip + bv * 4.0, 6.0 * fire, Color(0.65, 0.9, 1.0, fire))
+		draw_circle(center + aim * 19.0, 6.0 * fire, Color(0.65, 0.9, 1.0, fire))
 	_draw_ammo(b, r)
 
 
@@ -904,41 +946,40 @@ func _draw_building(b: World.Building) -> void:
 		"tank":
 			_draw_tank(b, r)
 		"drill":
-			draw_rect(r.grow(-2), Color("7a5a33"))
-			draw_rect(r.grow(-2), Color("a57b45"), false, 2.0)
-			var item: String = World.ORE_ITEM.get(world.get_terrain(b.pos), "")
-			if item != "":
-				draw_circle(c, 7.0, item_colors[item])
-			var ang := b.progress * 4.0
-			for k in 2:
-				var v := Vector2.from_angle(ang + k * PI * 0.5) * 11.0
-				draw_line(c - v, c + v, Color("e8d4a8"), 3.0)
+			draw_texture_rect(MINER_BASE, r, false)
+			var frame_size := Vector2(MINER_DRILL.get_width() / 8.0, MINER_DRILL.get_height())
+			var cycle := b.progress / float(defs.buildings.drill.time)
+			var frame := clampi(floori(cycle * 24.0), 0, 23) % 8
+			draw_circle(c, 12.5, Color("25251b"))
+			draw_arc(c, 12.7, 0.0, TAU, 24, Color("e9cc55"), 2.0, true)
+			draw_texture_rect_region(MINER_DRILL, r.grow(4.0), Rect2(Vector2(frame * frame_size.x, 0), frame_size))
+			if not b.out.is_empty():
+				_draw_item(r.position + Vector2(TS - 7, 7), b.out[0], 12.0)
 		"router":
 			draw_rect(r.grow(-2), Color("4c5563"))
 			for dir in World.DIRS:
 				_draw_arrow(c + Vector2(dir) * 8.0, Vector2(dir), 6.0, Color("c9d1dc"), 2.0)
 			if not b.out.is_empty():
-				draw_circle(c, 5.0, item_colors[b.out[0]])
+				_draw_item(c, b.out[0], 12.0)
 		"smelter":
 			draw_rect(r.grow(-1), Color("5a2d2a"))
 			var glow := 0.35 + (0.65 * b.progress / float(defs.buildings.smelter.time))
 			draw_rect(r.grow(-8), Color(1.0, 0.45, 0.15, glow))
 			draw_rect(r.grow(-1), Color("8c4a3f"), false, 2.0)
 			if not b.out.is_empty():
-				draw_circle(r.position + Vector2(TS - 7, 7), 4.0, item_colors[b.out[0]])
+				_draw_item(r.position + Vector2(TS - 7, 7), b.out[0], 12.0)
 		"turret":
 			_draw_turret(b, r, c)
 		"cannon":
 			_draw_cannon(b, r, c)
 		"wall":
-			draw_rect(r.grow(-1), Color("56657a"))
-			draw_rect(r.grow(-5), Color("6d7f97"))
+			draw_texture_rect(WALL_ARMOR, r, false)
 		"core":
-			draw_rect(r.grow(-2), Color("244a6b"))
-			draw_rect(r.grow(-2), Color("5fb0ff"), false, 3.0)
-			var pulse := 0.6 + 0.4 * sin(world.time * 2.0)
-			var s := TS * 0.9
-			draw_colored_polygon(PackedVector2Array([c + Vector2(0, -s), c + Vector2(s, 0), c + Vector2(0, s), c + Vector2(-s, 0)]), Color(0.45, 0.8, 1.0, pulse))
+			draw_texture_rect(CORE_FORTRESS, r, false)
+			for corner in [Vector2(1, 1), Vector2(-1, 1), Vector2(1, -1), Vector2(-1, -1)]:
+				var anchor: Vector2 = c + corner * (r.size.x * 0.5 - 5.0)
+				draw_line(anchor, anchor - Vector2(corner.x * 12.0, 0), Color("68d6ff"), 2.5)
+				draw_line(anchor, anchor - Vector2(0, corner.y * 12.0), Color("68d6ff"), 2.5)
 	if b.boost > 0.0:
 		# 加速中的水滴標記（供水不足、水剛好被用完時也會顯示）
 		var drop := r.position + Vector2(7, 8)
@@ -953,13 +994,54 @@ func _draw_building(b: World.Building) -> void:
 func _draw_enemy(e: World.Enemy) -> void:
 	var p := e.pos * TS
 	var rad := e.radius * TS
-	var col: Color = enemy_colors[e.type]
-	draw_circle(p, rad, col)
-	draw_arc(p, rad, 0, TAU, 20, col.darkened(0.5), 2.0)
-	draw_circle(p + Vector2(rad * 0.35, -rad * 0.2), rad * 0.18, Color(1, 1, 0.8))
+	var since_shot := e.reload - e.cooldown
+	var spitting := e.cooldown > 0.0 and since_shot < 0.24
+	if e.type == "crawler":
+		var frame := floori(e.distance_walked * 8.0) % 8
+		var sprite_size := Vector2.ONE * rad * 2.5
+		var stretch := Vector2.ONE
+		if spitting:
+			var recoil := sin(PI * since_shot / 0.24)
+			stretch = Vector2(1.0 + 0.12 * recoil, 1.0 - 0.18 * recoil)
+		draw_set_transform(p, e.heading, stretch)
+		draw_texture_rect_region(CRAWLER_WALK, Rect2(-sprite_size * 0.5, sprite_size),
+			Rect2(frame * 64, 0, 64, 64))
+		draw_set_transform(Vector2.ZERO)
+	elif e.type == "brute":
+		var row := 3
+		var frame := floori(e.animation_time * 4.0) % 4
+		if spitting:
+			row = 1
+			frame = 0 if since_shot < 0.12 else 3
+		elif e.is_moving:
+			row = 0
+			frame = floori(e.distance_walked * 8.0) % 4
+		_draw_flower(p, rad, e.heading, row, frame)
+	else:
+		var col: Color = enemy_colors[e.type]
+		draw_circle(p, rad, col)
+		draw_arc(p, rad, 0, TAU, 20, col.darkened(0.5), 2.0)
+		draw_circle(p + Vector2(rad * 0.35, -rad * 0.2), rad * 0.18, Color(1, 1, 0.8))
+	if spitting:
+		var big := e.type == "brute"
+		var direction := Vector2.UP.rotated(e.heading)
+		var fade := 1.0 - since_shot / 0.24
+		var mouth := p + direction * rad * (0.35 if big else 0.85)
+		var color := BRUTE_ACID if big else CRAWLER_SLIME
+		draw_circle(mouth, rad * (0.18 + 0.22 * fade), Color(color, fade))
+		draw_circle(mouth + direction * rad * 0.4, maxf(1.0, rad * 0.16), Color(color.lightened(0.55), fade))
 	if e.hp < e.max_hp:
 		draw_rect(Rect2(p + Vector2(-rad, -rad - 6), Vector2(rad * 2, 3)), Color(0, 0, 0, 0.6))
 		draw_rect(Rect2(p + Vector2(-rad, -rad - 6), Vector2(rad * 2 * e.hp / e.max_hp, 3)), Color("ff6b6b"))
+
+
+func _draw_flower(p: Vector2, rad: float, heading: float, row: int, frame: int) -> void:
+	var cell := Vector2(BRUTE_FLOWER.get_size()) / 4.0
+	var size := Vector2.ONE * rad * 3.4
+	draw_set_transform(p, heading)
+	draw_texture_rect_region(BRUTE_FLOWER, Rect2(-size * 0.5, size),
+		Rect2(Vector2(frame, row) * cell, cell), Color.WHITE, false, true)
+	draw_set_transform(Vector2.ZERO)
 
 
 func _draw_effects(px: Rect2) -> void:
@@ -975,14 +1057,28 @@ func _draw_effects(px: Rect2) -> void:
 				draw_circle(fx.a * TS, fx.r * TS * (1.2 - a * 0.2), Color(0.6, 0.9, 1, a * 0.35))
 			"boom":
 				draw_arc(fx.a * TS, TS * (0.2 + (1.0 - a) * 0.6), 0, TAU, 20, Color(1, 0.6, 0.3, a), 3.0)
-			"muzzle":
-				# 敵人開火：一團很快縮小的亮點
-				draw_circle(fx.a * TS, TS * 0.28 * a + 2.0, Color(1, 0.9, 0.5, a))
-			"hit":
-				# 子彈命中建築：向外擴散的橘色圓環加一點亮光
-				var r := TS * (0.12 + (1.0 - a) * 0.38)
-				draw_circle(fx.a * TS, r, Color(1, 0.7, 0.3, a * 0.35))
-				draw_arc(fx.a * TS, r, 0, TAU, 16, Color(1, 0.6, 0.3, a), 2.0)
+			"flower_death":
+				_draw_flower(fx.a * TS, fx.radius * TS, fx.heading, 2, mini(3, floori((1.0 - a) * 4.0)))
+			"slime_hit", "acid_hit":
+				_draw_slime_impact(fx.a * TS, 1.0 - a, fx.type == "acid_hit")
+
+
+func _draw_slime_impact(center: Vector2, progress: float, acid: bool) -> void:
+	var color := BRUTE_ACID if acid else CRAWLER_SLIME
+	var spread := minf(progress * 4.0, 1.0)
+	var puddle_alpha := 1.0 - smoothstep(0.25, 0.85, progress)
+	var radius := (8.0 if acid else 4.0) * lerpf(0.4, 1.0, spread)
+	draw_circle(center, radius, Color(color.darkened(0.45), 0.68 * puddle_alpha))
+	draw_arc(center, radius, 0.0, TAU, 20, Color(color, puddle_alpha), 1.5)
+	for i in range(6):
+		var direction := Vector2.from_angle(TAU * float(i) / 6.0)
+		var drop := center + direction * radius * (1.0 + spread * (0.45 + 0.22 * (i % 3)))
+		draw_circle(drop, 2.0 * (1.0 - spread) + 0.5, Color(color.lightened(0.35), puddle_alpha))
+	if acid:
+		var vapor := smoothstep(0.18, 0.42, progress) * (1.0 - smoothstep(0.52, 1.0, progress))
+		for i in range(4):
+			var drift := Vector2(float(i) * 4.0 - 6.0, -3.0 - 13.0 * progress + 2.0 * (i % 2))
+			draw_circle(center + drift, 2.0 + 5.0 * progress, Color(color.lightened(0.5), vapor * 0.6))
 
 
 func _draw_ghost() -> void:
@@ -1007,17 +1103,20 @@ func _draw_ghost() -> void:
 	if d.has("range"):
 		draw_arc(c, float(d.range) * TS, 0, TAU, 64, Color(1, 1, 1, 0.35), 1.5)
 func _draw_projectile(px: Rect2) -> void:
-	for p in world.projectiles:
-		if not px.has_point(p.pos * TS):
+	for projectile in world.projectiles:
+		if not px.has_point(projectile.pos * TS):   # 畫面外的子彈不畫
 			continue
-		var head :Vector2= p.pos * TS
-		var target = world.buildings.get(p.tid)
-		var dir :=Vector2.RIGHT
-		if target!=null:
-			dir = (target.center()*TS-head).normalized()
-		var big: bool = p.kind == "brute"
-		var color:=Color(1.0,0.45,0.2) if big else Color(1.0,0.85,0.3)
-		var tail := head - dir * (14.0 if big else 2.0)
-		draw_line(tail, head, color, 3.0 if big else 2.0)
-		draw_circle(head, 3.5 if big else 2.5, color)
-	pass
+		var head: Vector2 = projectile.pos * TS
+		var target: World.Building = world.buildings.get(projectile.tid)
+		var direction := Vector2.UP
+		if target != null:
+			direction = head.direction_to(target.center() * TS)
+		var acid: bool = projectile.kind == "brute"
+		var color := BRUTE_ACID if acid else CRAWLER_SLIME
+		var radius := 4.6 if acid else 2.8
+		var tail := head - direction * radius * 2.7
+		draw_line(tail, head, Color(color, 0.5), radius)
+		draw_circle(tail, radius * 0.38, Color(color, 0.76))
+		draw_circle(head, radius, color.darkened(0.35))
+		draw_circle(head + direction * radius * 0.26, radius * 0.68, color)
+		draw_circle(head + direction * radius * 0.5, radius * 0.25, color.lightened(0.55))
