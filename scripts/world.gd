@@ -509,12 +509,14 @@ func can_place(type: String, c: Vector2i) -> String:
 		return ""
 	if existing != null:
 		return "This tile is already occupied"
-	if enemy_blocks(c):   # 蓋在敵人身上會讓牠停下來打腳下的建築，等於把牠定住（#19）
-		return MSG_ENEMIES
 	if type == "drill" and not ORE_ITEM.has(get_terrain(c)):
 		return "Drills must be placed on ore"
 	if not can_afford(defs.buildings[type].cost):
 		return "Not enough resources"
+	# 最後才檢查：回傳 MSG_ENEMIES 代表敵人是唯一的阻礙（拖曳靠這點決定要不要跳格）。
+	# 蓋在敵人身上會讓牠停下來打腳下的建築，等於把牠定住（#19）
+	if enemy_blocks(c):
+		return MSG_ENEMIES
 	return ""
 
 
@@ -528,6 +530,8 @@ func enemy_blocks(c: Vector2i) -> bool:
 	for e in enemies:
 		if e.hp <= 0.0:
 			continue
+		if cell.has_point(e.pos):   # 站在這一格（半徑再小都算）
+			return true
 		var nearest: Vector2 = e.pos.clamp(cell.position, cell.end)
 		if nearest.distance_to(e.pos) < e.radius - TOUCH_EPS:
 			return true

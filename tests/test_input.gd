@@ -913,4 +913,20 @@ func test_drag_skips_enemies() -> void:
 	game.pointer_moved(Vector2i(6, 11), 0)
 	game.press_left(Vector2i(3, 11))
 	check(not game.placing, "按在岩石上不會開始拖（即使敵人身體蓋到）")
+	# 錢不夠：往右鋪兩段用完銅，再往下拖到敵人格 → 不跳格、上一段不轉向，顯示錢不夠
+	game.select("conveyor")
+	game.rot = 0
+	var belt_cost := int(game.defs.buildings.conveyor.cost.copper)
+	w.resources.copper = 2 * belt_cost
+	e.pos = Vector2(7.5, 8.5)
+	game.press_left(Vector2i(6, 7))
+	game.pointer_moved(Vector2i(7, 7), L)
+	game.pointer_moved(Vector2i(7, 9), L)
+	var last_belt = w.building_at(Vector2i(7, 7))
+	check(last_belt != null and last_belt.rot == 0, "錢用完後上一段保留原方向（%s）" % [last_belt.rot if last_belt != null else -1])
+	check(w.building_at(Vector2i(7, 9)) == null and not game.placing, "錢不夠時不跳格、拖曳結束")
+	check(game.message == "Not enough resources", "顯示錢不夠：%s" % game.message)
+	game.pointer_moved(Vector2i(7, 9), 0)
+	game.press_left(Vector2i(7, 8))
+	check(not game.placing and w.building_at(Vector2i(7, 8)) == null, "零銅按在敵人格不會開始拖")
 	game.cancel()

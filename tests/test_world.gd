@@ -979,6 +979,10 @@ func test_no_build_on_enemies() -> void:
 		check(wd.can_place("wall", Vector2i(edge, 5)) == "", "只碰到格線 x = %d 不算" % edge)
 		e.pos = Vector2(edge - e.radius + 0.001, 5.5)
 		check(wd.can_place("wall", Vector2i(edge, 5)) == "Enemies are in the way", "蓋到 0.001 格就擋（x = %d）" % edge)
+	e.radius = 0.00005   # 半徑極小的自訂敵人：站的那一格仍然不能蓋
+	e.pos = Vector2(7.5, 7.5)
+	check(wd.can_place("wall", Vector2i(7, 7)) == "Enemies are in the way", "半徑極小的敵人站的格子也擋")
+	e.radius = float(defs.enemies.crawler.radius)
 	e.pos = Vector2(9.5, 9.5)   # 走開了
 	check(wd.can_place("wall", Vector2i(5, 5)) == "" and wd.place("wall", Vector2i(5, 5)), "敵人走開後可以蓋")
 	e.pos = Vector2(3.5, 3.5)
