@@ -68,6 +68,7 @@ func _run_all() -> void:
 		"test_hover_shows_empty_water_tank",
 		"test_resource_counter_icons",
 		"test_drag_skips_enemies",
+		"test_art_layouts",
 	]
 	for t in tests:
 		_fresh_world()
@@ -936,3 +937,21 @@ func test_drag_skips_enemies() -> void:
 	game.press_left(Vector2i(7, 8))
 	check(not game.placing and w.building_at(Vector2i(7, 8)) == null, "零銅按在敵人格不會開始拖")
 	game.cancel()
+
+
+## 貼圖的尺寸和 game.gd 的圖集排版一致（tools/art_gen.gd 開頭有說明）。
+func test_art_layouts() -> void:
+	var G = game.get_script()
+	check(G.CRAWLER_WALK.get_size() == Vector2(512, 64), "爬蟲：8 格 × 64×64 (%s)" % G.CRAWLER_WALK.get_size())
+	var flower: Vector2 = G.BRUTE_FLOWER.get_size()
+	check(flower.x == flower.y and int(flower.x) % 4 == 0, "甲蟲：正方形 4×4 格 (%s)" % flower)
+	var drill: Vector2 = G.MINER_DRILL.get_size()
+	check(drill.x == drill.y * 8.0, "鑽頭：8 格橫排 (%s)" % drill)
+	for tex in [G.ORE_VEIN_ATLAS, G.RESOURCE_ATLAS]:
+		var s: Vector2 = tex.get_size()
+		check(s.x == s.y and int(s.x) % 2 == 0, "礦物圖集：2×2 正方形 (%s)" % s)
+	for item in ["copper", "coal", "ingot"]:
+		check(game.item_icons.has(item), "%s 有圖示" % item)
+	for tex in [G.WALL_ARMOR, G.TURRET_BASE, G.TURRET_HEAD, G.CANNON_BASE, G.CANNON_HEAD, G.MINER_BASE, G.CORE_FORTRESS]:
+		var s: Vector2 = tex.get_size()
+		check(s.x == s.y and s.x <= 256.0, "建築貼圖是正方形、不超過 256 (%s)" % s)

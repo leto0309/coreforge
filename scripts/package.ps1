@@ -101,11 +101,8 @@ try {
 
     # 3. Package the whole export folder (exe plus any runtime files, subfolders included) and the player notes.
     $creditsBlock = @"
-Credits: crawler walking sprite "Top-down insectoid enemy animations"
-(Chitiniac) from Warlock's Gauntlet by rAum, jackFlower, DrZoliparia and
-Neil2D, https://opengameart.org/content/top-down-insectoid-enemy-animations
-License: CC BY 3.0, https://creativecommons.org/licenses/by/3.0/
-Used without modification.
+Art: all graphics are original, drawn for CoreForge by the script
+tools/art_gen.gd in the source repository. No third-party assets.
 "@
     $readme = @"
 CoreForge v$Version (Windows 64-bit)
@@ -147,8 +144,8 @@ $creditsBlock
     foreach ($k in $expectedKeys) { if ($expected[$k] -ne $actual[$k]) { throw "Zipped file differs: $k" } }
     Write-Host "Packaged files: $($expectedKeys -join ', ')"
     $notes = Get-Content -LiteralPath (Join-Path $check 'README.txt') -Raw
-    # The whole credits block must be there word for word (CC BY 3.0 attribution).
-    if (-not $notes.Contains($creditsBlock)) { throw 'README.txt in the zip is missing the asset credits block' }
+    # The art note must be there word for word.
+    if (-not $notes.Contains($creditsBlock)) { throw 'README.txt in the zip is missing the art note' }
     Invoke-Checked 'self-check of the unzipped exe' (Join-Path $check 'CoreForge.exe') @('--headless', '--', '--self-check') 'SELF-CHECK OK' $check
 
     $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()

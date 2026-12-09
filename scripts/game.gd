@@ -8,7 +8,7 @@ const Hud = preload("res://scripts/hud.gd")
 
 const CRAWLER_SLIME := Color("82ef39")
 const BRUTE_ACID := Color("bc50fa")
-const CRAWLER_WALK := preload("res://assets/enemies/chitiniac-move.png")
+const CRAWLER_WALK := preload("res://assets/enemies/crawler-walk.png")
 const BRUTE_FLOWER := preload("res://assets/enemies/brute-flower.png")
 const ORE_VEIN_ATLAS := preload("res://assets/resources/ore-veins.png")
 const RESOURCE_ATLAS := preload("res://assets/resources/ore-icons.png")

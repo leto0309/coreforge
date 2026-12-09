@@ -1,0 +1,702 @@
+extends SceneTree
+## CoreForge 原創美術產生器：所有貼圖都由這個腳本用程式畫出來（不使用外部素材）。
+## 風格參考團隊的素材方向：橄欖灰軍用金屬、斜切邊角、鉚釘、黃黑警示條；食人花甲蟲、橘色爬蟲；像素風礦物。
+##
+## 產生（覆寫 assets/ 下的 PNG）：
+##   godot --headless --path . -s tools/art_gen.gd
+## 只檢查（不寫檔，和 assets/ 下的檔案逐像素比對，不同就回傳 1）：
+##   godot --headless --path . -s tools/art_gen.gd -- --check
+##
+## 圖集排版必須和 scripts/game.gd 一致：
+##   crawler-walk.png   8 格 × 64×64，朝上（Rect2(frame * 64, 0, 64, 64)）
+##   brute-flower.png   4×4 格，朝上；列 0 走路、列 1 吐酸（用第 0、3 格）、列 2 死亡、列 3 待機
+##   ore-veins.png      2×2：欄 = 變化，列 0 銅、列 1 煤
+##   ore-icons.png      2×2：銅 (0,0)、煤 (1,0)、合金 (0,1)
+##   miner-drill.png    8 格橫排，轉一圈的三分之一（鑽頭三重對稱，循環無接縫）
+##   turret-head.png    朝上，轉軸在 53.5% 高，兩根砲管在中線 ±1.4/38 寬、頂端在 14% 高
+##   cannon-head.png    朝上，轉軸在 62% 高，砲口在 12% 高
+
+const SS := 2   ## 超取樣倍數：先畫大兩倍再縮小，邊緣自然平滑
+
+# 調色盤（橄欖灰金屬）
+const M_SHADOW := Color("1b1e19")
+const M_DARK := Color("2d312a")
+const M_BASE := Color("454b40")
+const M_MID := Color("5a6153")
+const M_LIGHT := Color("79806f")
+const M_HI := Color("9ca290")
+const RIVET := Color("a7ad9b")
+const HAZARD_Y := Color("d8ad2f")
+const HAZARD_K := Color("1d1d1a")
+const COPPER_ACCENT := Color("ed9d4d")
+const CANNON_ACCENT := Color("79c9ff")
+const CORE_GLOW := Color("5fd3ff")
+
+
+## 畫布：座標用「設計單位」（輸出像素），內部乘上 SS。
+class Canvas:
+	var img: Image
+	var k: float
+
+	func _init(w: int, h: int, scale: int) -> void:
+		k = scale
+		img = Image.create_empty(w * scale, h * scale, false, Image.FORMAT_RGBA8)
+		img.fill(Color(0, 0, 0, 0))
+
+	func _put(x: int, y: int, c: Color) -> void:
+		if x < 0 or y < 0 or x >= img.get_width() or y >= img.get_height():
+			return
+		if c.a >= 1.0:
+			img.set_pixel(x, y, c)
+		else:
+			img.set_pixel(x, y, img.get_pixel(x, y).blend(c))
+
+	func rect(x: float, y: float, w: float, h: float, c: Color) -> void:
+		var r := Rect2i(roundi(x * k), roundi(y * k), roundi(w * k), roundi(h * k))
+		if c.a >= 1.0:
+			img.fill_rect(r, c)
+			return
+		for py in range(r.position.y, r.end.y):
+			for px in range(r.position.x, r.end.x):
+				_put(px, py, c)
+
+	## 斜面方塊：上、左亮，下、右暗。
+	func bevel(x: float, y: float, w: float, h: float, t: float, base: Color, light: Color, dark: Color) -> void:
+		rect(x, y, w, h, base)
+		poly(PackedVector2Array([Vector2(x, y), Vector2(x + w, y), Vector2(x + w - t, y + t), Vector2(x + t, y + t)]), light)
+		poly(PackedVector2Array([Vector2(x, y), Vector2(x + t, y + t), Vector2(x + t, y + h - t), Vector2(x, y + h)]), light.lerp(base, 0.35))
+		poly(PackedVector2Array([Vector2(x, y + h), Vector2(x + t, y + h - t), Vector2(x + w - t, y + h - t), Vector2(x + w, y + h)]), dark)
+		poly(PackedVector2Array([Vector2(x + w, y), Vector2(x + w, y + h), Vector2(x + w - t, y + h - t), Vector2(x + w - t, y + t)]), dark.lerp(base, 0.3))
+
+	## 斜切四角的方塊（八角形）。
+	func chamfer(x: float, y: float, w: float, h: float, cut: float, c: Color) -> void:
+		poly(octagon(x, y, w, h, cut), c)
+
+	static func octagon(x: float, y: float, w: float, h: float, cut: float) -> PackedVector2Array:
+		return PackedVector2Array([Vector2(x + cut, y), Vector2(x + w - cut, y), Vector2(x + w, y + cut), Vector2(x + w, y + h - cut),
+			Vector2(x + w - cut, y + h), Vector2(x + cut, y + h), Vector2(x, y + h - cut), Vector2(x, y + cut)])
+
+	func poly(pts: PackedVector2Array, c: Color) -> void:
+		var scaled := PackedVector2Array()
+		var lo := Vector2(INF, INF)
+		var hi := Vector2(-INF, -INF)
+		for p in pts:
+			var q := p * k
+			scaled.append(q)
+			lo = lo.min(q)
+			hi = hi.max(q)
+		for py in range(floori(lo.y), ceili(hi.y) + 1):
+			for px in range(floori(lo.x), ceili(hi.x) + 1):
+				if Geometry2D.is_point_in_polygon(Vector2(px + 0.5, py + 0.5), scaled):
+					_put(px, py, c)
+
+	## 旋轉的橢圓（angle 弧度，0 = rx 沿 x 軸）。
+	func ellipse(cx: float, cy: float, rx: float, ry: float, angle: float, c: Color) -> void:
+		var rr := maxf(rx, ry) * k
+		var ca := cos(angle)
+		var sa := sin(angle)
+		for py in range(floori(cy * k - rr), ceili(cy * k + rr) + 1):
+			for px in range(floori(cx * k - rr), ceili(cx * k + rr) + 1):
+				var dx := (px + 0.5) / k - cx
+				var dy := (py + 0.5) / k - cy
+				var u := dx * ca + dy * sa
+				var v := -dx * sa + dy * ca
+				if (u * u) / (rx * rx) + (v * v) / (ry * ry) <= 1.0:
+					_put(px, py, c)
+
+	func circle(cx: float, cy: float, r: float, c: Color) -> void:
+		ellipse(cx, cy, r, r, 0.0, c)
+
+	func ring(cx: float, cy: float, r0: float, r1: float, c: Color) -> void:
+		for py in range(floori((cy - r1) * k), ceili((cy + r1) * k) + 1):
+			for px in range(floori((cx - r1) * k), ceili((cx + r1) * k) + 1):
+				var d := Vector2((px + 0.5) / k - cx, (py + 0.5) / k - cy).length()
+				if d >= r0 and d <= r1:
+					_put(px, py, c)
+
+	## 球面明暗的圓：左上亮、右下暗。
+	func shaded_circle(cx: float, cy: float, r: float, base: Color) -> void:
+		for py in range(floori((cy - r) * k), ceili((cy + r) * k) + 1):
+			for px in range(floori((cx - r) * k), ceili((cx + r) * k) + 1):
+				var d := Vector2((px + 0.5) / k - cx, (py + 0.5) / k - cy)
+				if d.length() <= r:
+					var lit := clampf(-(d.x + d.y) / (r * 1.6), -1.0, 1.0)
+					_put(px, py, base.lightened(lit * 0.35) if lit > 0.0 else base.darkened(-lit * 0.35))
+
+	func line(a: Vector2, b: Vector2, width: float, c: Color) -> void:
+		var n := (b - a).orthogonal().normalized() * width * 0.5
+		poly(PackedVector2Array([a + n, b + n, b - n, a - n]), c)
+
+	## 黃黑斜紋警示條。
+	func hazard(x: float, y: float, w: float, h: float, period: float) -> void:
+		for py in range(roundi(y * k), roundi((y + h) * k)):
+			for px in range(roundi(x * k), roundi((x + w) * k)):
+				var band := floori(((px + py) / k) / period)
+				_put(px, py, HAZARD_Y if band % 2 == 0 else HAZARD_K)
+
+	func rivet(cx: float, cy: float, r: float) -> void:
+		circle(cx + r * 0.25, cy + r * 0.25, r, M_SHADOW)
+		circle(cx, cy, r, RIVET)
+		circle(cx - r * 0.3, cy - r * 0.3, r * 0.4, Color.WHITE.lerp(RIVET, 0.5))
+
+	## 金屬髒污：已經畫過的像素隨機變亮或變暗一點（固定種子，結果可重現）。
+	func grime(rng: RandomNumberGenerator, amount: float) -> void:
+		for py in img.get_height():
+			for px in img.get_width():
+				var c := img.get_pixel(px, py)
+				if c.a <= 0.0:
+					continue
+				var n := rng.randf_range(-amount, amount)
+				img.set_pixel(px, py, c.lightened(n) if n > 0.0 else c.darkened(-n))
+
+	func finish() -> Image:
+		var out := img.duplicate()
+		out.resize(img.get_width() / int(k), img.get_height() / int(k), Image.INTERPOLATE_LANCZOS)
+		return out
+
+
+# ---------------------------------------------------------------- 建築
+
+func _rivets_square(cv: Canvas, inset: float, size: float, r: float) -> void:
+	for p: Vector2 in [Vector2(inset, inset), Vector2(size - inset, inset), Vector2(inset, size - inset), Vector2(size - inset, size - inset)]:
+		cv.rivet(p.x, p.y, r)
+
+
+func wall() -> Image:
+	var cv := Canvas.new(128, 128, SS)
+	cv.chamfer(2, 2, 124, 124, 10, M_SHADOW)
+	cv.bevel(5, 5, 118, 118, 6, M_BASE, M_LIGHT, M_DARK)
+	# 四塊斜切的裝甲板，中間留一條警示帶
+	for q: Vector2 in [Vector2(14, 14), Vector2(66, 14), Vector2(14, 76), Vector2(66, 76)]:
+		cv.chamfer(q.x, q.y, 48, 38, 7, M_DARK)
+		cv.chamfer(q.x + 2, q.y + 2, 44, 34, 6, M_MID)
+		cv.rect(q.x + 6, q.y + 6, 36, 3, M_LIGHT)
+	cv.rect(10, 56, 108, 16, M_SHADOW)
+	cv.hazard(12, 58, 104, 12, 7.0)
+	for x: float in [24.0, 64.0, 104.0]:
+		cv.rivet(x, 64, 3.2)
+	_rivets_square(cv, 11, 128, 3.0)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 101
+	cv.grime(rng, 0.05)
+	return cv.finish()
+
+
+func turret_base() -> Image:
+	var cv := Canvas.new(128, 128, SS)
+	cv.chamfer(3, 3, 122, 122, 18, M_SHADOW)
+	cv.chamfer(6, 6, 116, 116, 16, M_BASE)
+	cv.chamfer(6, 6, 116, 8, 4, M_LIGHT)
+	cv.chamfer(16, 16, 96, 96, 12, M_DARK)
+	cv.chamfer(19, 19, 90, 90, 11, M_MID)
+	# 轉台座圈
+	cv.circle(64, 64, 36, M_SHADOW)
+	cv.ring(64, 64, 30, 35, M_LIGHT)
+	cv.circle(64, 64, 29, Color("26291f"))
+	for i in 8:
+		var a := TAU * i / 8.0 + PI / 8.0
+		cv.rivet(64 + cos(a) * 32.5, 64 + sin(a) * 32.5, 2.2)
+	for p: Vector2 in [Vector2(10, 64), Vector2(118, 64), Vector2(64, 10), Vector2(64, 118)]:
+		cv.rect(p.x - 5, p.y - 5, 10, 10, M_DARK)
+		cv.rect(p.x - 3, p.y - 3, 6, 6, COPPER_ACCENT.darkened(0.35))
+	_rivets_square(cv, 22, 128, 2.6)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 102
+	cv.grime(rng, 0.05)
+	return cv.finish()
+
+
+func turret_head() -> Image:
+	var cv := Canvas.new(128, 128, SS)
+	var px := 64.0
+	var py := 128.0 * 0.535
+	var off := 128.0 * 1.4 / 38.0
+	var top := 128.0 * 0.14
+	# 後方的彈藥箱
+	cv.bevel(px - 17, py + 6, 34, 30, 4, M_BASE, M_LIGHT, M_DARK)
+	cv.rect(px - 12, py + 28, 24, 4, COPPER_ACCENT.darkened(0.2))
+	# 兩根細砲管（在旋轉中心前方）
+	for s: float in [-1.0, 1.0]:
+		var bx := px + s * off
+		cv.rect(bx - 3.2, top + 2, 6.4, py - top - 10, M_SHADOW)
+		cv.rect(bx - 2.2, top + 2, 4.4, py - top - 10, M_LIGHT)
+		cv.rect(bx - 0.8, top + 2, 1.2, py - top - 10, M_HI)
+		cv.rect(bx - 4, top - 1, 8, 7, M_DARK)   # 砲口制退器
+		cv.rect(bx - 3, top, 6, 2, M_MID)
+	cv.rect(px - 8, py - 30, 16, 6, M_DARK)   # 砲管箍
+	# 圓形砲塔本體
+	cv.circle(px, py, 25, M_SHADOW)
+	cv.shaded_circle(px, py, 23, M_MID)
+	cv.ring(px, py, 15, 17, M_DARK)
+	cv.shaded_circle(px, py, 14, M_BASE)
+	cv.rect(px - 18, py - 2, 36, 4, COPPER_ACCENT)
+	cv.circle(px, py, 5, M_DARK)
+	cv.rivet(px, py, 2.4)
+	for s: float in [-1.0, 1.0]:   # 側面散熱片
+		for i in 3:
+			cv.rect(px + s * 19 - 1.5, py - 8 + i * 6, 3, 3.5, M_SHADOW)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 103
+	cv.grime(rng, 0.04)
+	return cv.finish()
+
+
+func cannon_base() -> Image:
+	var cv := Canvas.new(128, 128, SS)
+	cv.chamfer(2, 2, 124, 124, 30, M_SHADOW)
+	cv.chamfer(5, 5, 118, 118, 28, M_BASE)
+	cv.chamfer(12, 12, 104, 104, 24, M_MID)
+	cv.chamfer(16, 16, 96, 96, 22, M_BASE)
+	# 四個斜角的警示三角
+	for c: Vector2 in [Vector2(1, 1), Vector2(-1, 1), Vector2(1, -1), Vector2(-1, -1)]:
+		var o := Vector2(64, 64) + c * 46
+		cv.poly(PackedVector2Array([o, o - Vector2(c.x * 16, 0), o - Vector2(0, c.y * 16)]), HAZARD_K)
+		cv.poly(PackedVector2Array([o - c * 2, o - Vector2(c.x * 11, c.y * 2), o - Vector2(c.x * 2, c.y * 11)]), HAZARD_Y)
+	cv.circle(64, 64, 38, M_SHADOW)
+	cv.ring(64, 64, 32, 37, M_LIGHT)
+	cv.ring(64, 64, 31, 32, CANNON_ACCENT.darkened(0.3))
+	cv.circle(64, 64, 30, Color("22251c"))
+	for i in 12:
+		var a := TAU * i / 12.0
+		cv.rivet(64 + cos(a) * 34.5, 64 + sin(a) * 34.5, 1.9)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 104
+	cv.grime(rng, 0.05)
+	return cv.finish()
+
+
+func cannon_head() -> Image:
+	var cv := Canvas.new(128, 128, SS)
+	var px := 64.0
+	var py := 128.0 * 0.62
+	var tip := 128.0 * 0.12
+	# 粗砲管
+	cv.rect(px - 9, tip + 6, 18, py - tip - 12, M_SHADOW)
+	cv.rect(px - 7.5, tip + 6, 15, py - tip - 12, M_MID)
+	cv.rect(px - 3, tip + 6, 4, py - tip - 12, M_HI)
+	cv.rect(px - 9, tip + 26, 18, 5, M_DARK)
+	cv.rect(px - 12, tip - 2, 24, 12, M_SHADOW)   # 砲口
+	cv.rect(px - 10, tip, 20, 8, M_LIGHT)
+	cv.rect(px - 6, tip + 2, 12, 4, M_SHADOW)
+	# 方形砲塔
+	cv.chamfer(px - 28, py - 22, 56, 50, 10, M_SHADOW)
+	cv.chamfer(px - 26, py - 20, 52, 46, 9, M_BASE)
+	cv.chamfer(px - 26, py - 20, 52, 8, 4, M_LIGHT)
+	cv.chamfer(px - 18, py - 12, 36, 30, 6, M_MID)
+	for s: float in [-1.0, 1.0]:
+		cv.rect(px + s * 22 - 2, py - 10, 4, 26, CANNON_ACCENT.darkened(0.15))
+	cv.circle(px, py, 7, M_DARK)
+	cv.rivet(px, py, 3)
+	for p: Vector2 in [Vector2(-15, -9), Vector2(15, -9), Vector2(-15, 15), Vector2(15, 15)]:
+		cv.rivet(px + p.x, py + p.y, 2)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 105
+	cv.grime(rng, 0.04)
+	return cv.finish()
+
+
+func miner_base() -> Image:
+	var cv := Canvas.new(128, 128, SS)
+	cv.chamfer(3, 3, 122, 122, 12, M_SHADOW)
+	cv.bevel(6, 6, 116, 116, 5, M_BASE, M_LIGHT, M_DARK)
+	# 四支斜撐
+	for c: Vector2 in [Vector2(1, 1), Vector2(-1, 1), Vector2(1, -1), Vector2(-1, -1)]:
+		cv.line(Vector2(64, 64) + c * 50, Vector2(64, 64) + c * 26, 10, M_DARK)
+		cv.line(Vector2(64, 64) + c * 50, Vector2(64, 64) + c * 26, 6, M_MID)
+	# 齒輪狀的鑽座
+	cv.circle(64, 64, 44, M_SHADOW)
+	for i in 16:
+		var a := TAU * i / 16.0
+		var d := Vector2(cos(a), sin(a))
+		cv.line(Vector2(64, 64) + d * 36, Vector2(64, 64) + d * 46, 7, M_LIGHT)
+	cv.circle(64, 64, 38, M_MID)
+	cv.ring(64, 64, 30, 33, M_DARK)
+	cv.circle(64, 64, 29, Color("2a2a20"))
+	for p: Vector2 in [Vector2(10, 32), Vector2(118, 96)]:
+		cv.hazard(p.x - 5, p.y - 14, 10, 28, 5.0)
+	_rivets_square(cv, 13, 128, 2.8)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 106
+	cv.grime(rng, 0.05)
+	return cv.finish()
+
+
+## 鑽頭動畫：8 格，三葉鑽頭，每格轉 15°（三重對稱，8 格剛好轉 120°，循環無接縫）。
+func miner_drill() -> Image:
+	var sheet := Image.create_empty(128 * 8, 128, false, Image.FORMAT_RGBA8)
+	sheet.fill(Color(0, 0, 0, 0))
+	for f in 8:
+		var cv := Canvas.new(128, 128, SS)
+		var spin := deg_to_rad(15.0 * f)
+		var c := Vector2(64, 64)
+		for b in 3:
+			var a := spin + TAU * b / 3.0
+			var pts := PackedVector2Array()
+			for i in 9:   # 彎曲的刀片：沿螺旋往外
+				var t := i / 8.0
+				pts.append(c + Vector2.from_angle(a + t * 0.9) * (14 + t * 28))
+			for i in range(8, -1, -1):
+				var t := i / 8.0
+				pts.append(c + Vector2.from_angle(a + t * 0.9 + 0.75 - t * 0.45) * (14 + t * 25))
+			cv.poly(pts, Color("3a3220"))
+			var inner := PackedVector2Array()
+			for p in pts:
+				inner.append(c + (p - c) * 0.9)
+			cv.poly(inner, Color("d7bd52"))
+		cv.circle(64, 64, 16, M_SHADOW)
+		cv.shaded_circle(64, 64, 14, Color("8a8f7e"))
+		cv.circle(64, 64, 5, M_SHADOW)
+		sheet.blit_rect(cv.finish(), Rect2i(0, 0, 128, 128), Vector2i(f * 128, 0))
+	return sheet
+
+
+## 核心堡壘（3×3 格，256×256）：四座角塔、城牆、中央反應爐。
+func core() -> Image:
+	var cv := Canvas.new(256, 256, SS)
+	cv.chamfer(2, 2, 252, 252, 26, M_SHADOW)
+	cv.chamfer(6, 6, 244, 244, 24, M_BASE)
+	cv.chamfer(6, 6, 244, 10, 6, M_LIGHT)
+	# 城牆上的垛口
+	for i in 10:
+		var t := 40.0 + i * 18.0
+		for r: Rect2 in [Rect2(t, 10, 10, 8), Rect2(t, 238, 10, 8), Rect2(10, t, 8, 10), Rect2(238, t, 8, 10)]:
+			cv.rect(r.position.x, r.position.y, r.size.x, r.size.y, M_DARK)
+	cv.chamfer(26, 26, 204, 204, 18, M_SHADOW)
+	cv.chamfer(29, 29, 198, 198, 17, M_MID)
+	# 內院的面板格線
+	cv.rect(56, 56, 144, 144, M_DARK)
+	for i in 4:
+		for j in 4:
+			cv.bevel(58 + i * 35.5, 58 + j * 35.5, 33, 33, 3, M_BASE, M_LIGHT.darkened(0.1), M_DARK)
+	# 四座角塔
+	for c: Vector2 in [Vector2(46, 46), Vector2(210, 46), Vector2(46, 210), Vector2(210, 210)]:
+		cv.chamfer(c.x - 30, c.y - 30, 60, 60, 12, M_SHADOW)
+		cv.bevel(c.x - 27, c.y - 27, 54, 54, 5, M_MID, M_HI, M_DARK)
+		cv.circle(c.x, c.y, 17, M_SHADOW)
+		cv.ring(c.x, c.y, 13, 16, M_LIGHT)
+		cv.shaded_circle(c.x, c.y, 12, M_BASE)
+		cv.circle(c.x, c.y, 3.5, CORE_GLOW)
+		for d: Vector2 in [Vector2(-20, -20), Vector2(20, -20), Vector2(-20, 20), Vector2(20, 20)]:
+			cv.rivet(c.x + d.x, c.y + d.y, 2.4)
+	# 四邊中央的警示帶與大門
+	for r: Rect2 in [Rect2(108, 26, 40, 12), Rect2(108, 218, 40, 12), Rect2(26, 108, 12, 40), Rect2(218, 108, 12, 40)]:
+		cv.hazard(r.position.x, r.position.y, r.size.x, r.size.y, 6.0)
+	# 中央反應爐
+	cv.circle(128, 128, 52, M_SHADOW)
+	cv.ring(128, 128, 44, 51, M_LIGHT)
+	for i in 4:
+		var a := PI / 4.0 + TAU * i / 4.0
+		cv.line(Vector2(128, 128) + Vector2.from_angle(a) * 30, Vector2(128, 128) + Vector2.from_angle(a) * 50, 9, M_DARK)
+	cv.circle(128, 128, 42, Color("14262e"))
+	for i in 14:   # 由外而內越來越亮的光暈
+		var t := i / 13.0
+		cv.circle(128, 128, 40.0 - t * 30.0, CORE_GLOW.darkened(0.7 - t * 0.7).lerp(Color.WHITE, maxf(t - 0.6, 0.0)))
+	for i in 12:
+		var a := TAU * i / 12.0
+		cv.rivet(128 + cos(a) * 47.5, 128 + sin(a) * 47.5, 2.0)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 107
+	cv.grime(rng, 0.04)
+	return cv.finish()
+
+
+# ---------------------------------------------------------------- 敵人
+
+## 爬蟲：橘色昆蟲，朝上。8 格走路，六隻腳交替擺動。
+func crawler() -> Image:
+	var sheet := Image.create_empty(64 * 8, 64, false, Image.FORMAT_RGBA8)
+	sheet.fill(Color(0, 0, 0, 0))
+	var outline := Color("2b1505")
+	var shell := Color("cf7a1e")
+	var shell_dark := Color("8f4b12")
+	var shell_hi := Color("f4b14e")
+	for f in 8:
+		var cv := Canvas.new(64, 64, 4)
+		var phase := TAU * f / 8.0
+		# 腳：三對，左右交替（三腳步態）
+		for pair in 3:
+			for side: float in [-1.0, 1.0]:
+				var swing := sin(phase + pair * PI + (0.0 if side < 0.0 else PI)) * 0.42
+				var hip := Vector2(32 + side * 4, 24 + pair * 5.5)
+				var base_a := deg_to_rad(-40.0 + pair * 40.0)   # 前腳往前，後腳往後
+				var dir := Vector2(side * cos(base_a + swing * side), sin(base_a + swing * side))
+				var knee := hip + dir * 9
+				var foot := knee + Vector2(side * 3.0, dir.y * 6.0 + 2.0)
+				cv.line(hip, knee, 3.2, outline)
+				cv.line(knee, foot, 2.6, outline)
+				cv.line(hip, knee, 1.6, shell_dark)
+				cv.line(knee, foot, 1.2, shell_dark)
+		# 觸角
+		var wave := sin(phase * 2.0) * 1.5
+		for side: float in [-1.0, 1.0]:
+			cv.line(Vector2(32 + side * 2, 13), Vector2(32 + side * (7 + wave), 4), 1.6, outline)
+		# 身體：腹部、胸部、頭（先畫外框）
+		var bob := sin(phase * 2.0) * 0.6
+		cv.ellipse(32, 41 + bob, 10.5, 14.5, 0, outline)
+		cv.ellipse(32, 26, 8.2, 7.2, 0, outline)
+		cv.ellipse(32, 15, 6.8, 5.8, 0, outline)
+		cv.ellipse(32, 41 + bob, 9, 13, 0, shell)
+		for i in 3:   # 腹部的節紋
+			cv.ellipse(32, 36 + bob + i * 6, 8.0 - i, 1.1, 0, shell_dark)
+		cv.ellipse(29, 36 + bob, 2.5, 5, 0.2, shell_hi)
+		cv.ellipse(32, 26, 6.8, 5.8, 0, shell)
+		cv.ellipse(30, 24.5, 2.2, 1.6, 0, shell_hi)
+		cv.ellipse(32, 15, 5.4, 4.5, 0, shell_dark)
+		for side: float in [-1.0, 1.0]:
+			cv.circle(32 + side * 2.6, 13.5, 1.3, Color("ffe27a"))   # 眼睛
+			cv.line(Vector2(32 + side * 2.5, 10), Vector2(32 + side * 4.5, 6.5), 1.8, outline)   # 大顎
+		sheet.blit_rect(cv.finish(), Rect2i(0, 0, 64, 64), Vector2i(f * 64, 0))
+	return sheet
+
+
+## 甲蟲（食人花）：4×4 格，每格 128，朝上（嘴巴偏上方）。
+## 列 0 走路（葉子擺動）、列 1 吐酸（張嘴）、列 2 死亡（縮小枯萎）、列 3 待機（呼吸）。
+func brute() -> Image:
+	var sheet := Image.create_empty(128 * 4, 128 * 4, false, Image.FORMAT_RGBA8)
+	sheet.fill(Color(0, 0, 0, 0))
+	for row in 4:
+		for f in 4:
+			var leaf_swing := 0.0
+			var petal_turn := 0.0
+			var mouth := 1.0
+			var scale := 1.0
+			var wilt := 0.0
+			match row:
+				0:
+					leaf_swing = sin(TAU * f / 4.0) * 0.22
+					petal_turn = sin(TAU * f / 4.0) * 0.06
+				1:
+					mouth = [1.6, 1.4, 1.2, 1.7][f]
+					leaf_swing = 0.08
+				2:
+					scale = [1.0, 0.8, 0.55, 0.3][f]
+					wilt = f / 3.0
+					mouth = 0.6
+				3:
+					scale = 1.0 + sin(TAU * f / 4.0) * 0.03
+			var cv := Canvas.new(128, 128, SS)
+			_flower(cv, leaf_swing, petal_turn, mouth, scale, wilt, row == 1 and f == 3)
+			sheet.blit_rect(cv.finish(), Rect2i(0, 0, 128, 128), Vector2i(f * 128, row * 128))
+	return sheet
+
+
+func _flower(cv: Canvas, leaf_swing: float, petal_turn: float, mouth: float, scale: float, wilt: float, drip: bool) -> void:
+	var c := Vector2(64, 64)
+	var leaf := Color("4c8a2b").lerp(Color("6b5a2a"), wilt)
+	var leaf_dark := Color("2c5418").lerp(Color("3d321a"), wilt)
+	var petal := Color("c8338c").lerp(Color("6e3a52"), wilt)
+	var petal_dark := Color("7a1552").lerp(Color("3c2230"), wilt)
+	var petal_hi := Color("f27cc0").lerp(Color("8a6070"), wilt)
+	# 五片葉子
+	for i in 5:
+		var a := -PI / 2.0 + TAU * i / 5.0 + PI / 5.0 + leaf_swing * (1.0 if i % 2 == 0 else -1.0)
+		var p := c + Vector2.from_angle(a) * 36 * scale
+		cv.ellipse(p.x, p.y, 22 * scale, 9 * scale, a, leaf_dark)
+		cv.ellipse(p.x, p.y, 20 * scale, 7.5 * scale, a, leaf)
+		cv.line(c + Vector2.from_angle(a) * 18 * scale, c + Vector2.from_angle(a) * 54 * scale, 1.6 * scale, leaf_dark)
+	# 八片花瓣
+	for i in 8:
+		var a := TAU * i / 8.0 + petal_turn
+		var p := c + Vector2.from_angle(a) * 24 * scale
+		cv.ellipse(p.x, p.y, 15 * scale, 10 * scale, a, petal_dark)
+		cv.ellipse(p.x, p.y, 13.5 * scale, 8.5 * scale, a, petal)
+		var q := c + Vector2.from_angle(a) * 27 * scale
+		cv.ellipse(q.x, q.y, 6 * scale, 3 * scale, a, petal_hi)
+	# 嘴（偏上方）與牙齒
+	var m := c + Vector2(0, -3) * scale
+	var mr := 13.0 * scale * mouth
+	cv.circle(m.x, m.y, mr + 3 * scale, petal_dark)
+	cv.circle(m.x, m.y, mr, Color("3a0a1c"))
+	cv.circle(m.x, m.y + mr * 0.25, mr * 0.55, Color("6e1230"))
+	var teeth := 10
+	for i in teeth:
+		var a := TAU * i / teeth
+		var o := m + Vector2.from_angle(a) * mr
+		var inward := (m - o).normalized()
+		var side := inward.orthogonal() * 2.4 * scale
+		cv.poly(PackedVector2Array([o + side, o - side, o + inward * 5.5 * scale]), Color("f3ecd8").lerp(Color("9a9080"), wilt))
+	if drip:
+		cv.circle(m.x, m.y - mr * 0.3, 4 * scale, Color("bc50fa"))
+		cv.circle(m.x - 3, m.y - mr * 0.5, 2 * scale, Color("e2a6ff"))
+
+
+# ---------------------------------------------------------------- 礦物（像素風）
+
+## 小像素圖：logical × logical，最後用最近鄰放大 scale 倍。
+func _pixel_canvas(logical: int) -> Image:
+	var im := Image.create_empty(logical, logical, false, Image.FORMAT_RGBA8)
+	im.fill(Color(0, 0, 0, 0))
+	return im
+
+
+func _upscale(im: Image, scale: int) -> Image:
+	var out := im.duplicate()
+	out.resize(im.get_width() * scale, im.get_height() * scale, Image.INTERPOLATE_NEAREST)
+	return out
+
+
+## 礦脈 2×2（每格 32 像素放大 4 倍 = 128）：欄 = 變化，列 0 銅（暗岩 + 橘色礦塊）、列 1 煤（淺岩 + 黑色礦塊）。
+func ore_veins() -> Image:
+	var atlas := Image.create_empty(256, 256, false, Image.FORMAT_RGBA8)
+	atlas.fill(Color(0, 0, 0, 0))
+	for row in 2:
+		for variant in 2:
+			var rng := RandomNumberGenerator.new()
+			rng.seed = 200 + row * 10 + variant
+			var im := _pixel_canvas(32)
+			var rock := Color("3b3f45") if row == 0 else Color("a3a7ae")
+			for y in 32:
+				for x in 32:
+					# 邊緣不規則：靠角落的像素有機會留空，透出地面
+					var edge := mini(mini(x, 31 - x), mini(y, 31 - y))
+					if edge == 0 and rng.randf() < 0.55:
+						continue
+					if edge <= 1 and mini(x, 31 - x) + mini(y, 31 - y) < 3:
+						continue
+					var n := rng.randf_range(-0.08, 0.08)
+					im.set_pixel(x, y, rock.lightened(n) if n > 0.0 else rock.darkened(-n))
+			var chunks := 4 + variant
+			for i in chunks:
+				var cx := rng.randi_range(5, 26)
+				var cy := rng.randi_range(5, 26)
+				var w := rng.randi_range(3, 6)
+				var h := rng.randi_range(2, 4)
+				for y in range(cy - h, cy + h):
+					for x in range(cx - w, cx + w):
+						if x < 2 or y < 2 or x > 29 or y > 29:
+							continue
+						var u := float(x - cx) / w
+						var v := float(y - cy) / h
+						if u * u + v * v > 1.0:
+							continue
+						var col: Color
+						if row == 0:
+							col = Color("f0a040") if u + v < -0.3 else (Color("c86a1c") if u + v < 0.5 else Color("8a4214"))
+						else:
+							col = Color("4a4d55") if u + v < -0.4 else (Color("1c1d22") if u + v < 0.5 else Color("0c0c10"))
+						im.set_pixel(x, y, col)
+			atlas.blit_rect(_upscale(im, 4), Rect2i(0, 0, 128, 128), Vector2i(variant * 128, row * 128))
+	return atlas
+
+
+## 物品圖示 2×2（每格 16 像素放大 4 倍 = 64）：銅 (0,0)、煤 (1,0)、合金 (0,1)。
+func ore_icons() -> Image:
+	var atlas := Image.create_empty(128, 128, false, Image.FORMAT_RGBA8)
+	atlas.fill(Color(0, 0, 0, 0))
+	# 銅：三根尖頂晶柱（左、右在後，中間最高在前）；左面亮、右面暗
+	var cu := _pixel_canvas(16)
+	var cu_out := Color("4a1808")
+	var cu_faces := [Color("ffb36a"), Color("e0702a"), Color("a2401a")]
+	for spec in [[1, 5, 13], [10, 6, 13], [5, 1, 14]]:
+		var x0: int = spec[0]
+		var top: int = spec[1]
+		var bottom: int = spec[2]
+		cu.set_pixel(x0 + 2, top, cu_out)
+		cu.set_pixel(x0 + 1, top + 1, cu_out)
+		cu.set_pixel(x0 + 2, top + 1, Color("ffe0b0"))
+		cu.set_pixel(x0 + 3, top + 1, cu_out)
+		for y in range(top + 2, bottom):
+			cu.set_pixel(x0, y, cu_out)
+			cu.set_pixel(x0 + 4, y, cu_out)
+			for i in 3:
+				cu.set_pixel(x0 + 1 + i, y, cu_faces[i])
+		for x in range(x0, x0 + 5):
+			cu.set_pixel(x, bottom, cu_out)
+	cu.set_pixel(6, 4, Color("ffe0b0"))   # 中間晶柱的反光
+	cu.set_pixel(6, 5, Color("ffe0b0"))
+	atlas.blit_rect(_upscale(cu, 4), Rect2i(0, 0, 64, 64), Vector2i(0, 0))
+	# 煤：三塊圓滾的黑色煤塊
+	var co := _pixel_canvas(16)
+	for lump: Array in [[Vector2(5.5, 9.5), 3.6], [Vector2(10.5, 8.0), 4.2], [Vector2(8.0, 12.0), 3.4]]:
+		var c: Vector2 = lump[0]
+		var r: float = lump[1]
+		for y in 16:
+			for x in 16:
+				var d := Vector2(x + 0.5, y + 0.5) - c
+				if d.length() > r:
+					continue
+				var col := Color("0e0f14")
+				if d.length() > r - 0.9:
+					col = Color("050507")
+				elif d.x + d.y < -r * 0.6:
+					col = Color("5a6175")
+				elif d.x + d.y < 0.0:
+					col = Color("272a34")
+				co.set_pixel(x, y, col)
+	atlas.blit_rect(_upscale(co, 4), Rect2i(0, 0, 64, 64), Vector2i(64, 0))
+	# 合金：上窄下寬的金屬錠（上面最亮、正面漸暗）
+	var ing := _pixel_canvas(16)
+	var rows := [
+		"................",
+		"................",
+		"................",
+		"................",
+		"....OOOOOOOO....",
+		"...OHHHHHWHHO...",
+		"..OHHHHHHHWHHO..",
+		".OOOOOOOOOOOOOO.",
+		".OLLWLLLLLLLLLO.",
+		".OMMMMMMMMMMMMO.",
+		".OMMMMMMMMMMMMO.",
+		".ODDDDDDDDDDDDO.",
+		".OOOOOOOOOOOOOO.",
+		"................",
+		"................",
+		"................",
+	]
+	var ing_cols := {"O": Color("26303e"), "H": Color("dbe9f7"), "W": Color("ffffff"), "L": Color("b3c8df"), "M": Color("8aa3c2"), "D": Color("5f7898")}
+	for y in 16:
+		for x in 16:
+			var ch: String = rows[y][x]
+			if ing_cols.has(ch):
+				ing.set_pixel(x, y, ing_cols[ch])
+	atlas.blit_rect(_upscale(ing, 4), Rect2i(0, 0, 64, 64), Vector2i(0, 64))
+	return atlas
+
+
+# ---------------------------------------------------------------- 產生／檢查
+
+func outputs() -> Dictionary:
+	return {
+		"res://assets/buildings/wall-armor.png": wall(),
+		"res://assets/buildings/turret-base.png": turret_base(),
+		"res://assets/buildings/turret-head.png": turret_head(),
+		"res://assets/buildings/cannon-base.png": cannon_base(),
+		"res://assets/buildings/cannon-head.png": cannon_head(),
+		"res://assets/buildings/miner-base.png": miner_base(),
+		"res://assets/buildings/miner-drill.png": miner_drill(),
+		"res://assets/buildings/core-fortress.png": core(),
+		"res://assets/enemies/crawler-walk.png": crawler(),
+		"res://assets/enemies/brute-flower.png": brute(),
+		"res://assets/resources/ore-veins.png": ore_veins(),
+		"res://assets/resources/ore-icons.png": ore_icons(),
+	}
+
+
+func _initialize() -> void:
+	var check := OS.get_cmdline_user_args().has("--check")
+	var bad := 0
+	var images := outputs()
+	for path in images:
+		var im: Image = images[path]
+		var file := ProjectSettings.globalize_path(path)
+		if check:
+			var old := Image.load_from_file(file)
+			if old == null:
+				printerr("missing: ", path)
+				bad += 1
+				continue
+			old.convert(Image.FORMAT_RGBA8)
+			if old.get_size() != im.get_size() or old.get_data() != im.get_data():
+				printerr("differs from tools/art_gen.gd: ", path)
+				bad += 1
+		else:
+			var err := im.save_png(file)
+			if err != OK:
+				printerr("cannot save ", path, " (error ", err, ")")
+				bad += 1
+			else:
+				print("wrote ", path, " ", im.get_size())
+	if check and bad == 0:
+		print("ART OK: ", images.size(), " images match tools/art_gen.gd")
+	quit(1 if bad > 0 else 0)
