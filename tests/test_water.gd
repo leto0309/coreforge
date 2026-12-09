@@ -601,6 +601,13 @@ func test_route_two_wall_layers() -> void:
 	check(cost[w.idx(Vector2i(9, 10))] == expect, "旁邊的空格打穿抵達格的牆，成本 = %.1f (%.1f)" % [expect, cost[w.idx(Vector2i(9, 10))]])
 	var edge := _wall_run([10], 24, false, 9)
 	check(edge.arrived and edge.max_y < 13.0 and edge.broken == [10], "牆在抵達格上：打牆，不繞缺口 %s" % [edge])
+	# 抵達格貼著水：比空曠的抵達格貴 1。路線點 (8, 8)、敵人在 (6, 7)、水在 (7, 6)：往南（不貼水）比往東便宜
+	var lake := World.new(defs, 20, 20, 1, false)
+	lake.place_core(Vector2i(16, 16))
+	lake.set_terrain(Vector2i(7, 6), World.T_WATER)
+	var to_wp := lake._route_cost_field(Vector2i(8, 8))
+	check(to_wp[lake.idx(Vector2i(7, 7))] > to_wp[lake.idx(Vector2i(6, 8))], "貼水的抵達格比較貴 (%.1f vs %.1f)" % [to_wp[lake.idx(Vector2i(7, 7))], to_wp[lake.idx(Vector2i(6, 8))]])
+	check(lake._best_neighbor(Vector2i(6, 7), func(c): return to_wp[lake.idx(c)] if lake.in_bounds(c) else World.INF) == Vector2i(6, 8), "敵人往南走，不走貼水的那格")
 
 
 ## 敵人邊走邊打側面的建築：攻擊方向朝目標，行進方向朝前，同一步移動不會蓋掉攻擊方向。

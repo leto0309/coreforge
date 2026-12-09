@@ -36,6 +36,9 @@ func _initialize() -> void:
 		"test_thicker_wall_longer_detour",
 		"test_near_solid_cost",
 		"test_flow_independent_of_build_order",
+		"test_float_costs_keep_paths",
+		"test_short_range_enemy_reaches_core",
+		"test_sealed_mixed_line_breaks_cheapest",
 		"test_defs_validation",
 		"test_router_holds_item_one_tick",
 		"test_wave_after_last_spawn_keeps_interval",
@@ -1096,3 +1099,61 @@ func test_flow_independent_of_build_order() -> void:
 		worlds.append([wd.flow.duplicate(), e.pos])
 	check(worlds[0][0] == worlds[1][0], "成本場和建造順序無關")
 	check(worlds[0][1] == worlds[1][1], "敵人走法和建造順序無關 %s vs %s" % [worlds[0][1], worlds[1][1]])
+
+
+## 耐久換算出的成本不是整數（33 耐久的輸送帶 = 1 + 5 + 1.65 + 貼岩石 1 = 8.65）：成本場用雙精度，
+## 擋在單格通道裡的建築後面仍然走得到，敵人會走到它前面開火。
+func test_float_costs_keep_paths() -> void:
+	var d := defs.duplicate(true)
+	d.buildings.conveyor.hp = 33.0
+	var wd := World.new(d, 20, 12, 1, false)
+	wd.place_core(Vector2i(15, 5))
+	wd.wave_timer = 1.0e6
+	wd.resources.copper = 1000
+	for x in range(0, 15):   # 一條單格通道 y = 6，上下都是岩石
+		for y in 12:
+			if y != 6:
+				wd.set_terrain(Vector2i(x, y), World.T_ROCK)
+	check(wd.place("conveyor", Vector2i(14, 6), 0), "輸送帶堵住通道出口")
+	wd.recompute_flow()
+	check(wd.flow_at(Vector2i(13, 6)) < World.INF and wd.flow_at(Vector2i(2, 6)) < World.INF, "輸送帶後方的格子走得到 (%.4f)" % wd.flow_at(Vector2i(13, 6)))
+	var e := wd.spawn_enemy("crawler", Vector2(2.5, 6.5))
+	run(wd, 12.0)
+	check(e.pos.x > 12.0 or wd.building_at(Vector2i(14, 6)) == null, "敵人沿通道走到輸送帶前打掉它 (x = %.1f)" % e.pos.x)
+
+
+## 射程很短的敵人（自訂 0.6）：擋路的是 3×3 核心時，會走到核心邊上，打得到核心。
+func test_short_range_enemy_reaches_core() -> void:
+	var wd := blank_world()
+	var e := wd.spawn_enemy("crawler", Vector2(12.5, 6.5))
+	e.attack_range = 0.6
+	e.offset = Vector2(-0.22, 0.0)   # 最不利的偏移：離核心遠一點
+	run(wd, 4.0)
+	check(wd.core.hp < wd.core.max_hp, "核心受到傷害 (%.0f/%.0f)" % [wd.core.hp, wd.core.max_hp])
+	check(wd.building_at(Vector2i(floori(e.pos.x), floori(e.pos.y))) == null, "敵人沒有走進核心格 (%.2f, %.2f)" % [e.pos.x, e.pos.y])
+
+
+## 完全封死的混合防線：整排牆中間有一格輸送帶。敵人正對著牆出發，選便宜的輸送帶當突破口，牆一面都沒被打穿。
+func test_sealed_mixed_line_breaks_cheapest() -> void:
+	var wd := blank_world()
+	wd.resources.copper = 10000
+	for y in 12:
+		if y == 2:
+			check(wd.place("conveyor", Vector2i(10, y), 0), "放輸送帶 (10, 2)")
+		else:
+			check(wd.place("wall", Vector2i(10, y)), "放牆 (10, %d)" % y)
+	wd.recompute_flow()
+	var e := wd.spawn_enemy("crawler", Vector2(7.5, 6.5))
+	e.radius = 0.28
+	var crossed_at := -1.0
+	for i in 600:
+		wd.step()
+		if crossed_at < 0.0 and e.pos.x > 11.0:
+			crossed_at = e.pos.y
+	var walls_lost := 0
+	for y in 12:
+		if y != 2 and wd.building_at(Vector2i(10, y)) == null:
+			walls_lost += 1
+	check(wd.building_at(Vector2i(10, 2)) == null, "輸送帶被打掉了")
+	check(walls_lost == 0, "牆一面都沒被打穿 (%d)" % walls_lost)
+	check(crossed_at >= 0.0 and absf(crossed_at - 2.5) < 1.0, "從輸送帶那格穿過去 (y = %.1f)" % crossed_at)
