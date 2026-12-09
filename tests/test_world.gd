@@ -24,6 +24,7 @@ func _initialize() -> void:
 		"test_junction_validation",
 		"test_junction_chain_mirror",
 		"test_junction_direct_feeds",
+		"test_junction_to_router_mirror",
 		"test_spawn_interval_not_rounded",
 		"test_no_build_on_enemies",
 		"test_drill_conveyor_to_core",
@@ -1348,7 +1349,15 @@ func test_junction_never_turns() -> void:
 	var j := wd.building_at(Vector2i(8, 3))
 	check(wd.building_at(Vector2i(8, 2)).items.is_empty() and wd.building_at(Vector2i(8, 4)).items.is_empty(), "南北的輸送帶都沒收到東西（不轉向）")
 	check(j.lanes[1].is_empty() and j.lanes[2].is_empty() and j.lanes[3].is_empty(), "只有往東的通道有東西")
-	check(wd.building_at(Vector2i(6, 3)).out.is_empty(), "沒有倒退回西邊")
+	# 直接緊貼著測：西邊放一個空的分流器，東邊不鋪，貨從西邊送進去，等超過延遲也不會退回西邊
+	var wd2 := blank_world()
+	wd2.place("junction", Vector2i(8, 3))
+	wd2.place("router", Vector2i(7, 3))
+	var j2 := wd2.building_at(Vector2i(8, 3))
+	check(wd2.offer(j2, "copper", Vector2i(7, 3)), "從西邊送進交叉器")
+	for i in wd2.junction_ticks() * 3:
+		wd2.step()
+	check(j2.lanes[0].size() == 1 and wd2.building_at(Vector2i(7, 3)).out.is_empty(), "東邊堵住：貨留在往東的通道，沒有退回西邊緊貼的分流器")
 	check(not wd.offer(j, "copper", Vector2i(7, 3)) and j.lanes[0].size() == int(defs.buildings.junction.capacity), "往東的通道滿了就拒收")
 	check(wd.offer(j, "coal", Vector2i(8, 2)) and j.lanes[1].size() == 1, "其他方向的通道照樣收（北邊進來往南）")
 	check(not wd.offer(j, "coal", Vector2i(10, 3)), "不相鄰的來源不收")
@@ -1434,7 +1443,7 @@ func _full_chain(east: bool) -> World:
 	var cap := int(defs.buildings.junction.capacity)
 	for j in [wd.building_at(a), wd.building_at(b)]:
 		for i in cap:
-			j.lanes[lane].append({"item": "copper", "tick": -100})
+			j.lanes[lane].append({"item": "copper", "tick": wd.tick_no - wd.junction_ticks()})   # 已經到期
 	return wd
 
 
@@ -1454,6 +1463,16 @@ func test_junction_chain_mirror() -> void:
 			same = false
 			log = [i + 1, e, w]
 	check(same, "往東、往西每一步的上下游存量都一樣 %s" % [log])
+	# 空位要下一步才能用：開通後第 1 步下游送出一件、上游仍滿；第 2 步上游才補進那個空位
+	var cap := int(defs.buildings.junction.capacity)
+	var c := _full_chain(true)
+	c.place("conveyor", Vector2i(9, 3), 0)
+	c.step()
+	var up: Array = c.building_at(Vector2i(7, 3)).lanes[0]
+	var down: Array = c.building_at(Vector2i(8, 3)).lanes[0]
+	check(down.size() == cap - 1 and up.size() == cap, "第 1 步：下游送出一件 (%d)、上游仍滿 (%d)" % [down.size(), up.size()])
+	c.step()
+	check(up.size() == cap - 1 and down.size() >= cap - 1, "第 2 步：上游才補進下游的空位 (上 %d、下 %d)" % [up.size(), down.size()])
 
 
 ## 鑽頭和分流器直接貼著交叉器交貨：都直直穿過去。
@@ -1475,3 +1494,33 @@ func test_junction_direct_feeds() -> void:
 	var north := wd.building_at(Vector2i(8, 2)).items
 	check(not east.is_empty() and east.all(func(it): return it.item == "copper"), "鑽頭的銅穿過交叉器到東邊 (%d)" % east.size())
 	check(not north.is_empty() and north.all(func(it): return it.item == "coal"), "分流器的煤穿過交叉器到北邊 (%d)" % north.size())
+
+
+## 交叉器直接送進分流器（再進核心）：往東和往西（鏡像）每一步的核心收貨量都一樣。
+func _junction_router(east: bool) -> World:
+	var wd := World.new(defs, 20, 12, 1, false)
+	wd.place_core(Vector2i(7, 8))   # 核心 (7..9, 8..10) 在兩邊分流器的正下方，分流器只會往下送進核心
+	wd.wave_timer = 1.0e6
+	var j := Vector2i(6, 7) if east else Vector2i(10, 7)
+	var r := Vector2i(7, 7) if east else Vector2i(9, 7)
+	wd.place("junction", j)
+	wd.place("router", r)
+	var lane := 0 if east else 2
+	for i in int(defs.buildings.junction.capacity):
+		wd.building_at(j).lanes[lane].append({"item": "copper", "tick": wd.tick_no - wd.junction_ticks()})
+	return wd
+
+
+func test_junction_to_router_mirror() -> void:
+	var e := _junction_router(true)
+	var w := _junction_router(false)
+	var same := true
+	var log: Array = []
+	for i in 10:
+		e.step()
+		w.step()
+		if e.resources.copper != w.resources.copper and same:
+			same = false
+			log = [i + 1, e.resources.copper, w.resources.copper]
+	check(same, "交叉器 → 分流器 → 核心：往東和往西每一步收到一樣多 %s" % [log])
+	check(e.resources.copper > 0, "核心有收到銅 (%d)" % e.resources.copper)

@@ -71,6 +71,7 @@ func _run_all() -> void:
 		"test_art_layouts",
 		"test_demolish_label_shows_refund",
 		"test_drag_into_junction",
+		"test_junction_on_every_level",
 	]
 	for t in tests:
 		_fresh_world()
@@ -1050,3 +1051,20 @@ func test_drag_into_junction() -> void:
 	check(not game.placing, "接上交叉器後手勢結束")
 	check(w.building_at(Vector2i(8, 2)).type == "junction", "交叉器沒被蓋掉")
 	game.cancel()
+
+
+## 三關的建造選單都有交叉器（Transport 分類），而且真的蓋得下去。
+func test_junction_on_every_level() -> void:
+	for i in game.defs.levels.size():
+		game.start_level(i)
+		var hud = game.hud
+		check(hud.tool_buttons.has("junction") and hud.tool_buttons["junction"].get_parent() == hud.block_grids["transport"], "第 %d 關 Transport 有 Junction" % (i + 1))
+		var w = game.world
+		w.resources.copper = 1000
+		var placed := false
+		for y in w.h:
+			for x in w.w:
+				if not placed and w.can_place("junction", Vector2i(x, y)) == "":
+					placed = w.place("junction", Vector2i(x, y))
+		check(placed, "第 %d 關可以放交叉器" % (i + 1))
+	game.start_level(0)

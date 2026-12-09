@@ -18,7 +18,7 @@ const WAYPOINT_RADIUS := 2.0     ## 敵人離路線點這麼近就算走到了
 const BOOST_GLOW := 0.25         ## 用過水之後，加速標記多留幾秒（供水不足時也看得到）
 const WALL_CLEARANCE := 2.0      ## 關卡畫的牆周圍不放隨機岩石的距離（格）
 const WATER_EPS := 1.0e-6
-const LOGISTICS_TYPES := ["conveyor", "drill", "smelter", "router", "junction"]
+const LOGISTICS_TYPES := ["conveyor", "drill", "smelter", "router"]
 const ORE_ITEM := {T_COPPER: "copper", T_COAL: "coal"}
 
 const TICK := 1.0 / 30.0          ## 固定模擬步長（秒）
@@ -1432,7 +1432,9 @@ func step(dt: float = TICK) -> void:
 			"drill": _update_drill(b, dt)
 			"smelter": _update_smelter(b, dt)
 			"router": _push_out(b)
-			"junction": _update_junction(b)
+	# 交叉器在物流之後一起出貨：分流器已經送完、熔爐已經加工，下游的狀態不看左右擺放（更新順序）
+	for b in buildings_of("junction"):
+		_update_junction(b)
 	# 2. 戰鬥：本步送到的彈藥一律可用。機槍塔與加農砲依位置順序一起更新（與原本相同）
 	for b in _turrets:
 		_update_turret(b, dt)
