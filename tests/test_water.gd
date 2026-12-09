@@ -513,30 +513,31 @@ func _total_water(w: World) -> float:
 func test_water_is_conserved_in_any_build_order() -> void:
 	var fwd := _branching_network(false)
 	var rev := _branching_network(true)
+	var cells := [Vector2i(5, 5), Vector2i(6, 5), Vector2i(7, 5), Vector2i(8, 5), Vector2i(5, 6), Vector2i(5, 7), Vector2i(6, 7), Vector2i(7, 7)]
 	var worst := 0.0
+	var first_diff := ""
 	for i in 150:
 		fwd.step()
 		rev.step()
-		worst = maxf(worst, absf(_total_water(fwd) - 100.0))
-	check(worst < 1e-6, "總水量每一步都是 100（最大誤差 %.9f）" % worst)
-	var cells := [Vector2i(5, 5), Vector2i(6, 5), Vector2i(7, 5), Vector2i(8, 5), Vector2i(5, 6), Vector2i(5, 7), Vector2i(6, 7), Vector2i(7, 7)]
-	var same := true
-	for c in cells:
-		same = same and fwd.building_at(c).water == rev.building_at(c).water
-	check(same, "反向建造的每格水量完全相同")
+		worst = maxf(worst, maxf(absf(_total_water(fwd) - 100.0), absf(_total_water(rev) - 100.0)))
+		for c in cells:
+			if first_diff == "" and fwd.building_at(c).water != rev.building_at(c).water:
+				first_diff = "第 %d 步 %s：%.4f vs %.4f" % [i + 1, c, fwd.building_at(c).water, rev.building_at(c).water]
+	check(worst < 1e-6, "兩個世界的總水量每一步都是 100（最大誤差 %.9f）" % worst)
+	check(first_diff == "", "反向建造的每格水量每一步都相同 %s" % first_diff)
 	check(fwd.building_at(Vector2i(8, 5)).water > 0.0 and fwd.building_at(Vector2i(7, 7)).water > 0.0, "兩個分支的儲水槽都收到水")
 	check(fwd.building_at(Vector2i(5, 5)).water < 100.0, "來源儲水槽的水減少")
 
 
-## 兩層牆（x = 7、8），缺口在 gap_y 那一列。敵人從 (4, 10) 沿路線走向 (12, 10)。
-## 回傳 [是否到達路線點, 走到的最大 y, 牆損失的總耐久]。
-func _two_layer_run(gap_y: int, build_reverse: bool = false) -> Array:
+## 牆列 wall_xs（整列，只在 gap_y 留缺口）。敵人從 (4, 10) 沿路線走向 (12, 10)，用 World.step() 推進。
+## 回傳 {arrived: 是否走完路線, max_y: 走到的最大 y, broken: 被打掉的牆的 x}。
+func _wall_run(wall_xs: Array, gap_y: int, build_reverse: bool = false) -> Dictionary:
 	var w := World.new(defs, 40, 40, 1, false)
 	w.place_core(Vector2i(35, 10))
 	w.wave_timer = 1.0e6
 	w.resources.copper = 100000
 	var cells: Array = []
-	for x in [7, 8]:
+	for x in wall_xs:
 		for y in 40:
 			if y != gap_y:
 				cells.append(Vector2i(x, y))
@@ -551,26 +552,29 @@ func _two_layer_run(gap_y: int, build_reverse: bool = false) -> Array:
 	var route: Array[Vector2i] = [waypoint]
 	e.route = route
 	var max_y := 0.0
-	for i in 2400:
-		if e.route.is_empty():
+	for i in 3600:
+		if e.route.is_empty() or e.hp <= 0.0:
 			break
-		w._update_enemy(e, World.TICK)
-		w._update_projectiles(World.TICK)
+		w.step()
 		max_y = maxf(max_y, e.pos.y)
-	var lost := 0.0
-	for b in w.buildings.values():
-		if b.type == "wall":
-			lost += b.max_hp - b.hp
-	return [e.route.is_empty(), max_y, lost]
+	var broken: Array = []
+	for c in cells:
+		if w.building_at(c) == null and not broken.has(c.x):
+			broken.append(c.x)
+	broken.sort()
+	return {"arrived": e.route.is_empty(), "max_y": max_y, "broken": broken}
 
 
 ## 第 2 關的路線和第 1 關同一套規則：繞路 <= 破牆成本 + DETOUR_SLACK 就繞。
-## 直線 8 格；打穿兩層牆 = 6 + 2 × 14 = 34。缺口在 y = 25：繞路 8 + 2 × 15 = 38 <= 48，繞過去。
-## 缺口在 y = 37：繞路 8 + 2 × 27 = 62 > 48，直接打穿牆。
+## 兩層牆 x = 7、8：直線 8 格；打穿兩層 = 6 + 2 × 14 = 34。缺口在 y = 25：繞路 8 + 2 × 15 = 38 <= 48，繞過去；
+## 缺口在 y = 37：繞路 62 > 48，兩層都打穿。
+## 第二層在抵達範圍內（x = 7、11，抵達格 (10, 10)）：只需打穿第一層 = 5 + 14 = 19，繞路 36 > 33，打第一層、不碰第二層。
 func test_route_two_wall_layers() -> void:
-	var near := _two_layer_run(25)
-	check(near[0] and near[1] > 24.0, "兩層牆、缺口不遠：從缺口繞到路線點 %s" % [near])
-	var near_rev := _two_layer_run(25, true)
-	check(near_rev[0] == near[0] and near_rev[1] == near[1], "反向建造牆，走法相同 %s vs %s" % [near_rev, near])
-	var far := _two_layer_run(37)
-	check(far[1] < 13.0 and far[2] > 0.0, "兩層牆、缺口太遠：直接打牆，不繞 %s" % [far])
+	var near := _wall_run([7, 8], 25)
+	check(near.arrived and near.max_y > 24.0 and near.broken.is_empty(), "兩層牆、缺口不遠：從缺口繞到路線點 %s" % [near])
+	var near_rev := _wall_run([7, 8], 25, true)
+	check(near_rev == near, "反向建造牆，走法相同 %s vs %s" % [near_rev, near])
+	var far := _wall_run([7, 8], 37)
+	check(far.arrived and far.max_y < 13.0 and far.broken == [7, 8], "兩層牆、缺口太遠：打穿兩層到達路線點 %s" % [far])
+	var inside := _wall_run([7, 11], 25)
+	check(inside.arrived and inside.max_y < 13.0 and inside.broken == [7], "第二層在抵達範圍內：只打第一層 %s" % [inside])

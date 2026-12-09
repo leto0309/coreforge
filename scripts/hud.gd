@@ -185,6 +185,7 @@ func cycle_category(step: int) -> void:
 		return
 	var i := keys.find(open_category)
 	open_category = keys[posmod(i + step, keys.size())]
+	last_selected = game.selected   # 目前的選取已經處理過，update_view 不要再切回它的分類
 
 
 ## 數字鍵：選目前打開的分類裡的第 n 個建築。

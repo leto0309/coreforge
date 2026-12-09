@@ -538,16 +538,18 @@ func test_level_1_is_unchanged() -> void:
 	check(one.resources == {"copper": 220, "coal": 0, "ingot": 0}, "起始資源和 v0.5.0 相同 %s" % [one.resources])
 	var fresh := _level_world(game.defs.levels[0])   # one 已經開過所有波次
 	check(fresh.wave_timer == 75.0 and fresh.max_wave == 10, "首波倒數與總波數和 v0.5.0 相同 (%.1f, %d)" % [fresh.wave_timer, fresh.max_wave])
-	var summary: Array = []
-	for queue in _all_waves(_level_world(game.defs.levels[0])):
-		var counts := {}
-		var hp := 0.0
-		for s in queue:
-			counts[s.type] = counts.get(s.type, 0) + 1
-			hp = float(s.hp)
-		summary.append("%d/%d/%.3f" % [counts.get("crawler", 0), counts.get("brute", 0), hp])
-	var expected := "5/0/1.000 7/0/1.120 9/0/1.240 11/1/1.360 13/2/1.480 15/3/1.600 17/4/1.720 19/5/1.840 21/6/1.960 23/9/2.080"
-	check(" ".join(summary) == expected, "每一波（爬蟲/甲蟲/血量倍率）和 v0.5.0 相同：%s" % " ".join(summary))
+	# v0.5.0 每一波：先出 n 隻爬蟲，再出 m 隻甲蟲，同一波的血量倍率都一樣
+	var v050 := [[5, 0, 1.0], [7, 0, 1.12], [9, 0, 1.24], [11, 1, 1.36], [13, 2, 1.48], [15, 3, 1.6], [17, 4, 1.72], [19, 5, 1.84], [21, 6, 1.96], [23, 9, 2.08]]
+	var actual := _all_waves(_level_world(game.defs.levels[0]))
+	check(actual.size() == v050.size(), "10 波 (%d)" % actual.size())
+	for wi in mini(actual.size(), v050.size()):
+		var expected_queue: Array = []
+		for n in v050[wi][0]:
+			expected_queue.append(["crawler", "%.4f" % v050[wi][2]])
+		for n in v050[wi][1]:
+			expected_queue.append(["brute", "%.4f" % v050[wi][2]])
+		var got: Array = actual[wi].map(func(q): return [q.type, "%.4f" % float(q.hp)])
+		check(got == expected_queue, "第 %d 波的出生佇列（類型、順序、血量倍率）和 v0.5.0 相同：%s" % [wi + 1, got])
 
 
 func test_per_level_waves() -> void:
@@ -790,6 +792,15 @@ func test_build_menu() -> void:
 	check(hud.open_category == "defense", "Shift+Tab 從第一個分類繞到最後一個（%s）" % hud.open_category)
 	game._on_key(KEY_TAB, false)
 	check(hud.open_category == "transport", "Tab 從最後一個分類繞回第一個")
+	game.cancel()
+	hud.open_category = "transport"
+	hud.update_view()
+	game._on_key(KEY_1, false)   # 同一幀內：按 1 選輸送帶，再按 Tab
+	game._on_key(KEY_TAB, false)
+	hud.update_view()
+	check(hud.open_category == "mining", "選了建築後馬上按 Tab，分類不會被切回去（%s）" % hud.open_category)
+	game._on_key(KEY_1, false)
+	check(game.selected == "drill", "接著按 1 選到鑽頭（%s）" % game.selected)
 	check(hud.tool_buttons["pump"].text.begins_with("[1]") and hud.tool_buttons["pipe"].text.begins_with("[2]") and hud.tool_buttons["wall"].text.begins_with("[1]"), "每個分類的編號都從 1 開始")
 	game.start_level(0)
 	check(not hud.tool_buttons.has("pump") and not hud.tool_buttons.has("tank") and hud.block_grids["mining"].get_child_count() == 1, "第 1 關採礦分類只有鑽頭")

@@ -346,13 +346,20 @@ func _carve_around_water(from: Vector2i) -> void:
 
 ## 從 target 往外擴散的步數距離場。岩石和水擋路；avoid_buildings 時建築也當牆壁。
 func _bfs_field(target: Vector2i, avoid_buildings: bool = false) -> PackedFloat32Array:
+	var targets: Array[Vector2i] = [target]
+	return _bfs_from(targets, avoid_buildings)
+
+
+## 同上，但從好幾個格子（距離 0）同時擴散。
+func _bfs_from(targets: Array[Vector2i], avoid_buildings: bool) -> PackedFloat32Array:
 	var field := PackedFloat32Array()
 	field.resize(w * h)
 	field.fill(INF)
-	if not _walkable(target):
-		return field
-	field[idx(target)] = 0.0
-	var queue: Array[Vector2i] = [target]
+	var queue: Array[Vector2i] = []
+	for t in targets:
+		if _walkable(t) and field[idx(t)] >= INF and not (avoid_buildings and building_at(t) != null):
+			field[idx(t)] = 0.0
+			queue.append(t)
 	var head := 0
 	while head < queue.size():
 		var c := queue[head]
@@ -950,32 +957,59 @@ func _dijkstra(field: PackedFloat32Array, through_buildings: bool) -> void:
 	if core == null:
 		return
 	var sources: Array[int] = []
+	var starts: Array[float] = []
 	for y in core.size:
 		for x in core.size:
 			sources.append(idx(core.pos + Vector2i(x, y)))
-	_dijkstra_from(field, sources, through_buildings)
+			starts.append(0.0)
+	_dijkstra_from(field, sources, starts, through_buildings)
+
+
+## 走到這些格子就算到了路線點（和 _follow_route 的判斷相同：距離 <= WAYPOINT_RADIUS）。
+func _arrival_cells(waypoint: Vector2i) -> Array[Vector2i]:
+	var cells: Array[Vector2i] = []
+	var r := int(ceil(WAYPOINT_RADIUS))
+	for dy in range(-r, r + 1):
+		for dx in range(-r, r + 1):
+			var c := waypoint + Vector2i(dx, dy)
+			if in_bounds(c) and _walkable(c) and Vector2(c).distance_to(Vector2(waypoint)) <= WAYPOINT_RADIUS:
+				cells.append(c)
+	return cells
 
 
 ## 路線點的成本場：和 flow 一樣，建築每格成本 BUILDING_PATH_COST（可打穿）。
+## 終點是整個抵達範圍；抵達格上有建築時，要先打掉它（起始成本 BUILDING_PATH_COST）。
 func _route_cost_field(waypoint: Vector2i) -> PackedFloat32Array:
 	if not route_cost.has(waypoint):
 		var field := PackedFloat32Array()
 		field.resize(w * h)
 		field.fill(INF)
-		if _walkable(waypoint):
-			var sources: Array[int] = [idx(waypoint)]
-			_dijkstra_from(field, sources, true)
+		var sources: Array[int] = []
+		var starts: Array[float] = []
+		for c in _arrival_cells(waypoint):
+			sources.append(idx(c))
+			starts.append(0.0 if _cell_cost(c) <= 1.0 else BUILDING_PATH_COST)   # 和其他格一樣，建築格的成本含打穿它
+		_dijkstra_from(field, sources, starts, true)
 		route_cost[waypoint] = field
 	return route_cost[waypoint]
 
 
-## Dijkstra：從 sources（成本 0）往外擴散，field 要先填好 INF。
-func _dijkstra_from(field: PackedFloat32Array, sources: Array[int], through_buildings: bool) -> void:
+## 路線點的「建築當牆壁」距離場，終點同樣是整個抵達範圍。
+func _route_open_field(waypoint: Vector2i) -> PackedFloat32Array:
+	if not route_open.has(waypoint):
+		route_open[waypoint] = _bfs_from(_arrival_cells(waypoint), true)
+	return route_open[waypoint]
+
+
+## Dijkstra：從 sources（起始成本 starts）往外擴散，field 要先填好 INF。
+func _dijkstra_from(field: PackedFloat32Array, sources: Array[int], starts: Array[float], through_buildings: bool) -> void:
 	var heap_p: Array[float] = []
 	var heap_i: Array[int] = []
-	for i in sources:
-		field[i] = 0.0
-		_heap_push(heap_p, heap_i, 0.0, i)
+	for k in sources.size():
+		var i := sources[k]
+		if starts[k] < field[i]:
+			field[i] = starts[k]
+			_heap_push(heap_p, heap_i, starts[k], i)
 	while not heap_i.is_empty():
 		var top := _heap_pop(heap_p, heap_i)
 		var d: float = top[0]
@@ -1136,9 +1170,7 @@ func _follow_route(e: Enemy, cell: Vector2i, dt: float) -> bool:
 		return false
 	var waypoint: Vector2i = e.route[0]
 	var through := _route_cost_field(waypoint)
-	if not route_open.has(waypoint):
-		route_open[waypoint] = _bfs_field(waypoint, true)
-	var open: PackedFloat32Array = route_open[waypoint]
+	var open := _route_open_field(waypoint)
 	var i := idx(cell)
 	if open[i] < INF and open[i] <= through[i] + DETOUR_SLACK:
 		var around := _best_neighbor(cell, func(c): return open[idx(c)] if in_bounds(c) else INF)
