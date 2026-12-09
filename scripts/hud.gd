@@ -27,6 +27,7 @@ var btn_restart: Button
 var btn_levels: Button
 var info_label: Label
 var help_panel: PanelContainer
+var menu_panel: PanelContainer   ## 右下角的建造選單（說明面板不能蓋到它）
 var title_layer: Control
 var end_layer: Control
 var end_title: Label
@@ -138,13 +139,13 @@ func _build_bottom() -> void:
 	info_label.add_theme_constant_override("shadow_offset_x", 1)
 	info_label.add_theme_constant_override("shadow_offset_y", 1)
 	holder.add_child(info_label)
-	var panel := PanelContainer.new()
-	panel.size_flags_vertical = Control.SIZE_SHRINK_END
-	panel.add_theme_stylebox_override("panel", _panel_style())
-	holder.add_child(panel)
+	menu_panel = PanelContainer.new()
+	menu_panel.size_flags_vertical = Control.SIZE_SHRINK_END
+	menu_panel.add_theme_stylebox_override("panel", _panel_style())
+	holder.add_child(menu_panel)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 8)
-	panel.add_child(row)
+	menu_panel.add_child(row)
 	block_holder = VBoxContainer.new()
 	row.add_child(block_holder)
 	category_col = VBoxContainer.new()
@@ -248,29 +249,22 @@ func _build_help() -> void:
 	help_panel.add_child(help_label)
 
 
+## 精簡的說明（同類的按鍵併成一行），高度要留給右下角的建造選單。
 func _help_text() -> String:
 	var types := Defs.buildable_types(game.defs, game.world.level)
-	var rotatable := "conveyor or pipe" if types.has("pipe") else "conveyor"
 	var lines: Array = [
-		"Controls",
-		"WASD / arrows / middle drag: move camera",
-		"Mouse wheel: zoom (rotates a selected %s)" % rotatable,
-		"Ctrl + wheel: always zoom",
-		"Tab / Shift+Tab: next / previous category",
-		"1–9: select from the open category   R: rotate",
-		"Left click: place (drag for %s)" % ("conveyors, pipes and walls" if types.has("pipe") else "conveyors and walls"),
-		"Right click: cancel / demolish",
-		"X: demolish tool   Q: cancel",
-		"Space: pause   F: 2x speed",
-		"N: start the next wave early",
-		"G: show the enemy path field",
+		"Controls   (H: hide)",
+		"Move: WASD / arrows / middle drag    Zoom: wheel (Ctrl + wheel always)",
+		"Build: Tab picks a category, 1–9 a building    R / wheel: rotate",
+		"Left click: place, drag for lines    Right click: cancel / demolish",
+		"X: demolish   Q: cancel   Space: pause   F: 2x speed",
+		"N: next wave now   G: show enemy paths",
 		"",
-		"Goal: drills mine ore → conveyors carry it to the core",
-		"Turrets need ammo delivered by conveyor",
+		"Goal: drills → conveyors → core; turrets need ammo by conveyor",
 		"Survive %d waves to win" % game.world.max_wave,
 	]
 	if types.has("pump"):
-		lines.insert(lines.size() - 1, "Pumps and pipes bring water: it speeds up drills and turrets")
+		lines.insert(lines.size() - 1, "Water: pumps and pipes speed up drills and turrets")
 	return "\n".join(lines)
 
 

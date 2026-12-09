@@ -226,10 +226,21 @@ func _screen_is(screen: String) -> bool:
 
 func _layout_ok(screen: String) -> bool:
 	var outside := _controls_outside_view()
-	if outside.is_empty():
-		return true
-	_fail("%s: UI controls outside the window (%s): %s" % [screen, root.get_visible_rect().size, outside])
-	return false
+	if not outside.is_empty():
+		_fail("%s: UI controls outside the window (%s): %s" % [screen, root.get_visible_rect().size, outside])
+		return false
+	# 說明面板（靠上）不能蓋到建造選單（靠下）。stretch aspect = expand：畫布最矮是 viewport_height（寬螢幕），
+	# headless 視窗是正方形、畫布比較高，所以把靠下的選單往上移到最矮時的位置再比（第 2 關的說明曾經壓到按鈕）
+	var hud = game.hud
+	if hud.help_panel.is_visible_in_tree() and hud.menu_panel.is_visible_in_tree():
+		var help_rect: Rect2 = hud.help_panel.get_global_rect()
+		var menu_rect: Rect2 = hud.menu_panel.get_global_rect()
+		var shortest := float(ProjectSettings.get_setting("display/window/size/viewport_height"))
+		menu_rect.position.y -= maxf(root.get_visible_rect().size.y - shortest, 0.0)
+		if help_rect.intersects(menu_rect):
+			_fail("%s: on a %d-tall widescreen canvas the help panel %s covers the build menu %s" % [screen, int(shortest), help_rect, menu_rect])
+			return false
+	return true
 
 
 func _show_end_screen(end_state: String) -> void:
