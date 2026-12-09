@@ -964,17 +964,37 @@ func test_art_layouts() -> void:
 					n += 1
 		areas.append(n)
 	check(areas[0] > areas[1] and areas[1] > areas[2] and areas[2] > areas[3] and areas[3] > 0, "死亡列逐格縮小 %s" % [areas])
-	# 砲口：game.gd 算出的砲口位置換回貼圖座標，那裡要有砲管（不透明）
+	# 砲口：game.gd 算出的砲口（朝上）換回貼圖座標；砲口內側要有砲管，越過尖端 2 像素要是透明
 	var head: Image = G.TURRET_HEAD.get_image()
 	var hs := float(head.get_width())
-	for side in [-1.0, 1.0]:
-		var mx: float = hs * 0.5 + side * G.TURRET_BARREL_OFFSET * hs / 38.0
-		var my: float = hs * 0.535 - G.TURRET_BARREL_LENGTH * hs / 38.0 + 3.0
-		check(head.get_pixel(int(mx), int(my)).a > 0.5, "機槍塔砲口 %s 有砲管 (%d, %d)" % [side, int(mx), int(my)])
-	check(head.get_pixel(int(hs * 0.5), int(hs * 0.535 - 15.0 * hs / 38.0 + 3.0)).a < 0.5, "兩根砲管中間是空的")
+	for barrel in 2:
+		var tip: Vector2 = G.turret_muzzle(Vector2.ZERO, Vector2.UP, barrel)
+		var inside: Vector2 = G.head_uv(tip + Vector2.DOWN * 1.0, G.TURRET_HEAD_SIZE, G.TURRET_HEAD_PIVOT) * hs
+		var beyond: Vector2 = G.head_uv(tip + Vector2.UP * 2.0, G.TURRET_HEAD_SIZE, G.TURRET_HEAD_PIVOT) * hs
+		check(head.get_pixel(int(inside.x), int(inside.y)).a > 0.5, "機槍塔砲管 %d 在砲口內側 %s" % [barrel, inside])
+		check(head.get_pixel(int(beyond.x), int(beyond.y)).a < 0.5, "機槍塔砲管 %d 越過砲口是空的 %s" % [barrel, beyond])
+	var between: Vector2 = G.head_uv(Vector2.UP * (G.TURRET_BARREL_LENGTH - 3.0), G.TURRET_HEAD_SIZE, G.TURRET_HEAD_PIVOT) * hs
+	check(head.get_pixel(int(between.x), int(between.y)).a < 0.5, "兩根砲管中間是空的 %s" % between)
 	var cimg: Image = G.CANNON_HEAD.get_image()
 	var cs := float(cimg.get_width())
-	check(cimg.get_pixel(int(cs * 0.5), int(cs * 0.62 - 15.0 * cs / 30.0 + 3.0)).a > 0.5, "加農砲砲口有砲管")
+	var ctip: Vector2 = G.cannon_muzzle(Vector2.ZERO, Vector2.UP)
+	var cin: Vector2 = G.head_uv(ctip + Vector2.DOWN * 1.0, G.CANNON_HEAD_SIZE, G.CANNON_HEAD_PIVOT) * cs
+	var cout: Vector2 = G.head_uv(ctip + Vector2.UP * 2.0, G.CANNON_HEAD_SIZE, G.CANNON_HEAD_PIVOT) * cs
+	check(cimg.get_pixel(int(cin.x), int(cin.y)).a > 0.5, "加農砲砲管在砲口內側 %s" % cin)
+	check(cimg.get_pixel(int(cout.x), int(cout.y)).a < 0.5, "加農砲越過砲口是空的 %s" % cout)
+	# 爬蟲步態：第 2、6 格左右腳不同相（不是左右對稱），而且半個週期後左右互換（第 6 格 = 第 2 格的鏡像）
+	var crawl: Image = G.CRAWLER_WALK.get_image()
+	var asym := 0
+	var swapped := 0
+	for y in 64:
+		for x in 64:
+			var f2 := crawl.get_pixel(2 * 64 + x, y).a > 0.5
+			var f2m := crawl.get_pixel(2 * 64 + 63 - x, y).a > 0.5
+			var f6 := crawl.get_pixel(6 * 64 + x, y).a > 0.5
+			asym += int(f2 != f2m)
+			swapped += int(f6 != f2m)
+	check(asym >= 20, "第 2 格左右腳不同相（不對稱像素 %d）" % asym)
+	check(swapped <= 4, "第 6 格是第 2 格的鏡像（不同像素 %d）" % swapped)
 	for tex in [G.WALL_ARMOR, G.TURRET_BASE, G.TURRET_HEAD, G.CANNON_BASE, G.CANNON_HEAD, G.MINER_BASE, G.CORE_FORTRESS]:
 		var s: Vector2 = tex.get_size()
 		check(s.x == s.y and s.x <= 256.0, "建築貼圖是正方形、不超過 256 (%s)" % s)

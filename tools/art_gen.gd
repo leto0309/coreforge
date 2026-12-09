@@ -16,6 +16,7 @@ extends SceneTree
 ##   turret-head.png    朝上，轉軸在 53.5% 高，兩根砲管在中線 ±1.4/38 寬、頂端在 14% 高
 ##   cannon-head.png    朝上，轉軸在 62% 高，砲口在 12% 高
 
+const GameScript = preload("res://scripts/game.gd")   ## 砲頭尺寸、轉軸、砲口距離和畫面程式共用
 const SS := 2   ## 超取樣倍數：先畫大兩倍再縮小，邊緣自然平滑
 
 # 調色盤（橄欖灰金屬）
@@ -209,9 +210,9 @@ func turret_base() -> Image:
 func turret_head() -> Image:
 	var cv := Canvas.new(128, 128, SS)
 	var px := 64.0
-	var py := 128.0 * 0.535
-	var off := 128.0 * 1.4 / 38.0
-	var top := 128.0 * 0.14
+	var py := 128.0 * GameScript.TURRET_HEAD_PIVOT
+	var off := 128.0 * GameScript.TURRET_BARREL_OFFSET / GameScript.TURRET_HEAD_SIZE
+	var top := py - 128.0 * GameScript.TURRET_BARREL_LENGTH / GameScript.TURRET_HEAD_SIZE
 	# 後方的彈藥箱
 	cv.bevel(px - 17, py + 6, 34, 30, 4, M_BASE, M_LIGHT, M_DARK)
 	cv.rect(px - 12, py + 28, 24, 4, COPPER_ACCENT.darkened(0.2))
@@ -268,8 +269,8 @@ func cannon_base() -> Image:
 func cannon_head() -> Image:
 	var cv := Canvas.new(128, 128, SS)
 	var px := 64.0
-	var py := 128.0 * 0.62
-	var tip := 128.0 * 0.12
+	var py := 128.0 * GameScript.CANNON_HEAD_PIVOT
+	var tip := py - 128.0 * GameScript.CANNON_MUZZLE / GameScript.CANNON_HEAD_SIZE
 	# 粗砲管
 	cv.rect(px - 9, tip + 6, 18, py - tip - 12, M_SHADOW)
 	cv.rect(px - 7.5, tip + 6, 15, py - tip - 12, M_MID)
@@ -673,14 +674,17 @@ func outputs() -> Dictionary:
 	}
 
 
-## assets/ 下所有 PNG（遞迴），res:// 路徑。
-func _asset_pngs(dir: String) -> Array:
+const IMAGE_EXTS := ["png", "webp", "jpg", "jpeg", "svg", "bmp", "tga", "exr", "hdr", "dds", "ktx"]
+
+
+## assets/ 下所有圖片檔（遞迴、副檔名不分大小寫），res:// 路徑保留實際大小寫。
+func _asset_images(dir: String) -> Array:
 	var found: Array = []
 	for f in DirAccess.get_files_at(dir):
-		if f.ends_with(".png"):
+		if IMAGE_EXTS.has(f.get_extension().to_lower()):
 			found.append(dir.path_join(f))
 	for sub in DirAccess.get_directories_at(dir):
-		found.append_array(_asset_pngs(dir.path_join(sub)))
+		found.append_array(_asset_images(dir.path_join(sub)))
 	return found
 
 
@@ -691,15 +695,30 @@ func _initialize() -> void:
 			printerr("unknown argument: ", a, " (use --write to regenerate; no argument or --check only checks)")
 			quit(2)
 			return
+	if args.has("--write") and args.has("--check"):
+		printerr("use either --write or --check, not both")
+		quit(2)
+		return
 	var check := not args.has("--write")
 	var bad := 0
 	var images := outputs()
-	if check:   # 不能有腳本以外的圖（例如合併時帶回來的外部素材），也不能少
-		var on_disk := _asset_pngs("res://assets")
+	if check:   # 不能有腳本以外的圖（例如合併時帶回來的外部素材），也不能少；檔名大小寫也要一致
+		var on_disk := _asset_images("res://assets")
 		for path in on_disk:
 			if not images.has(path):
 				printerr("not drawn by tools/art_gen.gd: ", path)
 				bad += 1
+		for path in images:
+			if not on_disk.has(path):
+				printerr("missing (or wrong letter case): ", path)
+				bad += 1
+	else:   # 寫檔前先建立資料夾，不會只寫一半
+		for path in images:
+			var folder: String = ProjectSettings.globalize_path(path).get_base_dir()
+			if DirAccess.make_dir_recursive_absolute(folder) != OK:
+				printerr("cannot create ", folder)
+				quit(1)
+				return
 	for path in images:
 		var im: Image = images[path]
 		var file := ProjectSettings.globalize_path(path)

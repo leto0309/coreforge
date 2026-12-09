@@ -842,6 +842,22 @@ func _draw_ammo(b: World.Building, r: Rect2) -> void:
 
 const TURRET_BARREL_OFFSET := 1.4
 const TURRET_BARREL_LENGTH := 15.0
+## 砲頭貼圖畫多大（像素）、轉軸在貼圖高度的哪裡；tools/art_gen.gd 依這些值畫砲管。
+const TURRET_HEAD_SIZE := 38.0
+const TURRET_HEAD_PIVOT := 0.535
+const CANNON_HEAD_SIZE := 30.0
+const CANNON_HEAD_PIVOT := 0.62
+const CANNON_MUZZLE := 15.0   ## 加農砲砲口離轉軸的距離（像素）
+
+
+## 加農砲砲口位置（像素）。
+static func cannon_muzzle(center: Vector2, aim: Vector2) -> Vector2:
+	return center + aim.normalized() * CANNON_MUZZLE
+
+
+## 砲頭朝上時，離轉軸 p（像素）的點在貼圖上的位置（0..1）。
+static func head_uv(p: Vector2, size: float, pivot: float) -> Vector2:
+	return Vector2(0.5, pivot) + p / size
 
 
 ## 第 shots 發（1 起算）用的砲管：0、1 輪流。還沒開火時回傳 -1。
@@ -876,7 +892,7 @@ func _draw_turret(b: World.Building, r: Rect2, c: Vector2) -> void:
 	draw_texture_rect(TURRET_BASE, r, false)
 	var aim := Vector2.from_angle(b.aim)
 	draw_arc(c, 12.5, 0.0, TAU, 24, Color("ed9d4d"), 1.5, true)
-	_draw_weapon_head(TURRET_HEAD, c, aim, 38.0, 0.535)
+	_draw_weapon_head(TURRET_HEAD, c, aim, TURRET_HEAD_SIZE, TURRET_HEAD_PIVOT)
 	for barrel in 2:
 		var muzzle := turret_muzzle(c, aim, barrel)
 		draw_line(muzzle - aim * 9.0, muzzle - aim * 2.0, Color("ffc277"), 1.0, true)
@@ -893,8 +909,8 @@ func _draw_cannon(b: World.Building, r: Rect2, c: Vector2) -> void:
 	var fire := _fire_amount(b)
 	var center := c - aim * (3.0 * fire)
 	draw_rect(r.grow(-2.5), Color("79c9ff"), false, 2.0)
-	_draw_weapon_head(CANNON_HEAD, center, aim, 30.0, 0.62)
-	var muzzle := center + aim * 15.0
+	_draw_weapon_head(CANNON_HEAD, center, aim, CANNON_HEAD_SIZE, CANNON_HEAD_PIVOT)
+	var muzzle := cannon_muzzle(center, aim)
 	var side := aim.orthogonal() * 3.0
 	draw_line(muzzle - side, muzzle + side, Color("a5e5ff"), 2.0, true)
 	if fire > 0.0:
