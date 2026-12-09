@@ -33,6 +33,7 @@ func _initialize() -> void:
 		"test_route_detours_around_walls",
 		"test_route_two_wall_layers",
 		"test_shot_heading_while_moving",
+		"test_death_keeps_attack_facing",
 		"test_level_map_seed",
 		"test_validate_baseline",
 		"test_boost_mark_with_partial_water",
@@ -611,3 +612,18 @@ func test_shot_heading_while_moving() -> void:
 	check(e.is_moving, "同一步也在移動")
 	check(absf(absf(e.shot_heading) - PI) < 0.01, "攻擊方向朝南邊的牆 (%.2f)" % e.shot_heading)
 	check(absf(e.heading - PI * 0.5) < 0.3, "行進方向朝東邊的核心 (%.2f)" % e.heading)
+
+
+## Brute 邊走邊側射、下一步被打死：死亡特效延續攻擊方向（不跳回行進方向）。
+func test_death_keeps_attack_facing() -> void:
+	var w := _world()
+	_put(w, "wall", Vector2i(5, 6))
+	w.recompute_flow()
+	var e := w.spawn_enemy("brute", Vector2(5.5, 5.5))
+	w._update_enemy(e, World.TICK)
+	check(e.cooldown > 0.0 and absf(absf(World.facing(e)) - PI) < 0.01, "剛開火：面向南邊的牆 (%.2f)" % World.facing(e))
+	e.hp = 0.0
+	w.effects.clear()
+	w.step()
+	var deaths: Array = w.effects.filter(func(fx): return fx.type == "flower_death")
+	check(deaths.size() == 1 and absf(absf(deaths[0].heading) - PI) < 0.01, "死亡特效延續攻擊方向 %s" % [deaths])

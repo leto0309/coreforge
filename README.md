@@ -129,7 +129,7 @@ scripts/package.ps1 打包發行版 zip（見「匯出 Windows 執行檔」）
 
 ## 素材來源
 
-- 爬蟲的行走貼圖：Warlock's Gauntlet 的「Top-down insectoid enemy animations」（Chitiniac），作者 rAum、jackFlower、DrZoliparia、Neil2D，來源 https://opengameart.org/content/top-down-insectoid-enemy-animations ，授權 CC BY 3.0（https://creativecommons.org/licenses/by/3.0/），未經修改。見 [assets/enemies/ATTRIBUTION.txt](assets/enemies/ATTRIBUTION.txt)。
+- 爬蟲的行走貼圖：Warlock's Gauntlet 的「Top-down insectoid enemy animations」（Chitiniac），作者 rAum、jackFlower、DrZoliparia、Neil2D，來源 [OpenGameArt](https://opengameart.org/content/top-down-insectoid-enemy-animations)，授權 [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)，未經修改。見 [assets/enemies/ATTRIBUTION.txt](assets/enemies/ATTRIBUTION.txt)。
 
 ## 兩週時程建議
 

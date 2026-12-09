@@ -144,7 +144,11 @@ Used without modification.
     foreach ($k in $expectedKeys) { if ($expected[$k] -ne $actual[$k]) { throw "Zipped file differs: $k" } }
     Write-Host "Packaged files: $($expectedKeys -join ', ')"
     $notes = Get-Content -LiteralPath (Join-Path $check 'README.txt') -Raw
-    if ($notes -notmatch 'CC BY 3\.0' -or $notes -notmatch 'opengameart\.org') { throw 'README.txt in the zip is missing the asset credits' }
+    $credits = @('rAum', 'jackFlower', 'DrZoliparia', 'Neil2D', 'CC BY 3.0',
+        'https://opengameart.org/content/top-down-insectoid-enemy-animations',
+        'https://creativecommons.org/licenses/by/3.0/')
+    $missing = @($credits | Where-Object { -not $notes.Contains($_) })
+    if ($missing) { throw "README.txt in the zip is missing asset credits: $($missing -join ', ')" }
     Invoke-Checked 'self-check of the unzipped exe' (Join-Path $check 'CoreForge.exe') @('--headless', '--', '--self-check') 'SELF-CHECK OK' $check
 
     $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()

@@ -477,6 +477,10 @@ func test_defs_validation() -> void:
 	var bad_type: Dictionary = defs.duplicate(true)
 	bad_type.buildings.wall.hp = "很多"
 	check(Defs.validate(bad_type).contains("buildings.wall.hp"), "型別錯誤會回報")
+	for type in ["drill", "smelter"]:
+		var zero := defs.duplicate(true)
+		zero.buildings[type].time = 0.0
+		check(Defs.validate(zero) == "buildings.%s.time must be greater than 0" % type, "%s 時間為 0 被拒絕：%s" % [type, Defs.validate(zero)])
 
 
 func test_router_holds_item_one_tick() -> void:

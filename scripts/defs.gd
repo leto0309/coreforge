@@ -68,6 +68,8 @@ static func validate(defs: Dictionary, strict: bool = true) -> String:
 			return err
 		if float(d.hp) <= 0.0:
 			return "%s.hp must be greater than 0" % path
+		if (type == "drill" or type == "smelter") and float(d.time) <= 0.0:   # 動畫以它當除數
+			return "%s.time must be greater than 0" % path
 		if d.has("category") and not CATEGORIES.has(d.category):
 			return "%s.category must be one of: %s" % [path, ", ".join(CATEGORIES.keys())]
 		if d.has("ammo") and typeof(d.ammo) == TYPE_DICTIONARY and d.ammo.is_empty():

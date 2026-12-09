@@ -127,7 +127,7 @@ Key techniques:
 
 ## Credits
 
-- Crawler walking sprite: "Top-down insectoid enemy animations" (Chitiniac) from Warlock's Gauntlet by rAum, jackFlower, DrZoliparia and Neil2D, https://opengameart.org/content/top-down-insectoid-enemy-animations, licensed under CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/). Used without modification. See [assets/enemies/ATTRIBUTION.txt](assets/enemies/ATTRIBUTION.txt).
+- Crawler walking sprite: "Top-down insectoid enemy animations" (Chitiniac) from Warlock's Gauntlet by rAum, jackFlower, DrZoliparia and Neil2D, [OpenGameArt](https://opengameart.org/content/top-down-insectoid-enemy-animations), licensed under [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). Used without modification. See [assets/enemies/ATTRIBUTION.txt](assets/enemies/ATTRIBUTION.txt).
 
 ## Two-week plan
 

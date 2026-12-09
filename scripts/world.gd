@@ -1237,6 +1237,13 @@ func _enemy_shoot(e: Enemy, b: Building) -> void:
 	e.heading = e.shot_heading
 
 
+## 敵人現在面向哪裡：剛開火的 SHOT_POSE_TIME 秒內面向目標，其餘時間面向行進方向（畫面與死亡特效共用）。
+const SHOT_POSE_TIME := 0.24
+static func facing(e: Enemy) -> float:
+	var since_shot := e.reload - e.cooldown
+	return e.shot_heading if e.cooldown > 0.0 and since_shot < SHOT_POSE_TIME else e.heading
+
+
 ## 子彈追著目標建築飛行；抵達時造成傷害，目標已被拆掉則子彈消失。
 func _update_projectiles(dt: float) -> void:
 	var live: Array = []
@@ -1392,7 +1399,7 @@ func step(dt: float = TICK) -> void:
 			resources["copper"] = resources.get("copper", 0) + e.reward
 			if e.type == "brute":
 				effects.append({"type": "flower_death", "a": e.pos, "radius": e.radius,
-					"heading": e.heading, "t": 0.56, "max": 0.56})
+					"heading": facing(e), "t": 0.56, "max": 0.56})
 			else:
 				effects.append({"type": "boom", "a": e.pos, "t": 0.25, "max": 0.25})
 	enemies = alive

@@ -995,14 +995,14 @@ func _draw_enemy(e: World.Enemy) -> void:
 	var p := e.pos * TS
 	var rad := e.radius * TS
 	var since_shot := e.reload - e.cooldown
-	var spitting := e.cooldown > 0.0 and since_shot < 0.24
-	var facing := e.shot_heading if spitting else e.heading   # 攻擊時面向目標，即使同一步還在往前走
+	var spitting := e.cooldown > 0.0 and since_shot < World.SHOT_POSE_TIME
+	var facing := World.facing(e)   # 攻擊時面向目標，即使同一步還在往前走
 	if e.type == "crawler":
 		var frame := floori(e.distance_walked * 8.0) % 8
 		var sprite_size := Vector2.ONE * rad * 2.5
 		var stretch := Vector2.ONE
 		if spitting:
-			var recoil := sin(PI * since_shot / 0.24)
+			var recoil := sin(PI * since_shot / World.SHOT_POSE_TIME)
 			stretch = Vector2(1.0 + 0.12 * recoil, 1.0 - 0.18 * recoil)
 		draw_set_transform(p, facing, stretch)
 		draw_texture_rect_region(CRAWLER_WALK, Rect2(-sprite_size * 0.5, sprite_size),
@@ -1026,7 +1026,7 @@ func _draw_enemy(e: World.Enemy) -> void:
 	if spitting:
 		var big := e.type == "brute"
 		var direction := Vector2.UP.rotated(facing)
-		var fade := 1.0 - since_shot / 0.24
+		var fade := 1.0 - since_shot / World.SHOT_POSE_TIME
 		var mouth := p + direction * rad * (0.35 if big else 0.85)
 		var color := BRUTE_ACID if big else CRAWLER_SLIME
 		draw_circle(mouth, rad * (0.18 + 0.22 * fade), Color(color, fade))
