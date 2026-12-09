@@ -7,7 +7,8 @@ const BLOCK_SIZE := Vector2(92, 52)
 
 var game: Node2D
 var root: Control
-var res_label: Label
+var resource_counts: Dictionary = {}
+var core_label: Label
 var wave_label: Label
 var btn_pause: Button
 var btn_speed: Button
@@ -75,8 +76,26 @@ func _build_top_bar() -> void:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 16)
 	panel.add_child(row)
-	res_label = Label.new()
-	row.add_child(res_label)
+	var resources := HBoxContainer.new()
+	resources.add_theme_constant_override("separation", 12)
+	row.add_child(resources)
+	for item in game.defs.items:
+		var counter := HBoxContainer.new()
+		counter.add_theme_constant_override("separation", 4)
+		resources.add_child(counter)
+		var icon := TextureRect.new()
+		icon.texture = game.item_icons.get(item)
+		icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		icon.custom_minimum_size = Vector2(24, 24)
+		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		icon.tooltip_text = str(game.defs.items[item].name)
+		icon.mouse_filter = Control.MOUSE_FILTER_PASS
+		counter.add_child(icon)
+		var count := Label.new()
+		counter.add_child(count)
+		resource_counts[item] = count
+	core_label = Label.new()
+	row.add_child(core_label)
 	wave_label = Label.new()
 	wave_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(wave_label)
@@ -316,11 +335,10 @@ func update_view() -> void:
 	title_layer.visible = not game.started
 	var w = game.world
 	var defs: Dictionary = game.defs
-	var parts: Array = []
-	for item in defs.items:
-		parts.append("%s %d" % [defs.items[item].name, w.resources.get(item, 0)])
-	parts.append("Core %d/%d" % [ceili(w.core.hp), int(w.core.max_hp)])
-	res_label.text = "   ".join(parts)
+	for item in resource_counts:
+		var count: Label = resource_counts[item]
+		count.text = str(w.resources.get(item, 0))
+	core_label.text = "Core %d/%d" % [ceili(w.core.hp), int(w.core.max_hp)]
 	var remaining: int = w.enemies.size() + w.spawn_queue.size()
 	var wave_text := "Wave %d/%d" % [w.wave, w.max_wave]
 	if w.wave < w.max_wave:

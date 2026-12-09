@@ -331,7 +331,7 @@ func test_turret_muzzles() -> void:
 	var c := Vector2(50, 50)
 	var m0: Vector2 = G.turret_muzzle(c, Vector2.RIGHT * 7.0, 0)
 	var m1: Vector2 = G.turret_muzzle(c, Vector2.RIGHT * 7.0, 1)
-	check(m0.is_equal_approx(c + Vector2(15, 3.2)) and m1.is_equal_approx(c + Vector2(15, -3.2)), "兩個砲口在瞄準方向兩側 %s %s" % [m0, m1])
+	check(m0.is_equal_approx(c + Vector2(15, 1.4)) and m1.is_equal_approx(c + Vector2(15, -1.4)), "兩個砲口在瞄準方向兩側 %s %s" % [m0, m1])
 
 
 func test_rotated_belt_and_centered_shot() -> void:

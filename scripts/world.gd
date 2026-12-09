@@ -73,6 +73,10 @@ class Building:
 
 
 class Enemy:
+	var heading := 0.0
+	var animation_time := 0.0
+	var is_moving := false
+	var distance_walked := 0.0
 	var id: int
 	var type: String
 	var pos: Vector2
@@ -1058,6 +1062,8 @@ func spawn_enemy(type: String, pos: Vector2, hp_scale: float = 1.0) -> Enemy:
 
 func _update_enemy(e: Enemy, dt: float) -> void:
 	var cell := Vector2i(floori(e.pos.x), floori(e.pos.y))
+	e.animation_time += dt
+	e.is_moving = false
 	e.cooldown = maxf(e.cooldown - dt, 0.0)
 	# 建築蓋在敵人腳下：朝它開火
 	var here := building_at(cell)
@@ -1160,7 +1166,7 @@ func _enemy_shoot(e: Enemy, b: Building) -> void:
 		return
 	e.cooldown = e.reload
 	projectiles.append({"pos": e.pos, "from": e.pos, "tid": b.id, "dmg": e.shot_damage, "kind": e.type})
-	effects.append({"type": "muzzle", "a": e.pos, "t": 0.06, "max": 0.06})
+	e.heading = Vector2.UP.angle_to(tc - e.pos)
 
 
 ## 子彈追著目標建築飛行；抵達時造成傷害，目標已被拆掉則子彈消失。
@@ -1173,7 +1179,10 @@ func _update_projectiles(dt: float) -> void:
 		var tc := b.center()
 		var step_len := ENEMY_BULLET_SPEED * dt
 		if p.pos.distance_to(tc) <= step_len:
-			effects.append({"type": "hit", "a": tc, "t": 0.12, "max": 0.12})
+			var acid: bool = p.kind == "brute"
+			var duration := 0.85 if acid else 0.24
+			effects.append({"type": "acid_hit" if acid else "slime_hit", "a": tc,
+				"t": duration, "max": duration})
 			damage_building(b, p.dmg)
 			if state != "playing":
 				break
@@ -1184,7 +1193,12 @@ func _update_projectiles(dt: float) -> void:
 
 
 func _move_toward(e: Enemy, target: Vector2, dt: float) -> void:
-	e.pos = e.pos.move_toward(target, e.speed * dt)
+	var step := e.pos.move_toward(target, e.speed * dt) - e.pos
+	if not step.is_zero_approx():
+		e.heading = Vector2.UP.angle_to(step)
+		e.is_moving = true
+		e.distance_walked += step.length()
+	e.pos += step
 
 
 func start_next_wave() -> void:
@@ -1294,7 +1308,11 @@ func step(dt: float = TICK) -> void:
 		else:
 			kills += 1
 			resources["copper"] = resources.get("copper", 0) + e.reward
-			effects.append({"type": "boom", "a": e.pos, "t": 0.25, "max": 0.25})
+			if e.type == "brute":
+				effects.append({"type": "flower_death", "a": e.pos, "radius": e.radius,
+					"heading": e.heading, "t": 0.56, "max": 0.56})
+			else:
+				effects.append({"type": "boom", "a": e.pos, "t": 0.25, "max": 0.25})
 	enemies = alive
 	if state == "playing":
 		_update_waves(dt)
