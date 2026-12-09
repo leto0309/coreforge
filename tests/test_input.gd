@@ -722,11 +722,17 @@ func test_pipe_keys_per_level() -> void:
 	game._on_key(KEY_4, false)
 	check(game.selected == "", "Liquid 分類只有 3 個建築")
 	var help2: String = game.hud.help_label.text
-	for key in ["Tab / Shift+Tab", "1–9", "R / Shift+R", "wheel with a conveyor or pipe selected", "drag for conveyors, pipes and walls", "Q / Esc", "Space / P", "H / F1", "Water: pumps and pipes"]:
+	# 每個操作都要在說明裡（以按鍵和動作為單位比對，文字可以自由換行）
+	var hints := ["WASD", "middle drag", "Zoom: wheel", "Ctrl + wheel", "Tab / Shift+Tab", "1–9", "R / Shift+R",
+		"Left click: place", "Right click: cancel", "with nothing selected, demolish", "drag for more",
+		"X: demolish tool (click or drag)", "Q / Esc: cancel", "Space / P: pause", "F: 2x speed", "N: next wave",
+		"G: enemy paths", "H / F1", "Survive"]
+	for key in hints + ["wheel with a conveyor or pipe selected", "drag for conveyors, pipes and walls", "Water: pumps and pipes"]:
 		check(help2.contains(key), "第 2 關說明提到「%s」" % key)
 	game.start_level(0)
 	var help1: String = game.hud.help_label.text
-	check(help1.contains("wheel with a conveyor selected") and help1.contains("drag for conveyors and walls"), "第 1 關說明不提水管")
+	for key in hints + ["wheel with a conveyor selected", "drag for conveyors and walls"]:
+		check(help1.contains(key), "第 1 關說明提到「%s」" % key)
 	check(not help1.contains("Water") and not help1.contains("pipe"), "第 1 關說明沒有水")
 
 
