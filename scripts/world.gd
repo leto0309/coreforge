@@ -25,8 +25,12 @@ const TICK := 1.0 / 30.0          ## 固定模擬步長（秒）
 const CONVEYOR_SPACING := 0.34    ## 同一條輸送帶上物品的最小間距（格）
 const CONVEYOR_CAP := 3           ## 每格輸送帶最多物品數
 const BUFFER_CAP := 10            ## 建築內部緩衝上限
-const BUILDING_PATH_COST := 14.0  ## 敵人「穿過」建築（需要先打掉）的路徑成本
-const DETOUR_SLACK := 14.0        ## 繞路成本最多可以比破牆成本多這麼多，超過就改成破牆
+## 尋路成本（像 Mindustry：建築不是牆壁，而是「可以打穿、但很貴」的格子）。
+## 走一格空地成本 1；建築格另外加上 BUILDING_BASE_COST + 最大耐久 × BUILDING_HP_COST，
+## 所以越硬的建築，敵人越願意繞遠路（牆 400 耐久 ≈ 多走 25 格），薄的輸送帶就直接咬穿。
+const BUILDING_BASE_COST := 5.0   ## 停下來打掉一棟建築的基本成本
+const BUILDING_HP_COST := 0.05    ## 每點最大耐久增加的成本
+const NEAR_SOLID_COST := 1.0      ## 緊貼岩石或水的格子多加的成本，敵人不貼著地形走
 const INF := 1.0e9
 const TIME_EPS := 1.0e-6          ## 計時器歸零的容許誤差（0.7 秒 = 21 個 tick，浮點相減會留下極小餘數）
 const ENEMY_BULLET_SPEED := 9.0   ## 敵人子彈飛行速度（格/秒）
@@ -116,14 +120,12 @@ var resources: Dictionary = {}
 var enemies: Array = []
 var projectiles: Array = []      ## 敵人子彈 [{pos, from, tid, dmg, kind}]，給畫面繪製
 var effects: Array = []          ## 給畫面用的短暫特效
-var flow: PackedFloat32Array     ## Flow Field：每格到核心的路徑成本（建築可打穿）
-var flow_open: PackedFloat32Array ## Flow Field：建築當牆壁；有值代表走得到核心而不必破牆
+var flow: PackedFloat32Array     ## Flow Field：每格到核心的路徑成本（建築可打穿，成本依耐久）
 var flow_dirty := true
 var spawns: Array[Vector2i] = []
 var spawn_routes: Array = []     ## 每個出生點的路線清單（關卡沒指定時是空的）
 var route_fields: Dictionary = {} ## 路線點 -> 只看地形的距離場
-var route_open: Dictionary = {}   ## 路線點 -> 建築當牆壁的距離場（建築變動時清掉重算）
-var route_cost: Dictionary = {}   ## 路線點 -> 建築可打穿（成本 BUILDING_PATH_COST）的成本場（建築變動時清掉重算）
+var route_cost: Dictionary = {}   ## 路線點 -> 和 flow 同樣成本的成本場（建築變動時清掉重算）
 var wave := 0
 var max_wave := 10
 var wave_timer := 0.0
@@ -155,8 +157,6 @@ func _init(p_defs: Dictionary, width: int = DEFAULT_W, height: int = DEFAULT_H, 
 	cell_bld.fill(0)
 	flow.resize(w * h)
 	flow.fill(INF)
-	flow_open.resize(w * h)
-	flow_open.fill(INF)
 	for item in defs.items:
 		resources[item] = 0
 	for item in rules.start_resources:
@@ -957,30 +957,41 @@ func nearest_enemy(from: Vector2, max_range: float) -> Enemy:
 
 # ---------------------------------------------------------------- Flow Field
 
-## through_buildings = true：建築可以「打穿」，成本 BUILDING_PATH_COST；
-## false：建築視為牆壁（核心除外），用來找出不必開火就能走到核心的缺口。
-func _cell_cost(c: Vector2i, through_buildings: bool = true) -> float:
+## 打穿建築 b 的額外路徑成本（不含走進那一格的成本）。
+func building_path_cost(b: Building) -> float:
+	return BUILDING_BASE_COST + b.max_hp * BUILDING_HP_COST
+
+
+## 走進格子 c 的地面成本（不算建築）：空地 1，緊貼岩石或水再加 NEAR_SOLID_COST。走不了是 INF。
+func _ground_cost(c: Vector2i) -> float:
 	if not _walkable(c):
 		return INF
-	var b := building_at(c)
-	if b != null and b != core:
-		return BUILDING_PATH_COST if through_buildings else INF
+	for dir in DIRS:
+		var n: Vector2i = c + dir
+		if in_bounds(n) and not _walkable(n):
+			return 1.0 + NEAR_SOLID_COST
 	return 1.0
 
 
-## 兩張 Flow Field：
-##   flow      建築可打穿（成本 14），沒有缺口時敵人照它走並開火破牆
-##   flow_open 建築當牆壁，只要有缺口就會有值，敵人繞過去不停下
+## 走進格子 c 的總成本：地面成本，加上打穿格上建築的成本（核心是目標，不加）。
+func _cell_cost(c: Vector2i) -> float:
+	var cost := _ground_cost(c)
+	var b := building_at(c)
+	if b != null and b != core and cost < INF:
+		cost += building_path_cost(b)
+	return cost
+
+
+## 一張 Flow Field（像 Mindustry）：建築可打穿但很貴，所有敵人照它走；擋路的建築就打掉。
+## 缺口夠近就自然繞過去，牆越硬，願意繞的路越遠。
 func recompute_flow() -> void:
 	flow_dirty = false
-	route_open.clear()
 	route_cost.clear()
-	_dijkstra(flow, true)
-	_dijkstra(flow_open, false)
+	_dijkstra(flow)
 
 
 ## Dijkstra：從核心往外擴散，算出每格走到核心的最小成本。
-func _dijkstra(field: PackedFloat32Array, through_buildings: bool) -> void:
+func _dijkstra(field: PackedFloat32Array) -> void:
 	field.fill(INF)
 	if core == null:
 		return
@@ -990,7 +1001,7 @@ func _dijkstra(field: PackedFloat32Array, through_buildings: bool) -> void:
 		for x in core.size:
 			sources.append(idx(core.pos + Vector2i(x, y)))
 			starts.append(0.0)
-	_dijkstra_from(field, sources, starts, through_buildings)
+	_dijkstra_from(field, sources, starts)
 
 
 ## 走到這些格子就算到了路線點（和 _follow_route 的判斷相同：距離 <= WAYPOINT_RADIUS）。
@@ -1005,9 +1016,9 @@ func _arrival_cells(waypoint: Vector2i) -> Array[Vector2i]:
 	return cells
 
 
-## 路線點的成本場：和 flow 一樣，建築每格成本 BUILDING_PATH_COST（可打穿）。
+## 路線點的成本場：和 flow 同樣的成本（建築可打穿，成本依耐久）。
 ## 終點是整個抵達範圍。擴散時每格的成本算在「出發格」上（field[n] = field[c] + 成本(n)），
-## 所以抵達格的初值是「走進它的成本 − 1」：空地 0；有建築 BUILDING_PATH_COST − 1，旁邊的空格就是打穿它的 BUILDING_PATH_COST。
+## 所以抵達格的初值是「打穿它的額外成本」：空地 0；有建築就是 building_path_cost()。
 func _route_cost_field(waypoint: Vector2i) -> PackedFloat32Array:
 	if not route_cost.has(waypoint):
 		var field := PackedFloat32Array()
@@ -1017,21 +1028,14 @@ func _route_cost_field(waypoint: Vector2i) -> PackedFloat32Array:
 		var starts: Array[float] = []
 		for c in _arrival_cells(waypoint):
 			sources.append(idx(c))
-			starts.append(_cell_cost(c) - 1.0)
-		_dijkstra_from(field, sources, starts, true)
+			starts.append(_cell_cost(c) - _ground_cost(c))
+		_dijkstra_from(field, sources, starts)
 		route_cost[waypoint] = field
 	return route_cost[waypoint]
 
 
-## 路線點的「建築當牆壁」距離場，終點同樣是整個抵達範圍。
-func _route_open_field(waypoint: Vector2i) -> PackedFloat32Array:
-	if not route_open.has(waypoint):
-		route_open[waypoint] = _bfs_from(_arrival_cells(waypoint), true)
-	return route_open[waypoint]
-
-
 ## Dijkstra：從 sources（起始成本 starts）往外擴散，field 要先填好 INF。
-func _dijkstra_from(field: PackedFloat32Array, sources: Array[int], starts: Array[float], through_buildings: bool) -> void:
+func _dijkstra_from(field: PackedFloat32Array, sources: Array[int], starts: Array[float]) -> void:
 	var heap_p: Array[float] = []
 	var heap_i: Array[int] = []
 	for k in sources.size():
@@ -1050,7 +1054,7 @@ func _dijkstra_from(field: PackedFloat32Array, sources: Array[int], starts: Arra
 			var n := c + dir
 			if not in_bounds(n):
 				continue
-			var cost := _cell_cost(n, through_buildings)
+			var cost := _cell_cost(n)
 			if cost >= INF:
 				continue
 			var nd := d + cost
@@ -1062,10 +1066,6 @@ func _dijkstra_from(field: PackedFloat32Array, sources: Array[int], starts: Arra
 
 func flow_at(c: Vector2i) -> float:
 	return flow[idx(c)] if in_bounds(c) else INF
-
-
-func flow_open_at(c: Vector2i) -> float:
-	return flow_open[idx(c)] if in_bounds(c) else INF
 
 
 ## 在 field 上挑出周圍四格中成本最低的格子（都沒有更低就回傳原格）。
@@ -1160,71 +1160,40 @@ func _update_enemy(e: Enemy, dt: float) -> void:
 		return
 	if _follow_route(e, cell, dt):
 		return
-	# 有缺口，且繞路成本 <= 破牆成本 + DETOUR_SLACK：繞過去，不停下；射程內有建築就順便開火
-	var open_cost := flow_open_at(cell)
-	if open_cost < INF and open_cost <= flow_at(cell) + DETOUR_SLACK:
-		if e.cooldown <= TIME_EPS:   # 冷卻中不會開火，不必搜尋
-			var passing := nearest_building(e.pos, e.attack_range)
-			if passing != null:
-				_enemy_shoot(e, passing)
-		var next := _best_neighbor(cell, flow_open_at)
-		if next == cell:
-			_move_toward(e, Vector2(cell) + Vector2(0.5, 0.5), dt)
-		else:
-			_move_toward(e, Vector2(next) + Vector2(0.5, 0.5) + e.offset, dt)
-		return
-	# 沒有缺口，或繞路太遠：射程內有建築就停下來開火，打穿之後才繼續走
-	var in_range := nearest_building(e.pos, e.attack_range)
-	if in_range != null:
-		_enemy_shoot(e, in_range)
-		return
-	var best := _best_neighbor(cell, flow_at)
-	if best == cell:
-		_move_toward(e, Vector2(cell) + Vector2(0.5, 0.5), dt)
-		return
-	var target_b := building_at(best)
-	if target_b != null:
-		# 前方有建築擋路：優先打擋路的那棟
-		_enemy_shoot(e, target_b)
+	if not _walk_field(e, cell, flow, dt):
+		_move_toward(e, Vector2(cell) + Vector2(0.5, 0.5), dt)   # 走不到核心（地形封死）：原地待命
+
+
+## 沿成本場 field 走一步（第 1 關的核心場和第 2 關的路線點場共用，像 Mindustry 的地面單位）：
+## 下一格有建築擋路就停下來打它（核心也是）；路是空的就走過去，射程內有建築順便開火、不停下。
+## 回傳 false 代表周圍沒有更低的格子（已經到了，或走不到）。
+func _walk_field(e: Enemy, cell: Vector2i, field: PackedFloat32Array, dt: float) -> bool:
+	var next := _best_neighbor(cell, func(c): return field[idx(c)] if in_bounds(c) else INF)
+	if next == cell:
+		return false
+	var blocker := building_at(next)
+	if blocker != null:
+		_enemy_shoot(e, blocker)
 		_move_toward(e, Vector2(cell) + Vector2(0.5, 0.5) + e.offset, dt)
-	else:
-		_move_toward(e, Vector2(best) + Vector2(0.5, 0.5) + e.offset, dt)
+		return true
+	if e.cooldown <= TIME_EPS:   # 冷卻中不會開火，不必搜尋
+		var passing := nearest_building(e.pos, e.attack_range)
+		if passing != null:
+			_enemy_shoot(e, passing)
+	_move_toward(e, Vector2(next) + Vector2(0.5, 0.5) + e.offset, dt)
+	return true
 
 
-## 敵人還有路線點時朝下一個點走。規則和第一關相同：繞路成本 <= 破牆成本（建築每格 BUILDING_PATH_COST）+ DETOUR_SLACK
-## 就繞過去（不停下，射程內的建築順便開火）；否則沿成本最低的路線打穿擋路的建築。
+## 敵人還有路線點時朝下一個點走，規則和第一關相同（_walk_field）。
 ## 回傳 false 代表路線走完了，改用 Flow Field 攻向核心。
 func _follow_route(e: Enemy, cell: Vector2i, dt: float) -> bool:
 	while not e.route.is_empty() and Vector2(cell).distance_to(Vector2(e.route[0])) <= WAYPOINT_RADIUS:
 		e.route.remove_at(0)
 	if e.route.is_empty():
 		return false
-	var waypoint: Vector2i = e.route[0]
-	var through := _route_cost_field(waypoint)
-	var open := _route_open_field(waypoint)
-	var i := idx(cell)
-	if open[i] < INF and open[i] <= through[i] + DETOUR_SLACK:
-		var around := _best_neighbor(cell, func(c): return open[idx(c)] if in_bounds(c) else INF)
-		if around != cell:
-			if e.cooldown <= TIME_EPS:
-				var near_a := nearest_building(e.pos, e.attack_range)
-				if near_a != null:
-					_enemy_shoot(e, near_a)
-			_move_toward(e, Vector2(around) + Vector2(0.5, 0.5) + e.offset, dt)
-			return true
-	var next := _best_neighbor(cell, func(c): return through[idx(c)] if in_bounds(c) else INF)
-	if next == cell:
+	if not _walk_field(e, cell, _route_cost_field(e.route[0]), dt):
 		e.route.clear()
 		return false
-	var blocker := building_at(next)
-	if blocker != null:
-		_enemy_shoot(e, blocker)
-		return true
-	if e.cooldown <= TIME_EPS:
-		var near_b := nearest_building(e.pos, e.attack_range)
-		if near_b != null:
-			_enemy_shoot(e, near_b)
-	_move_toward(e, Vector2(next) + Vector2(0.5, 0.5) + e.offset, dt)
 	return true
 
 

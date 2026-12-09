@@ -32,6 +32,10 @@ func _initialize() -> void:
 		"test_place_core_bounds",
 		"test_no_rotation_after_game_over",
 		"test_long_detour_vs_wall",
+		"test_building_cost_scales_with_hp",
+		"test_thicker_wall_longer_detour",
+		"test_near_solid_cost",
+		"test_flow_independent_of_build_order",
 		"test_defs_validation",
 		"test_router_holds_item_one_tick",
 		"test_wave_after_last_spawn_keeps_interval",
@@ -246,11 +250,12 @@ func test_flow_field_detour() -> void:
 			wd.place("wall", Vector2i(10, y))
 	wd.recompute_flow()
 	var gap_cost := wd.flow_at(Vector2i(0, 6))
-	check(gap_cost > open_cost and gap_cost < open_cost + World.BUILDING_PATH_COST, "有缺口時繞路 (%.0f→%.0f)" % [open_cost, gap_cost])
+	var wall_extra := wd.building_path_cost(wd.building_at(Vector2i(10, 0)))
+	check(gap_cost > open_cost and gap_cost < open_cost + wall_extra, "有缺口時繞路 (%.0f→%.0f)" % [open_cost, gap_cost])
 	wd.place("wall", Vector2i(10, 2))
 	wd.step()   # step 會因 flow_dirty 自動重算
 	var blocked_cost := wd.flow_at(Vector2i(0, 6))
-	check(blocked_cost < World.INF and blocked_cost >= open_cost + World.BUILDING_PATH_COST - 1.0, "完全封死時改為穿牆路徑 (%.0f)" % blocked_cost)
+	check(blocked_cost < World.INF and blocked_cost >= open_cost + wall_extra, "完全封死時改為穿牆路徑 (%.0f)" % blocked_cost)
 
 
 func test_enemy_attacks_blocking_wall() -> void:
@@ -955,7 +960,7 @@ func test_default_ore_away_from_core() -> void:
 		centers.append(wd.ore_cell(f))
 	for c in centers:
 		check(wd.get_terrain(c) == World.T_COPPER or wd.get_terrain(c) == World.T_COAL, "礦區中心 %s 是礦" % c)
-		check(wd.flow_open_at(c) < World.INF, "礦區 %s 不用拆牆就連得到核心" % c)
+		check(wd.flow_at(c) < World.INF, "礦區 %s 連得到核心" % c)
 	for i in centers.size():
 		for j in range(i + 1, centers.size()):
 			check(Vector2(centers[i]).distance_to(Vector2(centers[j])) >= 6.0, "礦區中心 %s 和 %s 分散（至少 6 格）" % [centers[i], centers[j]])
@@ -997,3 +1002,97 @@ func test_no_build_on_enemies() -> void:
 	e.pos = Vector2(8.1, 8.5)
 	check(wd.place("conveyor", Vector2i(8, 8), 1) and wd.building_at(Vector2i(8, 8)).rot == 1, "敵人在上面仍可改輸送帶方向")
 	check(wd.can_place("router", Vector2i(8, 8)) == "" and wd.place("router", Vector2i(8, 8)), "敵人在上面仍可把輸送帶換成分流器")
+
+
+## #15（像 Mindustry）：建築是「可以打穿、但很貴」的格子，越硬越貴。
+## 同一排、同一個缺口（多走 12 格）：輸送帶（打穿多 6.5）直接咬穿；牆（打穿多 25）就繞過去。
+func test_building_cost_scales_with_hp() -> void:
+	var results := {}
+	for type in ["conveyor", "wall"]:
+		var wd := blank_world()
+		wd.resources.copper = 10000
+		for y in range(0, 12):
+			if y != 0:
+				wd.place(type, Vector2i(10, y), 1)
+		wd.recompute_flow()
+		var b := wd.building_at(Vector2i(10, 6))
+		check(wd._cell_cost(Vector2i(10, 6)) == 1.0 + World.BUILDING_BASE_COST + b.max_hp * World.BUILDING_HP_COST, "%s 格的成本依耐久 (%.2f)" % [type, wd._cell_cost(Vector2i(10, 6))])
+		var e := wd.spawn_enemy("crawler", Vector2(7.5, 6.5))
+		e.radius = 0.28
+		var max_y_dev := 0.0
+		for i in 240:
+			wd.step()
+			max_y_dev = maxf(max_y_dev, absf(e.pos.y - 6.5))
+		var destroyed := 0
+		for y in range(1, 12):
+			if wd.building_at(Vector2i(10, y)) == null:
+				destroyed += 1
+		results[type] = [destroyed, max_y_dev, e.pos.x]
+	check(results.conveyor[0] > 0 and results.conveyor[1] < 1.0 and results.conveyor[2] > 10.0, "輸送帶很薄：直接咬穿、走過去，不繞路 %s" % [results.conveyor])
+	# 經過時順手打旁邊的牆沒關係（像 Mindustry），但不會停下來打穿
+	check(results.wall[0] == 0 and results.wall[1] > 5.0 and results.wall[2] > 10.0, "牆很硬：從缺口繞過去，沒有打穿牆 %s" % [results.wall])
+
+
+## 牆越厚，敵人願意繞的路越遠：缺口在最上方（多走約 30 格）。一層牆（打穿 +25）直接打；兩層（+50）就繞。
+func test_thicker_wall_longer_detour() -> void:
+	var results := []
+	for layers in [[20], [20, 21]]:
+		var wd := World.new(defs, 40, 30, 1, false)
+		wd.place_core(Vector2i(35, 14))
+		wd.resources.copper = 100000
+		for x in layers:
+			for y in range(1, 30):
+				check(wd.place("wall", Vector2i(x, y)), "放牆 (%d, %d)" % [x, y])
+		wd.recompute_flow()
+		var e := wd.spawn_enemy("crawler", Vector2(17.5, 15.5))
+		e.radius = 0.28
+		var min_y := e.pos.y
+		for i in 900:   # 30 秒
+			wd.step()
+			min_y = minf(min_y, e.pos.y)
+		var destroyed := 0
+		for x in layers:
+			for y in range(1, 30):
+				destroyed += int(wd.building_at(Vector2i(x, y)) == null)
+		results.append({"destroyed": destroyed, "min_y": min_y, "x": e.pos.x})
+	check(results[0].destroyed > 0 and results[0].min_y > 10.0, "一層牆：直接打穿，不繞 %s" % [results[0]])
+	check(results[1].destroyed == 0 and results[1].min_y < 2.0 and results[1].x > 21.0, "兩層牆：繞到最上方的缺口過去 %s" % [results[1]])
+
+
+## 緊貼岩石或水的格子成本多 NEAR_SOLID_COST，敵人不會貼著地形走。
+func test_near_solid_cost() -> void:
+	var wd := blank_world()
+	for x in range(2, 9):
+		wd.set_terrain(Vector2i(x, 3), World.T_ROCK)
+	wd.set_terrain(Vector2i(4, 9), World.T_WATER)
+	wd.recompute_flow()
+	check(wd._cell_cost(Vector2i(5, 4)) == 1.0 + World.NEAR_SOLID_COST, "岩石旁的格子成本 %.1f" % wd._cell_cost(Vector2i(5, 4)))
+	check(wd._cell_cost(Vector2i(4, 8)) == 1.0 + World.NEAR_SOLID_COST, "水旁的格子成本 %.1f" % wd._cell_cost(Vector2i(4, 8)))
+	check(wd._cell_cost(Vector2i(5, 6)) == 1.0, "空曠的格子成本 1")
+	check(wd._cell_cost(Vector2i(5, 5)) == 1.0, "斜對角、隔一格的不算 (%.1f)" % wd._cell_cost(Vector2i(5, 5)))
+	check(wd._cell_cost(Vector2i(5, 3)) >= World.INF, "岩石走不了")
+	# 沿著岩石往核心：同樣的步數，離岩石一格的那排比較便宜
+	check(wd.flow_at(Vector2i(2, 4)) > wd.flow_at(Vector2i(2, 5)), "貼著岩石的那排比較貴 (%.0f vs %.0f)" % [wd.flow_at(Vector2i(2, 4)), wd.flow_at(Vector2i(2, 5))])
+
+
+## 同樣的建築配置，不論建造順序，成本場和敵人的走法都一樣。
+func test_flow_independent_of_build_order() -> void:
+	var layout := [["wall", Vector2i(9, 2)], ["wall", Vector2i(9, 3)], ["conveyor", Vector2i(9, 4)], ["turret", Vector2i(9, 5)],
+		["wall", Vector2i(9, 6)], ["router", Vector2i(9, 7)], ["wall", Vector2i(11, 8)], ["drill", Vector2i(12, 9)]]
+	var worlds := []
+	for reverse in [false, true]:
+		var wd := blank_world()
+		wd.resources.copper = 10000
+		wd.set_terrain(Vector2i(12, 9), World.T_COPPER)
+		var order := layout.duplicate()
+		if reverse:
+			order.reverse()
+		for part in order:
+			check(wd.place(part[0], part[1]), "放 %s %s" % part)
+		wd.recompute_flow()
+		var e := wd.spawn_enemy("crawler", Vector2(2.5, 5.5))
+		for i in 300:
+			wd.step()
+		worlds.append([wd.flow.duplicate(), e.pos])
+	check(worlds[0][0] == worlds[1][0], "成本場和建造順序無關")
+	check(worlds[0][1] == worlds[1][1], "敵人走法和建造順序無關 %s vs %s" % [worlds[0][1], worlds[1][1]])

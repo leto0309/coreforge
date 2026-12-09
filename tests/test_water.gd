@@ -574,22 +574,22 @@ func _wall_run(wall_xs: Array, gap_y: int, build_reverse: bool = false, start_x:
 	return {"arrived": arrived, "max_y": max_y, "broken": broken}
 
 
-## 第 2 關的路線和第 1 關同一套規則：繞路 <= 破牆成本 + DETOUR_SLACK 就繞。成本算到抵達範圍（最近的是 (10, 10)）。
-## 兩層牆 x = 7、8：打穿兩層 = 4 + 2 × 14 = 32，上限 32 + 14 = 46。繞路 = 6 + 2 × (缺口 y − 10)：
-## y = 25 → 36 <= 46 繞過去；y = 30 → 46 剛好等於上限，仍然繞；y = 37 → 60 > 46，兩層都打穿。
-## 第二層在抵達範圍內（x = 7、11）：只需打穿第一層 = 5 + 14 = 19，繞路 36 > 33，打第一層、不碰第二層。
+## 第 2 關的路線和第 1 關同一張成本規則（像 Mindustry）：牆格成本 = 1 + 5 + 400 × 0.05 = 26，選總成本低的路。
+## 成本算到抵達範圍（最近的是 (10, 10)）。兩層牆 x = 7、8：打穿兩層 = 4 + 2 × 26 = 56。繞路 = 6 + 2 × (缺口 y − 10)：
+## y = 25 → 36 繞過去；y = 34 → 54 < 56 仍然繞；y = 37 → 60 > 56，兩層都打穿。
+## 第二層在抵達範圍內（x = 7、11）：只需打穿第一層 = 5 + 26 = 31，繞路 36 > 31，打第一層、不碰第二層。
 func test_route_two_wall_layers() -> void:
 	var near := _wall_run([7, 8], 25)
 	check(near.arrived and near.max_y > 24.0 and near.broken.is_empty(), "兩層牆、缺口不遠：從缺口繞到路線點 %s" % [near])
 	var near_rev := _wall_run([7, 8], 25, true)
 	check(near_rev == near, "反向建造牆，走法相同 %s vs %s" % [near_rev, near])
-	var edge_gap := _wall_run([7, 8], 30)
-	check(edge_gap.arrived and edge_gap.max_y > 29.0 and edge_gap.broken.is_empty(), "繞路成本剛好 = 破牆成本 + 14：仍然繞 %s" % [edge_gap])
+	var edge_gap := _wall_run([7, 8], 34)
+	check(edge_gap.arrived and edge_gap.max_y > 33.0 and edge_gap.broken.is_empty(), "繞路 54 只比打穿兩層 56 便宜一點：仍然繞 %s" % [edge_gap])
 	var far := _wall_run([7, 8], 37)
 	check(far.arrived and far.max_y < 13.0 and far.broken == [7, 8], "兩層牆、缺口太遠：打穿兩層到達路線點 %s" % [far])
 	var inside := _wall_run([7, 11], 25)
 	check(inside.arrived and inside.max_y < 13.0 and inside.broken == [7], "第二層在抵達範圍內：只打第一層 %s" % [inside])
-	# 牆在抵達格 (10, 10) 上，敵人在旁邊 (9, 10)：打穿它的成本是 14，繞缺口要 29 > 14 + 14，所以打牆
+	# 牆在抵達格 (10, 10) 上，敵人在旁邊 (9, 10)：打穿它的成本是 1 + 25 = 26，繞缺口要 29，所以打牆
 	var w := World.new(defs, 40, 40, 1, false)
 	w.place_core(Vector2i(35, 10))
 	w.resources.copper = 100000
@@ -597,7 +597,8 @@ func test_route_two_wall_layers() -> void:
 		if y != 24:
 			check(w.place("wall", Vector2i(10, y)), "放牆 (10, %d)" % y)
 	var cost := w._route_cost_field(Vector2i(12, 10))
-	check(cost[w.idx(Vector2i(9, 10))] == World.BUILDING_PATH_COST, "旁邊的空格打穿抵達格的牆，成本 = %d (%.1f)" % [int(World.BUILDING_PATH_COST), cost[w.idx(Vector2i(9, 10))]])
+	var expect := 1.0 + w.building_path_cost(w.building_at(Vector2i(10, 10)))
+	check(cost[w.idx(Vector2i(9, 10))] == expect, "旁邊的空格打穿抵達格的牆，成本 = %.1f (%.1f)" % [expect, cost[w.idx(Vector2i(9, 10))]])
 	var edge := _wall_run([10], 24, false, 9)
 	check(edge.arrived and edge.max_y < 13.0 and edge.broken == [10], "牆在抵達格上：打牆，不繞缺口 %s" % [edge])
 
