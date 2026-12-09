@@ -18,7 +18,7 @@ const WAYPOINT_RADIUS := 2.0     ## 敵人離路線點這麼近就算走到了
 const BOOST_GLOW := 0.25         ## 用過水之後，加速標記多留幾秒（供水不足時也看得到）
 const WALL_CLEARANCE := 2.0      ## 關卡畫的牆周圍不放隨機岩石的距離（格）
 const WATER_EPS := 1.0e-6
-const LOGISTICS_TYPES := ["conveyor", "drill", "smelter", "router"]
+const LOGISTICS_TYPES := ["conveyor", "drill", "smelter", "router", "junction"]
 const ORE_ITEM := {T_COPPER: "copper", T_COAL: "coal"}
 
 const TICK := 1.0 / 30.0          ## 固定模擬步長（秒）
@@ -47,7 +47,7 @@ const ORE_LAYOUT_V041 := {
 	"copper": [[0.69, 0.28], [0.67, 0.72], [0.52, 0.53]],
 	"coal": [[0.54, 0.12], [0.56, 0.85]],
 }
-const ACCEPTORS :=["conveyor", "core", "router", "smelter", "turret", "cannon"]
+const ACCEPTORS :=["conveyor", "core", "router", "junction", "smelter", "turret", "cannon"]
 
 
 class Building:
@@ -74,6 +74,7 @@ class Building:
 	var denied: Dictionary = {}        ## 輸送帶：來源格 -> 最近一次被拒絕的 tick
 	var boost := 0.0                   ## 耗水建築：加速標記剩餘秒數
 	var water := 0.0                   ## 水管內的水量，或耗水建築水槽裡的水量
+	var lanes: Array = [[], [], [], []] ## 交叉器：每個出口方向（DIRS 索引）一條通道，元素 {item, tick}（進入的 tick）
 
 	func center() -> Vector2:
 		return Vector2(pos) + Vector2(size, size) * 0.5
@@ -667,6 +668,13 @@ func offer(b: Building, item: String, from_cell: Vector2i) -> bool:
 			b.from_cell = from_cell
 			b.recv_tick = tick_no
 			return true
+		"junction":
+			# 從哪邊進來就往對面直走：通道 = 物品前進的方向；每條通道有自己的容量
+			var lane := DIRS.find(b.pos - from_cell)
+			if lane < 0 or b.lanes[lane].size() >= int(defs.buildings.junction.capacity):
+				return false
+			b.lanes[lane].append({"item": item, "tick": tick_no})
+			return true
 		"smelter":
 			var need: Dictionary = defs.buildings.smelter.input
 			if not need.has(item) or b.inv.get(item, 0) >= BUFFER_CAP:
@@ -700,6 +708,24 @@ func _someone_ahead_in_turn(b: Building, from_cell: Vector2i) -> bool:
 		if b.denied.get(c, -10) >= tick_no - 1 and building_at(c) != null:
 			return true
 	return false
+
+
+## 交叉器要花幾個 tick 才能把物品送過去（至少 1，進來的同一步不會出去）。
+func junction_ticks() -> int:
+	return maxi(1, ceili(float(defs.buildings.junction.time) / TICK - 1.0e-6))
+
+
+## 交叉器：每條通道最前面的物品待滿 junction_ticks() 後，交給那個方向的鄰居（不轉向、不倒退）。
+## 每條通道每步最多送一個；出口堵住只擋那一條通道。用進入的 tick 計時，結果與更新順序無關。
+func _update_junction(b: Building) -> void:
+	var wait := junction_ticks()
+	for lane in 4:
+		var queue: Array = b.lanes[lane]
+		if queue.is_empty() or tick_no - int(queue[0].tick) < wait:
+			continue
+		var nb := building_at(b.pos + DIRS[lane])
+		if nb != null and nb != b and offer(nb, queue[0].item, b.pos):
+			queue.pop_front()
 
 
 ## 把 b.out 最前面的物品輪流送給相鄰建築（每個 tick 最多送一個）。
@@ -1400,6 +1426,7 @@ func step(dt: float = TICK) -> void:
 			"drill": _update_drill(b, dt)
 			"smelter": _update_smelter(b, dt)
 			"router": _push_out(b)
+			"junction": _update_junction(b)
 	# 2. 戰鬥：本步送到的彈藥一律可用。機槍塔與加農砲依位置順序一起更新（與原本相同）
 	for b in _turrets:
 		_update_turret(b, dt)

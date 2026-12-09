@@ -70,6 +70,7 @@ func _run_all() -> void:
 		"test_drag_skips_enemies",
 		"test_art_layouts",
 		"test_demolish_label_shows_refund",
+		"test_drag_into_junction",
 	]
 	for t in tests:
 		_fresh_world()
@@ -1033,3 +1034,17 @@ func test_demolish_label_shows_refund() -> void:
 Full refund", "沒寫比例：%s" % game.hud.tool_buttons["demolish"].text)
 	game.defs.rules.refund_ratio = saved
 	game.start_level(0)
+
+
+## 拖曳輸送帶接到交叉器：最後一段朝向交叉器，手勢結束（交叉器和核心、分流器一樣會收貨）。
+func test_drag_into_junction() -> void:
+	var w = game.world
+	w.place("junction", Vector2i(8, 2))
+	game.select("conveyor")
+	game.press_left(Vector2i(8, 6))
+	game.pointer_moved(Vector2i(8, 2), L)   # 往北拖進交叉器
+	var last = w.building_at(Vector2i(8, 3))
+	check(last != null and last.type == "conveyor" and last.rot == 3, "最後一段朝北接進交叉器 (%s)" % [last.rot if last != null else -1])
+	check(not game.placing, "接上交叉器後手勢結束")
+	check(w.building_at(Vector2i(8, 2)).type == "junction", "交叉器沒被蓋掉")
+	game.cancel()

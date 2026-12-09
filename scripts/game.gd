@@ -641,6 +641,11 @@ func hover_text() -> String:
 				s += "  Mining %s" % (defs.items[item].name if item != "" else "nothing")
 			"conveyor":
 				s += "  Items %d" % b.items.size()
+			"junction":
+				var n := 0
+				for lane in b.lanes:
+					n += lane.size()
+				s += "  Items %d" % n
 			"pump":
 				s += "  Output %d water/s" % int(d.rate)
 			"pipe":
@@ -981,6 +986,8 @@ func _draw_building(b: World.Building) -> void:
 			draw_texture_rect_region(MINER_DRILL, r.grow(4.0), Rect2(Vector2(frame * frame_size.x, 0), frame_size))
 			if not b.out.is_empty():
 				_draw_item(r.position + Vector2(TS - 7, 7), b.out[0], 12.0)
+		"junction":
+			_draw_junction(b, r, c)
 		"router":
 			draw_rect(r.grow(-2), Color("4c5563"))
 			for dir in World.DIRS:
@@ -1015,6 +1022,22 @@ func _draw_building(b: World.Building) -> void:
 		var w := r.size.x - 4
 		draw_rect(Rect2(r.position + Vector2(2, -5), Vector2(w, 3)), Color(0, 0, 0, 0.6))
 		draw_rect(Rect2(r.position + Vector2(2, -5), Vector2(w * b.hp / b.max_hp, 3)), Color("6bff8a"))
+
+
+## 交叉器：一橫一豎兩條通道，箭頭指向兩個軸向；通道裡的物品從入口邊走到出口邊。
+func _draw_junction(b: World.Building, r: Rect2, c: Vector2) -> void:
+	draw_rect(r.grow(-1), Color("3b4250"))
+	draw_rect(Rect2(r.position + Vector2(0, TS * 0.3), Vector2(TS, TS * 0.4)), C_BELT)
+	draw_rect(Rect2(r.position + Vector2(TS * 0.3, 0), Vector2(TS * 0.4, TS)), C_BELT)
+	draw_rect(r.grow(-1), Color("8a93a3"), false, 1.5)
+	for dir in World.DIRS:
+		_draw_arrow(c + Vector2(dir) * 10.0, Vector2(dir), 5.0, Color("c9d1dc"), 2.0)
+	var wait := float(world.junction_ticks())
+	for lane in 4:
+		var d := Vector2(World.DIRS[lane])
+		for it in b.lanes[lane]:
+			var p := clampf((world.tick_no - int(it.tick)) / wait, 0.0, 1.0)
+			_draw_item(c + d * TS * (p - 0.5), it.item, 12.0)
 
 
 func _draw_enemy(e: World.Enemy) -> void:

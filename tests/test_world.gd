@@ -15,6 +15,13 @@ func _initialize() -> void:
 		"test_map_generation",
 		"test_placement_rules",
 		"test_refund_ratio",
+		"test_junction_crossing",
+		"test_junction_blocked_lane",
+		"test_junction_never_turns",
+		"test_junction_delay_and_capacity",
+		"test_junction_chain",
+		"test_junction_build_order",
+		"test_junction_validation",
 		"test_spawn_interval_not_rounded",
 		"test_no_build_on_enemies",
 		"test_drill_conveyor_to_core",
@@ -1266,3 +1273,149 @@ func test_spawn_interval_not_rounded() -> void:
 	check(wd.enemies.size() == n + 1, "佇列閒置後第一隻立刻出生")
 	wd.step()
 	check(wd.enemies.size() == n + 1, "第二隻要等出生間隔")
+
+
+## #21 交叉器的測試場景：橫線（銅）從 (2, 3) 的鑽頭往東，直線（煤）從 (8, 0) 的鑽頭往南，在 (8, 3) 交叉。
+## east_end / south_end：出口那一側鋪到哪一格（-1 代表那一側不鋪）。reverse = 反過來的順序建造。
+func _junction_world(east_end: int = 12, south_end: int = 9, reverse: bool = false) -> World:
+	var wd := blank_world()
+	wd.resources.copper = 10000
+	wd.set_terrain(Vector2i(2, 3), World.T_COPPER)
+	wd.set_terrain(Vector2i(8, 0), World.T_COAL)
+	var parts: Array = [["drill", Vector2i(2, 3), 0], ["drill", Vector2i(8, 0), 0], ["junction", Vector2i(8, 3), 0]]
+	for x in range(3, 8):
+		parts.append(["conveyor", Vector2i(x, 3), 0])
+	for x in range(9, east_end + 1):
+		parts.append(["conveyor", Vector2i(x, 3), 0])
+	for y in range(1, 3):
+		parts.append(["conveyor", Vector2i(8, y), 1])
+	for y in range(4, south_end + 1):
+		parts.append(["conveyor", Vector2i(8, y), 1])
+	if reverse:
+		parts.reverse()
+	for part in parts:
+		check(wd.place(part[0], part[1], part[2]), "放 %s %s" % [part[0], part[1]])
+	return wd
+
+
+## 一段輸送帶上的物品種類（給斷言用）。
+func _items_on(wd: World, cells: Array) -> Dictionary:
+	var count := {}
+	for c in cells:
+		var b := wd.building_at(c)
+		if b != null:
+			for it in b.items:
+				count[it.item] = count.get(it.item, 0) + 1
+	return count
+
+
+func test_junction_crossing() -> void:
+	var wd := _junction_world()
+	run(wd, 40.0)
+	var east := _items_on(wd, [Vector2i(9, 3), Vector2i(10, 3), Vector2i(11, 3), Vector2i(12, 3)])
+	var south := _items_on(wd, [Vector2i(8, 4), Vector2i(8, 5), Vector2i(8, 6), Vector2i(8, 7), Vector2i(8, 8), Vector2i(8, 9)])
+	check(east.get("copper", 0) > 0 and not east.has("coal"), "東邊只有銅 %s" % [east])
+	check(south.get("coal", 0) > 0 and not south.has("copper"), "南邊只有煤 %s" % [south])
+
+
+## 東邊的出口不鋪：銅的通道塞滿後停住，煤照樣往南走。
+func test_junction_blocked_lane() -> void:
+	var wd := _junction_world(-1)
+	run(wd, 40.0)
+	var j := wd.building_at(Vector2i(8, 3))
+	var cap := int(defs.buildings.junction.capacity)
+	check(j.lanes[0].size() == cap, "往東的通道塞滿 %d 個 (%d)" % [cap, j.lanes[0].size()])
+	var south := _items_on(wd, [Vector2i(8, 4), Vector2i(8, 5), Vector2i(8, 6), Vector2i(8, 7), Vector2i(8, 8), Vector2i(8, 9)])
+	check(south.get("coal", 0) >= 4 and not south.has("copper"), "往南的煤沒被擋住，也沒有銅轉彎過來 %s" % [south])
+
+
+## 只有西邊進貨、東邊沒有出口：物品不會轉向南北，也不會倒退回西邊的輸送帶。
+func test_junction_never_turns() -> void:
+	var wd := blank_world()
+	wd.resources.copper = 1000
+	wd.place("junction", Vector2i(8, 3))
+	wd.place("conveyor", Vector2i(7, 3), 0)   # 往東送進交叉器
+	wd.place("conveyor", Vector2i(8, 2), 3)   # 北邊：往北離開
+	wd.place("conveyor", Vector2i(8, 4), 1)   # 南邊：往南離開
+	wd.place("router", Vector2i(6, 3))        # 分流器也接在西邊後面
+	var belt := wd.building_at(Vector2i(7, 3))
+	for i in 20:
+		if belt.items.size() < World.CONVEYOR_CAP:
+			belt.items.append({"item": "copper", "p": 1.0})
+		wd.step()
+	var j := wd.building_at(Vector2i(8, 3))
+	check(wd.building_at(Vector2i(8, 2)).items.is_empty() and wd.building_at(Vector2i(8, 4)).items.is_empty(), "南北的輸送帶都沒收到東西（不轉向）")
+	check(j.lanes[1].is_empty() and j.lanes[2].is_empty() and j.lanes[3].is_empty(), "只有往東的通道有東西")
+	check(wd.building_at(Vector2i(6, 3)).out.is_empty(), "沒有倒退回西邊")
+	check(not wd.offer(j, "copper", Vector2i(7, 3)) and j.lanes[0].size() == int(defs.buildings.junction.capacity), "往東的通道滿了就拒收")
+	check(wd.offer(j, "coal", Vector2i(8, 2)) and j.lanes[1].size() == 1, "其他方向的通道照樣收（北邊進來往南）")
+	check(not wd.offer(j, "coal", Vector2i(10, 3)), "不相鄰的來源不收")
+
+
+## 物品在交叉器裡待 junction_ticks() 步才出去（時間由資料決定），進來的同一步不會出去。
+func test_junction_delay_and_capacity() -> void:
+	var wd := blank_world()
+	wd.place("junction", Vector2i(8, 3))
+	wd.place("conveyor", Vector2i(9, 3), 0)
+	var j := wd.building_at(Vector2i(8, 3))
+	var wait := wd.junction_ticks()
+	check(wait == maxi(1, ceili(float(defs.buildings.junction.time) / World.TICK - 1.0e-6)), "延遲 %d 步" % wait)
+	check(wd.offer(j, "copper", Vector2i(7, 3)), "從西邊收進來")
+	var steps := 0
+	while j.lanes[0].size() > 0 and steps < 100:
+		wd.step()
+		steps += 1
+	check(steps == wait, "第 %d 步才送到東邊 (%d)" % [wait, steps])
+	check(wd.building_at(Vector2i(9, 3)).items.size() == 1, "東邊的輸送帶收到了")
+
+
+## 兩個交叉器排在一起：物品直直穿過兩個。
+func test_junction_chain() -> void:
+	var wd := blank_world()
+	wd.resources.copper = 1000
+	wd.place("conveyor", Vector2i(6, 3), 0)
+	wd.place("junction", Vector2i(7, 3))
+	wd.place("junction", Vector2i(8, 3))
+	wd.place("conveyor", Vector2i(9, 3), 0)
+	wd.place("conveyor", Vector2i(10, 3), 0)
+	var src := wd.building_at(Vector2i(6, 3))
+	for i in 90:
+		if src.items.is_empty():
+			src.items.append({"item": "coal", "p": 1.0})
+		wd.step()
+	var got := _items_on(wd, [Vector2i(9, 3), Vector2i(10, 3)])
+	check(got.get("coal", 0) >= 3, "穿過兩個交叉器送到東邊 %s" % [got])
+
+
+## 同樣的配置，不論建造順序，結果都一樣。
+func test_junction_build_order() -> void:
+	var a := _junction_world(12, 9, false)
+	var b := _junction_world(12, 9, true)
+	run(a, 30.0)
+	run(b, 30.0)
+	var same := true
+	for y in 12:
+		for x in 20:
+			var ba := a.building_at(Vector2i(x, y))
+			var bb := b.building_at(Vector2i(x, y))
+			if ba == null or bb == null or ba.type != bb.type:
+				same = same and (ba == null) == (bb == null)
+				continue
+			same = same and str(ba.items) == str(bb.items) and str(ba.lanes) == str(bb.lanes) and str(ba.out) == str(bb.out)
+	check(same, "反向建造的物品位置完全相同")
+
+
+func test_junction_validation() -> void:
+	for pair in [[0.0, "capacity"], [1.5, "capacity"], [11.0, "capacity"]]:
+		var d := defs.duplicate(true)
+		d.buildings.junction.capacity = pair[0]
+		check(Defs.validate(d).contains("buildings.junction.capacity"), "capacity %.1f 被拒絕：%s" % [pair[0], Defs.validate(d)])
+	var t := defs.duplicate(true)
+	t.buildings.junction.time = 0.0
+	check(Defs.validate(t) == "buildings.junction.time must be greater than 0", "time 0 被拒絕：%s" % Defs.validate(t))
+	var old := defs.duplicate(true)
+	old.buildings.erase("junction")
+	for level in old.levels:
+		if level.has("buildable"):
+			level.buildable.erase("junction")
+	check(Defs.validate(old) == "", "沒有交叉器的舊資料照樣通過：%s" % Defs.validate(old))

@@ -11,6 +11,8 @@
 	  "desc": "Place on ore. Produces ore and pushes it into neighboring buildings." },
 	"router": { "name": "Router", "category": "transport", "cost": { "copper": 3 }, "hp": 40,
 	  "desc": "Sends the items it receives to the other directions in turn." },
+	"junction": { "name": "Junction", "category": "transport", "cost": { "copper": 3 }, "hp": 40, "time": 0.2, "capacity": 3,
+	  "desc": "Lets two belt lines cross: items go straight through to the opposite side." },
 	"smelter": { "name": "Smelter", "category": "crafting", "cost": { "copper": 30 }, "hp": 120, "time": 1.5,
 	  "input": { "copper": 1, "coal": 1 }, "output": { "ingot": 1 },
 	  "desc": "1 copper + 1 coal → 1 alloy." },
@@ -58,10 +60,10 @@
   "levels": [
 	{ "id": "level_1", "name": "Level 1", "mode": "defense",
 	  "description": "Hold off the bugs and keep your core alive.",
-	  "buildable": ["conveyor", "drill", "router", "smelter", "turret", "cannon", "wall"] },
+	  "buildable": ["conveyor", "drill", "router", "junction", "smelter", "turret", "cannon", "wall"] },
 	{ "id": "level_2", "name": "Level 2", "mode": "defense",
 	  "description": "Stronger waves. Pump water to boost your base.",
-	  "buildable": ["conveyor", "drill", "router", "smelter", "turret", "cannon", "wall", "pump", "pipe", "tank"],
+	  "buildable": ["conveyor", "drill", "router", "junction", "smelter", "turret", "cannon", "wall", "pump", "pipe", "tank"],
 	  "map_size": [48, 48], "core_pos": [0.42, 0.459], "rock_count": 38,
 	  "ore_layout": {
 		"copper": [[0.543, 0.4, 1.5, 1.5], [0.724, 0.328, 3.7, 2.3], [0.147, 0.549, 3.1, 2.5]],
@@ -92,7 +94,7 @@
 	  ] },
 	{ "id": "level_3", "name": "Level 3", "mode": "assault",
 	  "description": "Assault on the enemy base (coming soon).",
-	  "buildable": ["conveyor", "drill", "router", "smelter", "turret", "cannon", "wall", "pump", "pipe", "tank"],
+	  "buildable": ["conveyor", "drill", "router", "junction", "smelter", "turret", "cannon", "wall", "pump", "pipe", "tank"],
 	  "water": [{ "pos": [0.72, 0.27], "radius": [3.5, 2.5] }, { "pos": [0.72, 0.74], "radius": [3.5, 2.5] }] }
   ]
 }
