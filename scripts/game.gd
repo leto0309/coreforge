@@ -397,6 +397,7 @@ static func line_cells(a: Vector2i, b: Vector2i) -> Array[Vector2i]:
 ## 拖曳放置（輸送帶、水管與牆）：沿游標經過的格子逐格放置，輸送帶和水管會轉向拖曳方向。
 ## 碰到能收貨（輸送帶）或收水（水管）的建築，例如核心、熔爐、砲塔、儲水槽時，接上它並結束；
 ## 碰到牆、鑽頭、岩石或資源不足就保留原方向，停在最後成功的那一格。
+## 空格上有敵人時跳過那一格繼續拖（不能蓋在敵人身上，#19），留下的缺口之後可以補上。
 func _drag_to(pos: Vector2) -> void:
 	var from := last_pos
 	last_pos = pos
@@ -412,6 +413,12 @@ func _drag_to(pos: Vector2) -> void:
 				_rotate_placed(last_cell, step_rot)
 			end_gesture()
 			return
+		if existing == null and world.enemy_blocks(nxt):
+			flash("Enemies are in the way")
+			if directional:
+				rot = step_rot   # 下一段沿拖曳方向接下去
+			last_cell = nxt
+			continue
 		var old_rot := rot
 		if directional:
 			rot = step_rot
@@ -455,7 +462,8 @@ func press_left(c: Vector2i, pos: Vector2 = Vector2(c) + Vector2(0.5, 0.5)) -> v
 		gesture_mask = MOUSE_BUTTON_MASK_LEFT
 		world.demolish(c)
 	elif selected != "":
-		if try_place(c) and DRAG_TYPES.has(selected):
+		var blocked := world.building_at(c) == null and world.enemy_blocks(c)   # 按在敵人身上：這格不蓋，但可以開始拖
+		if (try_place(c) or blocked) and DRAG_TYPES.has(selected):
 			placing = true
 			gesture_mask = MOUSE_BUTTON_MASK_LEFT
 

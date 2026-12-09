@@ -67,6 +67,7 @@ func _run_all() -> void:
 		"test_build_menu",
 		"test_hover_shows_empty_water_tank",
 		"test_resource_counter_icons",
+		"test_drag_skips_enemies",
 	]
 	for t in tests:
 		_fresh_world()
@@ -853,3 +854,37 @@ func test_resource_counter_icons() -> void:
 		game.world.resources.copper = amount
 		hud.update_view()
 		check(hud.resource_counts["copper"].text == str(amount), "頂欄銅數量顯示 %d（%s）" % [amount, hud.resource_counts["copper"].text])
+
+
+## #19：拖曳放置遇到有敵人的空格就跳過，繼續往後放；從敵人身上開始拖也可以。
+func test_drag_skips_enemies() -> void:
+	var w = game.world
+	var e = w.spawn_enemy("crawler", Vector2(5.5, 3.5))
+	game.select("conveyor")
+	game.press_left(Vector2i(3, 3))
+	game.pointer_moved(Vector2i(8, 3), L)
+	var kinds := []
+	for x in range(3, 9):
+		var b = w.building_at(Vector2i(x, 3))
+		kinds.append(b.rot if b != null else -1)
+	check(kinds == [0, 0, -1, 0, 0, 0], "敵人那格留空，其餘照方向放好 %s" % [kinds])
+	check(game.message == "Enemies are in the way", "顯示原因：%s" % game.message)
+	game.pointer_moved(Vector2i(8, 3), 0)
+	# 牆：同樣跳過
+	game.select("wall")
+	e.pos = Vector2(4.5, 6.5)
+	game.press_left(Vector2i(2, 6))
+	game.pointer_moved(Vector2i(7, 6), L)
+	var walls := []
+	for x in range(2, 8):
+		walls.append(w.building_at(Vector2i(x, 6)) != null)
+	check(walls == [true, true, false, true, true, true], "牆跳過敵人那格 %s" % [walls])
+	game.pointer_moved(Vector2i(7, 6), 0)
+	# 從敵人身上開始拖
+	e.pos = Vector2(2.5, 9.5)
+	game.press_left(Vector2i(2, 9))
+	check(w.building_at(Vector2i(2, 9)) == null and game.placing, "按在敵人身上：不蓋，但開始拖曳")
+	game.pointer_moved(Vector2i(4, 9), L)
+	check(w.building_at(Vector2i(3, 9)) != null and w.building_at(Vector2i(4, 9)) != null, "拖出去之後照常放")
+	game.pointer_moved(Vector2i(4, 9), 0)
+	game.cancel()

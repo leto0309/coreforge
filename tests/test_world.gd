@@ -14,6 +14,7 @@ func _initialize() -> void:
 	var tests := [
 		"test_map_generation",
 		"test_placement_rules",
+		"test_no_build_on_enemies",
 		"test_drill_conveyor_to_core",
 		"test_conveyor_backflow_and_spacing",
 		"test_smelter",
@@ -958,3 +959,31 @@ func test_default_ore_away_from_core() -> void:
 	for i in centers.size():
 		for j in range(i + 1, centers.size()):
 			check(Vector2(centers[i]).distance_to(Vector2(centers[j])) >= 6.0, "礦區中心 %s 和 %s 分散（至少 6 格）" % [centers[i], centers[j]])
+
+
+## #19：不能蓋在敵人身上（站在格子上，或身體蓋到格子）；敵人走開或死掉後就可以蓋。
+## 已經有建築的格子照舊：輸送帶改方向、輸送帶與分流器互換不受影響。
+func test_no_build_on_enemies() -> void:
+	var wd := blank_world()
+	wd.resources.copper = 1000
+	var e := wd.spawn_enemy("crawler", Vector2(5.5, 5.5))
+	for type in ["wall", "conveyor", "turret"]:
+		check(wd.can_place(type, Vector2i(5, 5)) == "Enemies are in the way", "%s 不能蓋在敵人站的格子：%s" % [type, wd.can_place(type, Vector2i(5, 5))])
+	check(not wd.place("wall", Vector2i(5, 5)) and wd.building_at(Vector2i(5, 5)) == null, "place() 也拒絕")
+	check(wd.can_place("wall", Vector2i(6, 5)) == "", "隔壁格（身體沒蓋到）可以蓋")
+	e.pos = Vector2(5.9, 5.5)   # 半徑 0.28：蓋到右邊那格
+	check(wd.can_place("wall", Vector2i(6, 5)) == "Enemies are in the way", "身體蓋到的格子也不能蓋")
+	check(wd.can_place("wall", Vector2i(6, 6)) == "", "斜對角沒蓋到")
+	e.pos = Vector2(6.0 - e.radius, 5.5)   # 剛好碰到格線
+	check(wd.can_place("wall", Vector2i(6, 5)) == "", "只碰到格線不算")
+	e.pos = Vector2(9.5, 9.5)   # 走開了
+	check(wd.can_place("wall", Vector2i(5, 5)) == "" and wd.place("wall", Vector2i(5, 5)), "敵人走開後可以蓋")
+	e.pos = Vector2(3.5, 3.5)
+	e.hp = 0.0
+	check(wd.can_place("wall", Vector2i(3, 3)) == "", "死掉的敵人不擋")
+	e.hp = e.max_hp
+	# 敵人站在既有輸送帶旁、身體蓋到它：改方向與互換照常
+	check(wd.place("conveyor", Vector2i(8, 8), 0), "放輸送帶")
+	e.pos = Vector2(8.1, 8.5)
+	check(wd.place("conveyor", Vector2i(8, 8), 1) and wd.building_at(Vector2i(8, 8)).rot == 1, "敵人在上面仍可改輸送帶方向")
+	check(wd.can_place("router", Vector2i(8, 8)) == "" and wd.place("router", Vector2i(8, 8)), "敵人在上面仍可把輸送帶換成分流器")

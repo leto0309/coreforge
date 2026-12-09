@@ -509,11 +509,25 @@ func can_place(type: String, c: Vector2i) -> String:
 		return ""
 	if existing != null:
 		return "This tile is already occupied"
+	if enemy_blocks(c):   # 蓋在敵人身上會讓牠停下來打腳下的建築，等於把牠定住（#19）
+		return "Enemies are in the way"
 	if type == "drill" and not ORE_ITEM.has(get_terrain(c)):
 		return "Drills must be placed on ore"
 	if not can_afford(defs.buildings[type].cost):
 		return "Not enough resources"
 	return ""
+
+
+## 有沒有活著的敵人站在格子 c 上，或身體（半徑 radius 的圓）蓋到這一格。只碰到格線不算。
+func enemy_blocks(c: Vector2i) -> bool:
+	var cell := Rect2(Vector2(c), Vector2.ONE)
+	for e in enemies:
+		if e.hp <= 0.0:
+			continue
+		var nearest: Vector2 = e.pos.clamp(cell.position, cell.end)
+		if nearest.distance_squared_to(e.pos) < e.radius * e.radius:
+			return true
+	return false
 
 
 ## existing 是否可以被新建築 type 直接取代（輸送帶 <-> 分流器）。
