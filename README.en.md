@@ -61,6 +61,7 @@ To check a release by hand: unzip the zip from `dist/`, open PowerShell in the u
 | Mouse wheel | Zoom. With a conveyor or pipe selected it rotates it instead (wheel down = clockwise, like R; wheel up = counter-clockwise, like Shift+R) |
 | Ctrl + mouse wheel | Always zoom, even while placing conveyors |
 | Build menu (bottom right) | Pick a category (Transport, Mining, Liquid, Crafting, Turrets, Defense), then click a building |
+| Tab / Shift+Tab | Open the next / previous category |
 | 1–9 | Select the Nth building of the open category (every page starts at 1) |
 | R (Shift+R) | Rotate |
 | Left click | Place. Hold and drag to place conveyors, pipes and walls in a line (conveyors turn to follow the drag and connect automatically when dragged into the core or another building; the drag stops at rock or when you run out of resources) |
@@ -79,10 +80,10 @@ To check a release by hand: unzip the zip from `dist/`, open PowerShell in the u
 - **Router**: sends the items it receives to the other three directions in turn.
 - **Smelter**: 1 copper + 1 coal → 1 alloy. Cannons need alloy to build.
 - **Turrets**: the machine-gun turret uses copper as ammo (1 copper = 3 shots); the cannon uses alloy (1 alloy = 4 shots, splash damage). A turret with no ammo flashes a red outline.
-- **Enemies**: spawn from the three red circles on the left edge and follow the flow field to the core. They choose the path with the lowest **total cost**: an empty tile costs 1 and a building tile costs 14. If a gap is nearby they walk around, but if the detour costs more than breaking through, they attack the building in their way.
+- **Enemies**: spawn from the red circles (three on the left edge in Level 1; other levels set their own) and follow the flow field to the core. They choose the path with the lowest **total cost**: an empty tile costs 1 and a building tile costs 14. If a gap is nearby they walk around, but if the detour costs more than breaking through, they attack the building in their way.
 - **Water (Level 2 and 3)**: only a **pump** can be built on water tiles. Pipes carry water to neighboring buildings (one tile per step; rotatable, drag to place, re-rotate in place), and a **water tank** stores up to 1000 units. Drills run 2x faster and turrets and cannons reload in 0.6x the time while boosted; boosting uses up water, and without water they return to normal speed. Enemies cannot cross water.
 - **Levels**: each level has its own name, description, mode (defense or assault), buildable list and waves; anything it does not set falls back to `rules`. Level 1 plays as before; Level 2 is a 48x48 map with two enemy spawns and hand-drawn walls.
-- **Win/lose**: in a defense level, survive the last wave and clear every enemy to win; you lose if the core's HP reaches zero. The end screen offers Restart (same level) and Level select.
+- **Win/lose**: in a defense level, survive the last wave (10 in Level 1, 15 in Level 2) and clear every enemy to win; you lose if the core's HP reaches zero. The end screen offers Restart (same level) and Level select.
 
 All numbers live in [data/defs.json](data/defs.json). Edit that file to rebalance the game; no code changes needed:
 
@@ -91,7 +92,8 @@ All numbers live in [data/defs.json](data/defs.json). Edit that file to rebalanc
 - `rules`: starting resources, first-wave countdown `first_wave_delay`, time between waves, total waves `max_wave`, spawn interval, HP growth per wave
 - `rules.waves`: enemies per wave. Crawlers = `crawler_base + wave × crawler_per_wave`.
   Brutes start at wave `brute_start_wave`, with `brute_per_wave` more each wave after that, plus `final_bonus_brutes` extra in the final wave.
-- `levels`: per level `id` (unique), `name`, `description`, `mode` (`defense` or `assault`), `buildable` (building list), `wave_list` (that level's waves), `rules` (overrides the global rules), and the map fields `map_size`, `core_pos`, `rock_count`, `map_seed`, `ore_layout`, `water`, `walls`, `spawns` (with routes). `Defs.validate()` reports bad data with the field path.
+- `levels`: per level `id` (unique), `name`, `description`, `mode` (`defense` or `assault`), `buildable` (building list), `wave_list` (that level's waves; not together with `max_wave` or `waves`), and the map fields `map_size`, `core_pos`, `rock_count`, `map_seed`, `ore_layout`, `water`, `walls`, `spawns` (with routes). `Defs.validate()` reports bad data with the field path.
+  To change rules for one level, put the `rules` fields directly on the level (`start_resources`, `first_wave_delay`, `wave_interval`, `max_wave`, `spawn_interval`, `hp_growth`, `waves`, `ore_layout`); anything it leaves out comes from `rules`. `wave_list` is allowed only on a level. Example: `{"id": "level_2", "name": "Level 2", "description": "...", "mode": "defense", "wave_interval": 30, "start_resources": {"copper": 200}}`
 - `buildings.*.category`: the build-menu category; `water_use`, `water_tank` and `water_boost` configure the water boost
 - `rules.ore_layout`: centres of the `copper` and `coal` ore patches. Each is `[x, y]` as a fraction (0 to 1) of the map width and height. Without it, the v0.4.1 positions are used.
 

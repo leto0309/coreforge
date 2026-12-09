@@ -100,6 +100,8 @@ static func validate(defs: Dictionary, strict: bool = true) -> String:
 	var core_size: float = defs.buildings.core.size
 	if core_size != floorf(core_size) or core_size < 1 or core_size > 5:
 		return "buildings.core.size must be an integer from 1 to 5"
+	if defs.rules.has("wave_list"):   # 全域 wave_list 會讓第 1 關讀到不符 max_wave 的清單
+		return "rules.wave_list is not allowed; put wave_list in a level (levels[i].wave_list)"
 	var rules_err := _rules(defs, defs.rules, "rules")
 	if rules_err != "":
 		return rules_err

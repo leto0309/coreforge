@@ -571,6 +571,8 @@ func _on_key(k: Key, shift: bool) -> void:
 	match k:
 		KEY_R:
 			rotate_selection(-1 if shift else 1)
+		KEY_TAB:
+			hud.cycle_category(-1 if shift else 1)
 		KEY_Q, KEY_ESCAPE:
 			cancel()
 		KEY_X:
@@ -620,7 +622,8 @@ func hover_text() -> String:
 			"tank":
 				s += "  Water %d/%d" % [int(b.water), int(d.capacity)]
 		if d.has("water_use"):
-			if b.water > 0.0 or b.boost > 0.0:
+			# 有幫浦的關卡一律顯示（沒水時 0.0 最需要看到）；沒有水的關卡不顯示
+			if b.water > 0.0 or b.boost > 0.0 or Defs.buildable_types(defs, world.level).has("pump"):
 				s += "  Water %.1f/%d" % [b.water, int(d.water_tank)]
 			if b.boost > 0.0:
 				s += "  Boosted (water)"
@@ -740,8 +743,8 @@ func _draw_conveyor(b: World.Building, r: Rect2, c: Vector2) -> void:
 
 ## 物品的位置（像素）：依物品自己的入口走直線或弧線；輸送帶轉向過的物品從轉向時的位置平滑接到新出口。
 ## 幾何在 World.item_offset()（單位：格）。
-static func item_point(rot: int, it: Dictionary, c: Vector2) -> Vector2:
-	return c + World.item_offset(rot, it) * TS
+static func item_point(belt_rot: int, it: Dictionary, c: Vector2) -> Vector2:
+	return c + World.item_offset(belt_rot, it) * TS
 
 
 ## 轉角弧線：[圓心（輸入邊與輸出邊交會的格子角落）, 起始角（輸入邊中點）, 掃過角度（±90°）]。
@@ -988,10 +991,10 @@ func _draw_ghost() -> void:
 	var r := Rect2(Vector2(hover) * TS, Vector2(TS, TS))
 	var c := r.get_center()
 	if selected == "demolish":
-		var col := Color(1, 0.3, 0.3, 0.8)
+		var cross := Color(1, 0.3, 0.3, 0.8)
 		draw_rect(r, Color(1, 0.2, 0.2, 0.2))
-		draw_line(r.position + Vector2(6, 6), r.end - Vector2(6, 6), col, 3.0)
-		draw_line(Vector2(r.end.x - 6, r.position.y + 6), Vector2(r.position.x + 6, r.end.y - 6), col, 3.0)
+		draw_line(r.position + Vector2(6, 6), r.end - Vector2(6, 6), cross, 3.0)
+		draw_line(Vector2(r.end.x - 6, r.position.y + 6), Vector2(r.position.x + 6, r.end.y - 6), cross, 3.0)
 		return
 	var existing := world.building_at(hover)
 	var ok := world.can_place(selected, hover) == "" or (ROTATABLE_TYPES.has(selected) and existing != null and existing.type == selected)

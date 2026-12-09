@@ -63,6 +63,7 @@ pwsh scripts/package.ps1 -Version 0.1.0
 | 滾輪 | 縮放。選擇輸送帶或水管時改成旋轉方向（往下＝順時針，同 R；往上＝逆時針，同 Shift+R） |
 | Ctrl + 滾輪 | 一律縮放，鋪輸送帶時也能調整鏡頭 |
 | 右下角建造選單 | 按分類（Transport、Mining、Liquid、Crafting、Turrets、Defense）切換頁面，再點建築 |
+| Tab / Shift+Tab | 切換到下一個／上一個分類 |
 | 1–9 | 選擇目前分類頁的第 N 個建築（每一頁都從 1 開始） |
 | R（Shift+R） | 旋轉 |
 | 左鍵 | 放置；輸送帶、水管與牆可按住拖曳連續放置（輸送帶會自動轉向，拖進核心等建築會自動接上；碰到岩石或資源不足就停止） |
@@ -81,10 +82,10 @@ pwsh scripts/package.ps1 -Version 0.1.0
 - **分流器**：把物品輪流送往其他三個方向。
 - **熔爐**：1 銅 + 1 煤 → 1 合金。加農砲需要合金建造。
 - **砲塔**：機槍塔吃銅（1 銅 = 3 發），加農砲吃合金（1 合金 = 4 發，範圍傷害）。沒有彈藥的砲塔會閃紅框。
-- **敵人**：從地圖左側三個紅圈出生，沿 Flow Field 走向核心。敵人依「總路徑成本」選路：空地每格成本 1，建築每格成本 14，所以缺口在附近時會繞路，但繞路比打穿建築還遠時，就會直接攻擊擋路的建築。
+- **敵人**：從紅圈出生（第 1 關是地圖左側三個，其他關卡由關卡資料決定），沿 Flow Field 走向核心。敵人依「總路徑成本」選路：空地每格成本 1，建築每格成本 14，所以缺口在附近時會繞路，但繞路比打穿建築還遠時，就會直接攻擊擋路的建築。
 - **水（第 2 關起）**：水格只有**幫浦**能蓋；水管把水送到相鄰建築（一步一格，可旋轉、可拖曳放置、原地重新旋轉），**儲水槽**最多存 1000 單位。鑽頭用水產速 ×2，機槍塔與加農砲裝填時間 ×0.6；加速時水會被消耗，水不夠就恢復原速。敵人無法穿過水。
 - **關卡**：每關有自己的名稱、說明、模式（防守／突擊）、可建造清單與波次；沒寫的規則沿用 `rules`。第 1 關和原本一樣；第 2 關地圖 48×48，有兩個出生點與預先畫好的牆。
-- **勝負**：防守關撐過最後一波並清空敵人即勝利；核心耐久歸零即失敗。結束畫面可 Restart（同一關重玩）或 Level select（回到選關）。
+- **勝負**：防守關撐過最後一波（第 1 關 10 波、第 2 關 15 波）並清空敵人即勝利；核心耐久歸零即失敗。結束畫面可 Restart（同一關重玩）或 Level select（回到選關）。
 
 所有數值都在 [data/defs.json](data/defs.json)，改這個檔案就能調整平衡，不用改程式：
 
@@ -93,7 +94,8 @@ pwsh scripts/package.ps1 -Version 0.1.0
 - `rules`：起始資源、首波倒數 `first_wave_delay`、波間隔、總波數 `max_wave`、出生間隔、每波血量成長
 - `rules.waves`：每波數量。爬蟲 = `crawler_base + 波數 × crawler_per_wave`；
   甲蟲從第 `brute_start_wave` 波開始，每多一波多 `brute_per_wave` 隻，最終波再加 `final_bonus_brutes` 隻
-- `levels`：每關的 `id`（不可重複）、`name`、`description`、`mode`（`defense`／`assault`）、`buildable`（建築清單）、`wave_list`（該關的每波敵人）、`rules`（覆蓋全域規則），以及地圖欄位 `map_size`、`core_pos`、`rock_count`、`map_seed`、`ore_layout`、`water`、`walls`、`spawns`（含路線）。檔案錯誤時 `Defs.validate()` 會回報欄位路徑
+- `levels`：每關的 `id`（不可重複）、`name`、`description`、`mode`（`defense`／`assault`）、`buildable`（建築清單）、`wave_list`（該關的每波敵人，不能和 `max_wave`、`waves` 同時寫），以及地圖欄位 `map_size`、`core_pos`、`rock_count`、`map_seed`、`ore_layout`、`water`、`walls`、`spawns`（含路線）。檔案錯誤時 `Defs.validate()` 會回報欄位路徑。
+  關卡要改規則時，把 `rules` 裡的欄位直接寫在關卡上（`start_resources`、`first_wave_delay`、`wave_interval`、`max_wave`、`spawn_interval`、`hp_growth`、`waves`、`ore_layout`），沒寫的沿用 `rules`；`wave_list` 只能寫在關卡上。例如：`{"id": "level_2", "name": "Level 2", "description": "...", "mode": "defense", "wave_interval": 30, "start_resources": {"copper": 200}}`
 - `buildings.*.category`：建造選單的分類；`water_use`／`water_tank`／`water_boost` 設定耗水加速
 - `rules.ore_layout`：銅礦 `copper` 和煤礦 `coal` 的礦區中心，每個是 `[x, y]`，數值是地圖寬、高的比例（0 到 1）。沒寫時沿用 v0.4.1 的位置
 

@@ -178,6 +178,15 @@ func _fill_tools() -> void:
 	last_selected = ""
 
 
+## Tab / Shift+Tab：切換到下一個（上一個）分類，只用鍵盤也能選到每個建築。
+func cycle_category(step: int) -> void:
+	var keys: Array = block_grids.keys()
+	if keys.is_empty():
+		return
+	var i := keys.find(open_category)
+	open_category = keys[posmod(i + step, keys.size())]
+
+
 ## 數字鍵：選目前打開的分類裡的第 n 個建築。
 func select_by_number(n: int) -> void:
 	var members := _types_in(open_category, Defs.buildable_types(game.defs, game.world.level))
@@ -216,6 +225,7 @@ func _help_text() -> String:
 		"WASD / arrows / middle drag: move camera",
 		"Mouse wheel: zoom (rotates a selected %s)" % rotatable,
 		"Ctrl + wheel: always zoom",
+		"Tab / Shift+Tab: next / previous category",
 		"1–9: select from the open category   R: rotate",
 		"Left click: place (drag for %s)" % ("conveyors, pipes and walls" if types.has("pipe") else "conveyors and walls"),
 		"Right click: cancel / demolish",

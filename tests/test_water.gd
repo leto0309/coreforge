@@ -21,6 +21,8 @@ func _initialize() -> void:
 		"test_levels_water_and_placement",
 		"test_pump_output_and_capacity",
 		"test_pipe_flow",
+		"test_water_moves_one_tile_per_step",
+		"test_water_is_conserved_in_any_build_order",
 		"test_water_never_mixes_with_items",
 		"test_drill_boost_and_running_dry",
 		"test_turret_boost_and_running_dry",
@@ -29,6 +31,7 @@ func _initialize() -> void:
 		"test_tank",
 		"test_categories",
 		"test_route_detours_around_walls",
+		"test_route_two_wall_layers",
 		"test_level_map_seed",
 		"test_validate_baseline",
 		"test_boost_mark_with_partial_water",
@@ -452,3 +455,122 @@ func test_building_groups() -> void:
 	w.demolish(Vector2i(3, 2))
 	check(w.buildings_of("conveyor").size() == 2 and w.buildings_of("pipe").size() == 1, "拆除後分組更新")
 	check(w.buildings_of("laser").is_empty(), "沒有的類型回傳空陣列")
+
+
+## 水每步最多前進一格：幫浦 → 水管 → 水管，以及幫浦 → 儲水槽 → 水管、水管 → 儲水槽 → 水管。
+func test_water_moves_one_tile_per_step() -> void:
+	var per_step: float = float(defs.buildings.pump.rate) * World.TICK
+	var w := _world()
+	_put(w, "pump", Vector2i(2, 2))
+	var a := _put(w, "pipe", Vector2i(3, 2), 0)
+	var b := _put(w, "pipe", Vector2i(4, 2), 0)
+	_run(w, 1)
+	check(absf(a.water - per_step) < 1e-6 and b.water == 0.0, "第 1 步：只有第一段有水 (%.3f, %.3f)" % [a.water, b.water])
+	_run(w, 1)
+	check(absf(a.water - per_step) < 1e-6 and absf(b.water - per_step) < 1e-6, "第 2 步：水前進到第二段 (%.3f, %.3f)" % [a.water, b.water])
+	w = _world()
+	_put(w, "pump", Vector2i(2, 2))
+	var tank := _put(w, "tank", Vector2i(3, 2))
+	var out := _put(w, "pipe", Vector2i(4, 2), 0)
+	_run(w, 1)
+	check(absf(tank.water - per_step) < 1e-6 and out.water == 0.0, "第 1 步：幫浦灌進儲水槽，水還沒出槽 (%.3f, %.3f)" % [tank.water, out.water])
+	_run(w, 1)
+	check(absf(out.water - per_step) < 1e-6 and absf(tank.water - per_step) < 1e-6, "第 2 步：儲水槽送出上一步的水 (%.3f, %.3f)" % [tank.water, out.water])
+	w = _world()
+	var src := _put(w, "pipe", Vector2i(5, 5), 0)
+	tank = _put(w, "tank", Vector2i(6, 5))
+	out = _put(w, "pipe", Vector2i(7, 5), 0)
+	src.water = 10.0
+	_run(w, 1)
+	check(tank.water == 10.0 and out.water == 0.0, "第 1 步：水管送進儲水槽，水還沒出槽 (%.3f, %.3f)" % [tank.water, out.water])
+	_run(w, 1)
+	var rate_step: float = float(defs.buildings.tank.rate) * World.TICK
+	check(absf(out.water - rate_step) < 1e-6, "第 2 步：儲水槽依放水速度送出 (%.3f)" % out.water)
+
+
+## 封閉的分岔水路（沒有幫浦、沒有耗水建築）：每一步總水量都不變；反向建造結果完全相同。
+func _branching_network(reverse: bool) -> World:
+	var w := _world()
+	var parts := [
+		["tank", Vector2i(5, 5), 0], ["pipe", Vector2i(6, 5), 0], ["pipe", Vector2i(7, 5), 0], ["tank", Vector2i(8, 5), 0],
+		["pipe", Vector2i(5, 6), 1], ["pipe", Vector2i(5, 7), 0], ["pipe", Vector2i(6, 7), 0], ["tank", Vector2i(7, 7), 0],
+	]
+	if reverse:
+		parts.reverse()
+	for part in parts:
+		_put(w, part[0], part[1], part[2])
+	w.building_at(Vector2i(5, 5)).water = 100.0
+	return w
+
+
+func _total_water(w: World) -> float:
+	var total := 0.0
+	for b in w.buildings.values():
+		total += b.water
+	return total
+
+
+func test_water_is_conserved_in_any_build_order() -> void:
+	var fwd := _branching_network(false)
+	var rev := _branching_network(true)
+	var worst := 0.0
+	for i in 150:
+		fwd.step()
+		rev.step()
+		worst = maxf(worst, absf(_total_water(fwd) - 100.0))
+	check(worst < 1e-6, "總水量每一步都是 100（最大誤差 %.9f）" % worst)
+	var cells := [Vector2i(5, 5), Vector2i(6, 5), Vector2i(7, 5), Vector2i(8, 5), Vector2i(5, 6), Vector2i(5, 7), Vector2i(6, 7), Vector2i(7, 7)]
+	var same := true
+	for c in cells:
+		same = same and fwd.building_at(c).water == rev.building_at(c).water
+	check(same, "反向建造的每格水量完全相同")
+	check(fwd.building_at(Vector2i(8, 5)).water > 0.0 and fwd.building_at(Vector2i(7, 7)).water > 0.0, "兩個分支的儲水槽都收到水")
+	check(fwd.building_at(Vector2i(5, 5)).water < 100.0, "來源儲水槽的水減少")
+
+
+## 兩層牆（x = 7、8），缺口在 gap_y 那一列。敵人從 (4, 10) 沿路線走向 (12, 10)。
+## 回傳 [是否到達路線點, 走到的最大 y, 牆損失的總耐久]。
+func _two_layer_run(gap_y: int, build_reverse: bool = false) -> Array:
+	var w := World.new(defs, 40, 40, 1, false)
+	w.place_core(Vector2i(35, 10))
+	w.wave_timer = 1.0e6
+	w.resources.copper = 100000
+	var cells: Array = []
+	for x in [7, 8]:
+		for y in 40:
+			if y != gap_y:
+				cells.append(Vector2i(x, y))
+	if build_reverse:
+		cells.reverse()
+	for c in cells:
+		w.place("wall", c)
+	w.recompute_flow()
+	var waypoint := Vector2i(12, 10)
+	w.route_fields[waypoint] = w._bfs_field(waypoint)
+	var e := w.spawn_enemy("crawler", Vector2(4.5, 10.5))
+	var route: Array[Vector2i] = [waypoint]
+	e.route = route
+	var max_y := 0.0
+	for i in 2400:
+		if e.route.is_empty():
+			break
+		w._update_enemy(e, World.TICK)
+		w._update_projectiles(World.TICK)
+		max_y = maxf(max_y, e.pos.y)
+	var lost := 0.0
+	for b in w.buildings.values():
+		if b.type == "wall":
+			lost += b.max_hp - b.hp
+	return [e.route.is_empty(), max_y, lost]
+
+
+## 第 2 關的路線和第 1 關同一套規則：繞路 <= 破牆成本 + DETOUR_SLACK 就繞。
+## 直線 8 格；打穿兩層牆 = 6 + 2 × 14 = 34。缺口在 y = 25：繞路 8 + 2 × 15 = 38 <= 48，繞過去。
+## 缺口在 y = 37：繞路 8 + 2 × 27 = 62 > 48，直接打穿牆。
+func test_route_two_wall_layers() -> void:
+	var near := _two_layer_run(25)
+	check(near[0] and near[1] > 24.0, "兩層牆、缺口不遠：從缺口繞到路線點 %s" % [near])
+	var near_rev := _two_layer_run(25, true)
+	check(near_rev[0] == near[0] and near_rev[1] == near[1], "反向建造牆，走法相同 %s vs %s" % [near_rev, near])
+	var far := _two_layer_run(37)
+	check(far[1] < 13.0 and far[2] > 0.0, "兩層牆、缺口太遠：直接打牆，不繞 %s" % [far])

@@ -65,6 +65,7 @@ func _run_all() -> void:
 		"test_pipe_keys_per_level",
 		"test_pipe_drag",
 		"test_build_menu",
+		"test_hover_shows_empty_water_tank",
 	]
 	for t in tests:
 		_fresh_world()
@@ -530,6 +531,23 @@ func test_level_1_is_unchanged() -> void:
 	check(one.resources == old.resources, "起始資源相同")
 	check(one.wave_timer == old.wave_timer and one.max_wave == old.max_wave, "波次時間與總波數相同")
 	check(_all_waves(one) == _all_waves(old), "每一波的敵人相同")
+	# 和 v0.5.0（main 9e0694c）記錄的固定值比對，共用的程式改了也抓得到
+	check(one.terrain.hex_encode().sha256_text() == "260d180de894478df1d2b77cbd7ee5ba7a5729fff6fb50f7cd830926cebe8467", "地形和 v0.5.0 相同")
+	check(one.w == 48 and one.h == 32 and one.core.pos == Vector2i(39, 15), "地圖大小與核心位置和 v0.5.0 相同 (%dx%d %s)" % [one.w, one.h, one.core.pos])
+	check(one.spawns == [Vector2i(1, 16), Vector2i(1, 5), Vector2i(1, 26)], "出生點和 v0.5.0 相同 %s" % [one.spawns])
+	check(one.resources == {"copper": 220, "coal": 0, "ingot": 0}, "起始資源和 v0.5.0 相同 %s" % [one.resources])
+	var fresh := _level_world(game.defs.levels[0])   # one 已經開過所有波次
+	check(fresh.wave_timer == 75.0 and fresh.max_wave == 10, "首波倒數與總波數和 v0.5.0 相同 (%.1f, %d)" % [fresh.wave_timer, fresh.max_wave])
+	var summary: Array = []
+	for queue in _all_waves(_level_world(game.defs.levels[0])):
+		var counts := {}
+		var hp := 0.0
+		for s in queue:
+			counts[s.type] = counts.get(s.type, 0) + 1
+			hp = float(s.hp)
+		summary.append("%d/%d/%.3f" % [counts.get("crawler", 0), counts.get("brute", 0), hp])
+	var expected := "5/0/1.000 7/0/1.120 9/0/1.240 11/1/1.360 13/2/1.480 15/3/1.600 17/4/1.720 19/5/1.840 21/6/1.960 23/9/2.080"
+	check(" ".join(summary) == expected, "每一波（爬蟲/甲蟲/血量倍率）和 v0.5.0 相同：%s" % " ".join(summary))
 
 
 func test_per_level_waves() -> void:
@@ -631,6 +649,9 @@ func test_level_validation() -> void:
 	var twice: Dictionary = game.defs.duplicate(true)
 	twice.levels[1].id = twice.levels[0].id
 	check(Defs.validate(twice).contains("already used"), "id 不可重複")
+	var global_list: Dictionary = game.defs.duplicate(true)
+	global_list.rules["wave_list"] = [{"enemies": {"crawler": 1.0}}]
+	check(Defs.validate(global_list).begins_with("rules.wave_list is not allowed"), "全域 rules 不能有 wave_list：%s" % Defs.validate(global_list))
 
 
 func test_choose_each_level_from_title() -> void:
@@ -757,8 +778,45 @@ func test_build_menu() -> void:
 	game.select("cannon")
 	hud.update_view()
 	check(hud.open_category == "turret" and hud.block_grids["turret"].visible, "選了加農砲會打開 Turrets 分類")
+	hud.open_category = "transport"
+	game._on_key(KEY_TAB, false)
+	game._on_key(KEY_TAB, false)
+	hud.update_view()
+	check(hud.open_category == "liquid" and hud.block_grids["liquid"].visible and not hud.block_grids["turret"].visible, "Tab 兩次從 Transport 到 Liquid（%s）" % hud.open_category)
+	game._on_key(KEY_2, false)
+	check(game.selected == "pipe", "Liquid 分類按 2 選水管")
+	hud.open_category = "transport"
+	game._on_key(KEY_TAB, true)
+	check(hud.open_category == "defense", "Shift+Tab 從第一個分類繞到最後一個（%s）" % hud.open_category)
+	game._on_key(KEY_TAB, false)
+	check(hud.open_category == "transport", "Tab 從最後一個分類繞回第一個")
 	check(hud.tool_buttons["pump"].text.begins_with("[1]") and hud.tool_buttons["pipe"].text.begins_with("[2]") and hud.tool_buttons["wall"].text.begins_with("[1]"), "每個分類的編號都從 1 開始")
 	game.start_level(0)
 	check(not hud.tool_buttons.has("pump") and not hud.tool_buttons.has("tank") and hud.block_grids["mining"].get_child_count() == 1, "第 1 關採礦分類只有鑽頭")
 	check(hud.block_grids.keys() == ["transport", "mining", "crafting", "turret", "defense"], "第 1 關分類 %s" % [hud.block_grids.keys()])
 	check(hud.tool_buttons["conveyor"].text.begins_with("[1]") and hud.tool_buttons["router"].text.begins_with("[2]"), "第 1 關 Transport 編號 1、2")
+	hud.open_category = "crafting"
+	game._on_key(KEY_TAB, false)
+	game._on_key(KEY_1, false)
+	check(game.selected == "turret", "第 1 關只用鍵盤也能選機槍塔（Tab、1）")
+	game._on_key(KEY_TAB, false)
+	game._on_key(KEY_1, false)
+	check(game.selected == "wall", "第 1 關只用鍵盤也能選牆（Tab、1）")
+
+
+## 有水的關卡：沒供水的鑽頭、砲塔也要顯示 Water 0.0/5；第 1 關沒有水，不顯示。
+func test_hover_shows_empty_water_tank() -> void:
+	var w = game.world
+	w.place("turret", Vector2i(4, 4))
+	game.hover = Vector2i(4, 4)
+	w.level = game.defs.levels[1]
+	var text: String = game.hover_text()
+	check(text.contains("Water 0.0/5") and not text.contains("Boosted"), "第 2 關沒水的砲塔顯示 Water 0.0/5：%s" % text)
+	w.building_at(Vector2i(4, 4)).water = 2.5
+	text = game.hover_text()
+	check(text.contains("Water 2.5/5"), "有水時顯示水量：%s" % text)
+	w.building_at(Vector2i(4, 4)).water = 0.0
+	w.level = game.defs.levels[0]
+	text = game.hover_text()
+	check(not text.contains("Water"), "第 1 關不顯示水：%s" % text)
+	game.hover = Vector2i(-1, -1)

@@ -15,7 +15,6 @@ const T_COPPER := 2
 const T_COAL := 3
 const T_WATER := 4               ## 只有幫浦能蓋在上面；敵人無法通過
 const WAYPOINT_RADIUS := 2.0     ## 敵人離路線點這麼近就算走到了
-const ROUTE_DETOUR_MAX := BUILDING_PATH_COST - 1.0 + DETOUR_SLACK   ## 沿路線走時，繞路最多比直接穿過一層建築多走幾格
 const BOOST_GLOW := 0.25         ## 用過水之後，加速標記多留幾秒（供水不足時也看得到）
 const WALL_CLEARANCE := 2.0      ## 關卡畫的牆周圍不放隨機岩石的距離（格）
 const WATER_EPS := 1.0e-6
@@ -118,6 +117,7 @@ var spawns: Array[Vector2i] = []
 var spawn_routes: Array = []     ## 每個出生點的路線清單（關卡沒指定時是空的）
 var route_fields: Dictionary = {} ## 路線點 -> 只看地形的距離場
 var route_open: Dictionary = {}   ## 路線點 -> 建築當牆壁的距離場（建築變動時清掉重算）
+var route_cost: Dictionary = {}   ## 路線點 -> 建築可打穿（成本 BUILDING_PATH_COST）的成本場（建築變動時清掉重算）
 var wave := 0
 var max_wave := 10
 var wave_timer := 0.0
@@ -837,8 +837,9 @@ func _update_pump(b: Building, dt: float) -> void:
 
 
 ## 儲水槽把存水分給相鄰的水管和耗水建築（不給另一個儲水槽，避免來回倒）。
-func _update_tank(b: Building, dt: float) -> void:
-	if b.water <= 0.0:
+## start_water 是本步開始時的存水：本步才流進來的水要到下一步才送出，所以水每步最多前進一格。
+func _update_tank(b: Building, dt: float, start_water: float) -> void:
+	if b.water <= 0.0 or start_water <= 0.0:
 		return
 	var targets: Array = []
 	for dir in DIRS:
@@ -846,7 +847,7 @@ func _update_tank(b: Building, dt: float) -> void:
 		if nb != null and nb.type != "tank" and water_room(nb, b.pos) > 0.0:
 			targets.append(nb)
 	targets.sort_custom(func(a, c): return water_room(a, b.pos) < water_room(c, b.pos))
-	var left := minf(float(defs.buildings.tank.rate) * dt, b.water)
+	var left := minf(float(defs.buildings.tank.rate) * dt, minf(b.water, start_water))
 	for i in targets.size():
 		var amount := minf(left / (targets.size() - i), water_room(targets[i], b.pos))
 		targets[i].water += amount
@@ -938,6 +939,7 @@ func _cell_cost(c: Vector2i, through_buildings: bool = true) -> float:
 func recompute_flow() -> void:
 	flow_dirty = false
 	route_open.clear()
+	route_cost.clear()
 	_dijkstra(flow, true)
 	_dijkstra(flow_open, false)
 
@@ -947,13 +949,33 @@ func _dijkstra(field: PackedFloat32Array, through_buildings: bool) -> void:
 	field.fill(INF)
 	if core == null:
 		return
-	var heap_p: Array[float] = []
-	var heap_i: Array[int] = []
+	var sources: Array[int] = []
 	for y in core.size:
 		for x in core.size:
-			var i := idx(core.pos + Vector2i(x, y))
-			field[i] = 0.0
-			_heap_push(heap_p, heap_i, 0.0, i)
+			sources.append(idx(core.pos + Vector2i(x, y)))
+	_dijkstra_from(field, sources, through_buildings)
+
+
+## 路線點的成本場：和 flow 一樣，建築每格成本 BUILDING_PATH_COST（可打穿）。
+func _route_cost_field(waypoint: Vector2i) -> PackedFloat32Array:
+	if not route_cost.has(waypoint):
+		var field := PackedFloat32Array()
+		field.resize(w * h)
+		field.fill(INF)
+		if _walkable(waypoint):
+			var sources: Array[int] = [idx(waypoint)]
+			_dijkstra_from(field, sources, true)
+		route_cost[waypoint] = field
+	return route_cost[waypoint]
+
+
+## Dijkstra：從 sources（成本 0）往外擴散，field 要先填好 INF。
+func _dijkstra_from(field: PackedFloat32Array, sources: Array[int], through_buildings: bool) -> void:
+	var heap_p: Array[float] = []
+	var heap_i: Array[int] = []
+	for i in sources:
+		field[i] = 0.0
+		_heap_push(heap_p, heap_i, 0.0, i)
 	while not heap_i.is_empty():
 		var top := _heap_pop(heap_p, heap_i)
 		var d: float = top[0]
@@ -1104,20 +1126,21 @@ func _update_enemy(e: Enemy, dt: float) -> void:
 		_move_toward(e, Vector2(best) + Vector2(0.5, 0.5) + e.offset, dt)
 
 
-## 敵人還有路線點時朝下一個點走。和第一關一樣：有缺口而且繞路不太遠就繞過去（不停下，射程內的建築順便開火）；
-## 沒有缺口或繞太遠時，擋在路上的建築要打掉。回傳 false 代表路線走完了，改用 Flow Field 攻向核心。
+## 敵人還有路線點時朝下一個點走。規則和第一關相同：繞路成本 <= 破牆成本（建築每格 BUILDING_PATH_COST）+ DETOUR_SLACK
+## 就繞過去（不停下，射程內的建築順便開火）；否則沿成本最低的路線打穿擋路的建築。
+## 回傳 false 代表路線走完了，改用 Flow Field 攻向核心。
 func _follow_route(e: Enemy, cell: Vector2i, dt: float) -> bool:
 	while not e.route.is_empty() and Vector2(cell).distance_to(Vector2(e.route[0])) <= WAYPOINT_RADIUS:
 		e.route.remove_at(0)
 	if e.route.is_empty():
 		return false
 	var waypoint: Vector2i = e.route[0]
-	var through: PackedFloat32Array = route_fields[waypoint]
+	var through := _route_cost_field(waypoint)
 	if not route_open.has(waypoint):
 		route_open[waypoint] = _bfs_field(waypoint, true)
 	var open: PackedFloat32Array = route_open[waypoint]
 	var i := idx(cell)
-	if open[i] < INF and open[i] <= through[i] + ROUTE_DETOUR_MAX:
+	if open[i] < INF and open[i] <= through[i] + DETOUR_SLACK:
 		var around := _best_neighbor(cell, func(c): return open[idx(c)] if in_bounds(c) else INF)
 		if around != cell:
 			if e.cooldown <= TIME_EPS:
@@ -1276,7 +1299,9 @@ func step(dt: float = TICK) -> void:
 		for b in _boosted:
 			b.boost = maxf(b.boost - dt, 0.0)
 		_boosted = _boosted.filter(func(b): return b.boost > 0.0)
-	# 0. 水：水管先送出本步開始時的水量，幫浦再注入
+	# 0. 水：水管和儲水槽只送出本步開始時的水量（一步一格），幫浦再注入
+	var tanks: Array = buildings_of("tank")
+	var tank_start: Array = tanks.map(func(b): return b.water)
 	var pipes: Array = buildings_of("pipe")
 	if not pipes.is_empty():
 		var carried := {}
@@ -1287,8 +1312,8 @@ func step(dt: float = TICK) -> void:
 			_transfer_pipe(b, carried[b])
 	for b in buildings_of("pump"):
 		_update_pump(b, dt)
-	for b in buildings_of("tank"):
-		_update_tank(b, dt)
+	for i in tanks.size():
+		_update_tank(tanks[i], dt, tank_start[i])
 	# 1. 物流：先在格內推進，再依位置順序交貨（與建造順序無關）
 	for b in buildings_of("conveyor"):
 		_move_conveyor(b, dt)
