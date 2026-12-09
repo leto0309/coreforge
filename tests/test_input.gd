@@ -818,14 +818,15 @@ func test_build_menu() -> void:
 ## 有水的關卡：沒供水的鑽頭、砲塔也要顯示 Water 0.0/5；第 1 關沒有水，不顯示。
 func test_hover_shows_empty_water_tank() -> void:
 	var w = game.world
+	var cap := int(game.defs.buildings.turret.water_tank)
 	w.place("turret", Vector2i(4, 4))
 	game.hover = Vector2i(4, 4)
 	w.level = game.defs.levels[1]
 	var text: String = game.hover_text()
-	check(text.contains("Water 0.0/5") and not text.contains("Boosted"), "第 2 關沒水的砲塔顯示 Water 0.0/5：%s" % text)
+	check(text.contains("Water 0.0/%d" % cap) and not text.contains("Boosted"), "第 2 關沒水的砲塔顯示 Water 0.0/%d：%s" % [cap, text])
 	w.building_at(Vector2i(4, 4)).water = 2.5
 	text = game.hover_text()
-	check(text.contains("Water 2.5/5"), "有水時顯示水量：%s" % text)
+	check(text.contains("Water 2.5/%d" % cap), "有水時顯示水量：%s" % text)
 	w.building_at(Vector2i(4, 4)).water = 0.0
 	w.level = game.defs.levels[0]
 	text = game.hover_text()

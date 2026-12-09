@@ -460,6 +460,8 @@ func test_building_groups() -> void:
 ## 水每步最多前進一格：幫浦 → 水管 → 水管，以及幫浦 → 儲水槽 → 水管、水管 → 儲水槽 → 水管。
 func test_water_moves_one_tile_per_step() -> void:
 	var per_step: float = float(defs.buildings.pump.rate) * World.TICK
+	var rate_step: float = float(defs.buildings.tank.rate) * World.TICK
+	var pipe_cap: float = float(defs.buildings.pipe.capacity)
 	var w := _world()
 	_put(w, "pump", Vector2i(2, 2))
 	var a := _put(w, "pipe", Vector2i(3, 2), 0)
@@ -475,7 +477,8 @@ func test_water_moves_one_tile_per_step() -> void:
 	_run(w, 1)
 	check(absf(tank.water - per_step) < 1e-6 and out.water == 0.0, "第 1 步：幫浦灌進儲水槽，水還沒出槽 (%.3f, %.3f)" % [tank.water, out.water])
 	_run(w, 1)
-	check(absf(out.water - per_step) < 1e-6 and absf(tank.water - per_step) < 1e-6, "第 2 步：儲水槽送出上一步的水 (%.3f, %.3f)" % [tank.water, out.water])
+	var sent := minf(minf(rate_step, per_step), pipe_cap)   # 只送出步首存量，也不超過放水速度
+	check(absf(out.water - sent) < 1e-6 and absf(tank.water - (2.0 * per_step - sent)) < 1e-6, "第 2 步：儲水槽送出上一步的水 (%.3f, %.3f)" % [tank.water, out.water])
 	w = _world()
 	var src := _put(w, "pipe", Vector2i(5, 5), 0)
 	tank = _put(w, "tank", Vector2i(6, 5))
@@ -484,8 +487,7 @@ func test_water_moves_one_tile_per_step() -> void:
 	_run(w, 1)
 	check(tank.water == 10.0 and out.water == 0.0, "第 1 步：水管送進儲水槽，水還沒出槽 (%.3f, %.3f)" % [tank.water, out.water])
 	_run(w, 1)
-	var rate_step: float = float(defs.buildings.tank.rate) * World.TICK
-	check(absf(out.water - rate_step) < 1e-6, "第 2 步：儲水槽依放水速度送出 (%.3f)" % out.water)
+	check(absf(out.water - minf(rate_step, pipe_cap)) < 1e-6, "第 2 步：儲水槽依放水速度送出 (%.3f)" % out.water)
 
 
 ## 封閉的分岔水路（沒有幫浦、沒有耗水建築）：每一步總水量都不變；反向建造結果完全相同。
@@ -544,7 +546,7 @@ func _wall_run(wall_xs: Array, gap_y: int, build_reverse: bool = false, start_x:
 	if build_reverse:
 		cells.reverse()
 	for c in cells:
-		w.place("wall", c)
+		_put(w, "wall", c)
 	w.recompute_flow()
 	var waypoint := Vector2i(12, 10)
 	w.route_fields[waypoint] = w._bfs_field(waypoint)
@@ -569,15 +571,17 @@ func _wall_run(wall_xs: Array, gap_y: int, build_reverse: bool = false, start_x:
 	return {"arrived": arrived, "max_y": max_y, "broken": broken}
 
 
-## 第 2 關的路線和第 1 關同一套規則：繞路 <= 破牆成本 + DETOUR_SLACK 就繞。
-## 兩層牆 x = 7、8：直線 8 格；打穿兩層 = 6 + 2 × 14 = 34。缺口在 y = 25：繞路 8 + 2 × 15 = 38 <= 48，繞過去；
-## 缺口在 y = 37：繞路 62 > 48，兩層都打穿。
-## 第二層在抵達範圍內（x = 7、11，抵達格 (10, 10)）：只需打穿第一層 = 5 + 14 = 19，繞路 36 > 33，打第一層、不碰第二層。
+## 第 2 關的路線和第 1 關同一套規則：繞路 <= 破牆成本 + DETOUR_SLACK 就繞。成本算到抵達範圍（最近的是 (10, 10)）。
+## 兩層牆 x = 7、8：打穿兩層 = 4 + 2 × 14 = 32，上限 32 + 14 = 46。繞路 = 6 + 2 × (缺口 y − 10)：
+## y = 25 → 36 <= 46 繞過去；y = 30 → 46 剛好等於上限，仍然繞；y = 37 → 60 > 46，兩層都打穿。
+## 第二層在抵達範圍內（x = 7、11）：只需打穿第一層 = 5 + 14 = 19，繞路 36 > 33，打第一層、不碰第二層。
 func test_route_two_wall_layers() -> void:
 	var near := _wall_run([7, 8], 25)
 	check(near.arrived and near.max_y > 24.0 and near.broken.is_empty(), "兩層牆、缺口不遠：從缺口繞到路線點 %s" % [near])
 	var near_rev := _wall_run([7, 8], 25, true)
 	check(near_rev == near, "反向建造牆，走法相同 %s vs %s" % [near_rev, near])
+	var edge_gap := _wall_run([7, 8], 30)
+	check(edge_gap.arrived and edge_gap.max_y > 29.0 and edge_gap.broken.is_empty(), "繞路成本剛好 = 破牆成本 + 14：仍然繞 %s" % [edge_gap])
 	var far := _wall_run([7, 8], 37)
 	check(far.arrived and far.max_y < 13.0 and far.broken == [7, 8], "兩層牆、缺口太遠：打穿兩層到達路線點 %s" % [far])
 	var inside := _wall_run([7, 11], 25)
