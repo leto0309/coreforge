@@ -200,7 +200,9 @@ func _fill_tools() -> void:
 		var b := _tool_button(label, func(): game.select(type))
 		block_grids[d.category].add_child(b)
 		tool_buttons[type] = b
-	var demolish := _tool_button("[X] Demolish\nFull refund", func(): game.select("demolish"))
+	var ratio: float = game.world.refund_ratio
+	var refund_text := "Full refund" if ratio >= 1.0 else ("No refund" if ratio <= 0.0 else "%d%% refund" % roundi(ratio * 100.0))
+	var demolish := _tool_button("[X] Demolish\n" + refund_text, func(): game.select("demolish"))
 	demolish.custom_minimum_size = Vector2(104, 52)
 	category_col.add_child(demolish)
 	tool_buttons["demolish"] = demolish

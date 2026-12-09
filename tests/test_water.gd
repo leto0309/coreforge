@@ -373,10 +373,21 @@ func test_categories() -> void:
 
 
 ## 沿路線走時和第一關一樣：有缺口就繞過去，沒有缺口才停下來打牆。
+## 牆耐久固定 400 的資料：路線幾何測試的數字（牆格成本 26）不跟著平衡調整變。
+func _wall400() -> Dictionary:
+	var d := defs.duplicate(true)
+	d.buildings.wall.hp = 400.0
+	return d
+
+
 func test_route_detours_around_walls() -> void:
 	var results := []
 	for closed in [false, true]:
-		var w := _world()
+		var w := World.new(_wall400(), 20, 12, 1, false)
+		w.place_core(Vector2i(15, 5))
+		w.recompute_flow()
+		w.wave_timer = 1.0e6
+		w.resources.copper = 1000
 		for y in (range(0, 12) if closed else range(2, 9)):
 			w.place("wall", Vector2i(8, y))
 		var waypoint := Vector2i(12, 5)
@@ -537,7 +548,7 @@ func test_water_is_conserved_in_any_build_order() -> void:
 ## 牆列 wall_xs（整列，只在 gap_y 留缺口）。敵人從 (start_x, 10) 沿路線走向 (12, 10)，用 World.step() 推進。
 ## 回傳 {arrived: 在抵達範圍內走完路線, max_y: 走到的最大 y, broken: 被打掉的牆的 x}。
 func _wall_run(wall_xs: Array, gap_y: int, build_reverse: bool = false, start_x: int = 4) -> Dictionary:
-	var w := World.new(defs, 40, 40, 1, false)
+	var w := World.new(_wall400(), 40, 40, 1, false)
 	w.place_core(Vector2i(35, 10))
 	w.wave_timer = 1.0e6
 	w.resources.copper = 100000
@@ -574,7 +585,7 @@ func _wall_run(wall_xs: Array, gap_y: int, build_reverse: bool = false, start_x:
 	return {"arrived": arrived, "max_y": max_y, "broken": broken}
 
 
-## 第 2 關的路線和第 1 關同一張成本規則（像 Mindustry）：牆格成本 = 1 + 5 + 400 × 0.05 = 26，選總成本低的路。
+## 第 2 關的路線和第 1 關同一張成本規則（像 Mindustry）：牆格成本 = 1 + 5 + 400 × 0.05 = 26（這裡固定牆耐久 400），選總成本低的路。
 ## 成本算到抵達範圍（最近的是 (10, 10)）。兩層牆 x = 7、8：打穿兩層 = 4 + 2 × 26 = 56。繞路 = 6 + 2 × (缺口 y − 10)：
 ## y = 25 → 36 繞過去；y = 34 → 54 < 56 仍然繞；y = 37 → 60 > 56，兩層都打穿。
 ## 第二層在抵達範圍內（x = 7、11）：只需打穿第一層 = 5 + 26 = 31，繞路 36 > 31，打第一層、不碰第二層。
@@ -590,7 +601,7 @@ func test_route_two_wall_layers() -> void:
 	var inside := _wall_run([7, 11], 25)
 	check(inside.arrived and inside.max_y < 13.0 and inside.broken == [7], "第二層在抵達範圍內：只打第一層 %s" % [inside])
 	# 牆在抵達格 (10, 10) 上，敵人在旁邊 (9, 10)：打穿它的成本是 1 + 25 = 26，繞缺口要 29，所以打牆
-	var w := World.new(defs, 40, 40, 1, false)
+	var w := World.new(_wall400(), 40, 40, 1, false)
 	w.place_core(Vector2i(35, 10))
 	w.resources.copper = 100000
 	for y in 40:

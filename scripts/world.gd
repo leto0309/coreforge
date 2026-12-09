@@ -131,6 +131,7 @@ var route_fields: Dictionary = {} ## 路線點 -> 只看地形的距離場
 var route_cost: Dictionary = {}   ## 路線點 -> 和 flow 同樣成本的成本場（建築變動時清掉重算）
 var wave := 0
 var max_wave := 10
+var refund_ratio := 1.0   ## 拆除（和輸送帶／分流器互換）退回成本的比例，無條件捨去；rules.refund_ratio，沒寫是 1
 var wave_timer := 0.0
 var spawn_queue: Array = []
 var spawn_timer := 0.0
@@ -165,6 +166,7 @@ func _init(p_defs: Dictionary, width: int = DEFAULT_W, height: int = DEFAULT_H, 
 	for item in rules.start_resources:
 		resources[item] = int(rules.start_resources[item])
 	max_wave = int(rules.max_wave)
+	refund_ratio = float(rules.get("refund_ratio", 1.0))
 	wave_timer = float(rules.first_wave_delay)
 	rng.seed = map_seed
 	if generate:
@@ -549,7 +551,7 @@ func is_swap(existing: Building, type: String) -> bool:
 
 
 ## 放置建築。對既有輸送帶再放輸送帶 = 免費改方向（水管也一樣）。
-## 輸送帶與分流器互相取代時：先付新建築的成本，再全額退回舊建築的成本；
+## 輸送帶與分流器互相取代時：先付新建築的成本，再依 refund_ratio 退回舊建築的成本；
 ## 舊建築上的物品會消失。
 func place(type: String, c: Vector2i, rot: int = 0) -> bool:
 	if state != "playing":
@@ -570,24 +572,30 @@ func place(type: String, c: Vector2i, rot: int = 0) -> bool:
 	for item in cost:
 		resources[item] -= int(cost[item])
 	if existing != null:
-		var refund: Dictionary = defs.buildings[existing.type].cost
-		for item in refund:
-			resources[item] = resources.get(item, 0) + int(refund[item])
+		_refund(defs.buildings[existing.type].cost)
 		_remove_building(existing)
 	_add_building(type, c, 1, posmod(rot, 4))
 	return true
 
 
-## 拆除並全額退費。核心不可拆。
+## 拆除並依 refund_ratio 退費（像 Mindustry，只退一部分）。核心不可拆。
 func demolish(c: Vector2i) -> bool:
 	var b := building_at(c)
 	if b == null or b == core or state != "playing":
 		return false
-	var cost: Dictionary = defs.buildings[b.type].cost
-	for item in cost:
-		resources[item] = resources.get(item, 0) + int(cost[item])
+	_refund(defs.buildings[b.type].cost)
 	_remove_building(b)
 	return true
+
+
+## 退回 cost × refund_ratio（每種資源各自無條件捨去）。
+func _refund(cost: Dictionary) -> void:
+	for item in cost:
+		resources[item] = resources.get(item, 0) + refund_amount(int(cost[item]))
+
+
+func refund_amount(n: int) -> int:
+	return floori(n * refund_ratio + 1.0e-9)
 
 
 func _add_building(type: String, pos: Vector2i, size: int, rot: int) -> Building:

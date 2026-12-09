@@ -14,6 +14,7 @@ func _initialize() -> void:
 	var tests := [
 		"test_map_generation",
 		"test_placement_rules",
+		"test_refund_ratio",
 		"test_no_build_on_enemies",
 		"test_drill_conveyor_to_core",
 		"test_conveyor_backflow_and_spacing",
@@ -126,7 +127,7 @@ func test_placement_rules() -> void:
 	check(wd.resources.copper == copper0 - 10, "扣除鑽頭費用")
 	check(wd.can_place("wall", Vector2i(3, 3)) == "This tile is already occupied", "已占用拒絕")
 	check(wd.demolish(Vector2i(3, 3)), "可以拆除")
-	check(wd.resources.copper == copper0, "拆除全額退費")
+	check(wd.resources.copper == copper0 - 10 + floori(10 * wd.refund_ratio), "拆除依比例退費 (%d)" % wd.resources.copper)
 	check(not wd.demolish(Vector2i(16, 6)), "核心不能拆")
 	wd.resources.copper = 0
 	check(wd.can_place("wall", Vector2i(5, 5)) == "Not enough resources", "資源不足拒絕")
@@ -335,12 +336,13 @@ func test_waves_and_victory() -> void:
 	run(wd, 1.0)
 	check(wd.wave == 1, "倒數結束開始第 1 波")
 	run(wd, 10.0)
-	check(wd.spawn_queue.is_empty() and wd.enemies.size() == 5, "第 1 波出生 5 隻 (%d)" % wd.enemies.size())
+	var first := int(defs.rules.waves.crawler_base) + int(defs.rules.waves.crawler_per_wave)   # 第 1 波只有爬蟲
+	check(wd.spawn_queue.is_empty() and wd.enemies.size() == first, "第 1 波出生 %d 隻 (%d)" % [first, wd.enemies.size()])
 	var copper0: int = wd.resources.copper
 	for e in wd.enemies:
 		e.hp = 0.0
 	wd.step()
-	check(wd.kills == 5 and wd.resources.copper == copper0 + 10, "擊殺給予銅獎勵")
+	check(wd.kills == first and wd.resources.copper == copper0 + first * int(defs.enemies.crawler.reward), "擊殺給予銅獎勵")
 	wd.start_next_wave()
 	check(wd.wave == 2, "可以提前開始下一波")
 	wd.start_next_wave()
@@ -836,7 +838,7 @@ func test_router_replaces_conveyor() -> void:
 	check(wd.place("router", Vector2i(5, 5)), "取代成功")
 	var r := wd.building_at(Vector2i(5, 5))
 	check(r != null and r.type == "router", "這格變成分流器")
-	check(wd.resources.copper == 10 - 3 + 1, "付 3 銅、退 1 銅 (%d)" % wd.resources.copper)
+	check(wd.resources.copper == 10 - 3 + wd.refund_amount(1), "付 3 銅、依比例退輸送帶的 1 銅 (%d)" % wd.resources.copper)
 	check(_count(wd, "conveyor") == 0 and _count(wd, "router") == 2, "舊輸送帶已移除，這格只剩分流器")
 	check(not wd.buildings.has(belt.id), "舊輸送帶不在建築清單")
 	wd.step()
@@ -854,7 +856,7 @@ func test_conveyor_replaces_router() -> void:
 	check(wd.place("conveyor", Vector2i(5, 5), 1), "把輸送帶放在分流器上")
 	var b := wd.building_at(Vector2i(5, 5))
 	check(b.type == "conveyor" and b.rot == 1, "這格變成朝下的輸送帶")
-	check(wd.resources.copper == 10 - 1 + 3, "付 1 銅、退 3 銅 (%d)" % wd.resources.copper)
+	check(wd.resources.copper == 10 - 1 + wd.refund_amount(3), "付 1 銅、依比例退分流器的 3 銅 (%d)" % wd.resources.copper)
 	check(_count(wd, "router") == 0 and _count(wd, "conveyor") == 1, "只剩一個建築")
 	check(b.items.is_empty(), "分流器裡的物品被清除")
 
@@ -1188,3 +1190,35 @@ func test_sealed_mixed_line_breaks_cheapest() -> void:
 	check(wd.building_at(Vector2i(10, 2)) == null, "輸送帶被打掉了")
 	check(walls_lost == 0, "牆一面都沒被打穿 (%d)" % walls_lost)
 	check(crossed_at >= 0.0 and absf(crossed_at - 2.5) < 1.0, "從輸送帶那格穿過去 (y = %.1f)" % crossed_at)
+
+
+## #20：拆除只退一部分（rules.refund_ratio，每種資源各自無條件捨去）；沒寫是全額；改方向仍然免費。
+func test_refund_ratio() -> void:
+	check(defs.rules.refund_ratio == 0.5, "正式資料：拆除退一半")
+	var wd := blank_world()
+	wd.resources.copper = 1000
+	wd.resources.ingot = 100
+	check(wd.place("cannon", Vector2i(5, 5)), "放加農砲")
+	var cost: Dictionary = defs.buildings.cannon.cost
+	var cu: int = wd.resources.copper
+	var ing: int = wd.resources.ingot
+	check(wd.demolish(Vector2i(5, 5)), "拆加農砲")
+	check(wd.resources.copper == cu + floori(cost.copper * 0.5) and wd.resources.ingot == ing + floori(cost.ingot * 0.5), "銅和合金各退一半 (%d, %d)" % [wd.resources.copper, wd.resources.ingot])
+	check(wd.place("conveyor", Vector2i(6, 6), 0), "放輸送帶")
+	cu = wd.resources.copper
+	check(wd.demolish(Vector2i(6, 6)) and wd.resources.copper == cu, "1 銅的輸送帶退 0（捨去）")
+	check(wd.place("conveyor", Vector2i(6, 6), 0), "再放輸送帶")
+	cu = wd.resources.copper
+	check(wd.place("conveyor", Vector2i(6, 6), 2) and wd.resources.copper == cu, "改方向仍然免費")
+	var full := defs.duplicate(true)
+	full.rules.erase("refund_ratio")
+	var old := World.new(full, 20, 12, 1, false)
+	old.place_core(Vector2i(15, 5))
+	old.resources.copper = 100
+	old.place("wall", Vector2i(3, 3))
+	old.demolish(Vector2i(3, 3))
+	check(old.refund_ratio == 1.0 and old.resources.copper == 100, "沒寫 refund_ratio：全額退費（舊資料）")
+	for bad in [-0.1, 1.5]:
+		var d := defs.duplicate(true)
+		d.rules.refund_ratio = bad
+		check(Defs.validate(d) == "rules.refund_ratio must be a number from 0 to 1", "refund_ratio %.1f 被拒絕：%s" % [bad, Defs.validate(d)])

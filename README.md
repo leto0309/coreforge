@@ -68,7 +68,7 @@ pwsh scripts/package.ps1 -Version 0.1.0
 | R（Shift+R） | 旋轉 |
 | 左鍵 | 放置；輸送帶、水管與牆可按住拖曳連續放置（輸送帶會自動轉向，拖進核心等建築會自動接上；碰到岩石或資源不足就停止；有敵人的格子不能蓋，拖曳時會跳過） |
 | 右鍵 | 有選擇時取消；沒選擇時拆除（可拖曳） |
-| X | 拆除工具（全額退費） |
+| X | 拆除工具（退回一半成本，`rules.refund_ratio`） |
 | Space／P | 暫停 |
 | F | 1x／2x 速度 |
 | N | 提前開始下一波 |
@@ -91,7 +91,7 @@ pwsh scripts/package.ps1 -Version 0.1.0
 
 - `buildings`：費用、耐久、射程、射速、傷害、彈藥、熔爐配方
 - `enemies`：血量、速度、每秒傷害、擊殺獎勵
-- `rules`：起始資源、首波倒數 `first_wave_delay`、波間隔、總波數 `max_wave`、出生間隔、每波血量成長
+- `rules`：起始資源、首波倒數 `first_wave_delay`、波間隔、總波數 `max_wave`、出生間隔、每波血量成長 `hp_growth`（目前 0：波次靠數量變難）、拆除退費比例 `refund_ratio`（0 到 1，目前 0.5，無條件捨去；沒寫是全額）
 - `rules.waves`：每波數量。爬蟲 = `crawler_base + 波數 × crawler_per_wave`；
   甲蟲從第 `brute_start_wave` 波開始，每多一波多 `brute_per_wave` 隻，最終波再加 `final_bonus_brutes` 隻
 - `levels`：每關的 `id`（不可重複）、`name`、`description`、`mode`（`defense`／`assault`）、`buildable`（建築清單）、`wave_list`（該關的每波敵人，不能和 `max_wave`、`waves` 同時寫），以及地圖欄位 `map_size`、`core_pos`、`rock_count`、`map_seed`、`ore_layout`、`water`、`walls`、`spawns`（含路線）。檔案錯誤時 `Defs.validate()` 會回報欄位路徑。

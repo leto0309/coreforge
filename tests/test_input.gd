@@ -187,7 +187,7 @@ func test_drag_demolish_does_not_skip_cells() -> void:
 	game.press_right(Vector2i(3, 5))
 	game.pointer_moved(Vector2i(7, 5), R)   # 一次跨四格
 	check(_count("conveyor") == 0, "拖曳拆除不漏格 (剩 %d)" % _count("conveyor"))
-	check(game.world.resources.copper == copper + 5, "每格都退費")
+	check(game.world.resources.copper == copper + 5 * game.world.refund_amount(1), "每格都依比例退費")
 
 
 func test_conveyor_turns_into_core_at_end() -> void:
@@ -534,15 +534,15 @@ func test_level_1_is_unchanged() -> void:
 	check(one.resources == old.resources, "起始資源相同")
 	check(one.wave_timer == old.wave_timer and one.max_wave == old.max_wave, "波次時間與總波數相同")
 	check(_all_waves(one) == _all_waves(old), "每一波的敵人相同")
-	# 和 v0.5.0（main 9e0694c）記錄的固定值比對，共用的程式改了也抓得到
+	# 和記錄的固定值比對（地圖是 v0.5.0，波次是 #20 的第二輪平衡），共用的程式改了也抓得到
 	check(one.terrain.hex_encode().sha256_text() == "260d180de894478df1d2b77cbd7ee5ba7a5729fff6fb50f7cd830926cebe8467", "地形和 v0.5.0 相同")
 	check(one.w == 48 and one.h == 32 and one.core.pos == Vector2i(39, 15), "地圖大小與核心位置和 v0.5.0 相同 (%dx%d %s)" % [one.w, one.h, one.core.pos])
 	check(one.spawns == [Vector2i(1, 16), Vector2i(1, 5), Vector2i(1, 26)], "出生點和 v0.5.0 相同 %s" % [one.spawns])
 	check(one.resources == {"copper": 220, "coal": 0, "ingot": 0}, "起始資源和 v0.5.0 相同 %s" % [one.resources])
 	var fresh := _level_world(game.defs.levels[0])   # one 已經開過所有波次
 	check(fresh.wave_timer == 75.0 and fresh.max_wave == 10, "首波倒數與總波數和 v0.5.0 相同 (%.1f, %d)" % [fresh.wave_timer, fresh.max_wave])
-	# v0.5.0 每一波：先出 n 隻爬蟲，再出 m 隻甲蟲，同一波的血量倍率都一樣
-	var v050 := [[5, 0, 1.0], [7, 0, 1.12], [9, 0, 1.24], [11, 1, 1.36], [13, 2, 1.48], [15, 3, 1.6], [17, 4, 1.72], [19, 5, 1.84], [21, 6, 1.96], [23, 9, 2.08]]
+	# #20 每一波：先出 n 隻爬蟲（2 + 5 × 波數），再出 m 隻甲蟲（第 3 波起每波 +2，最後一波再 +2），血量不再成長
+	var v050 := [[7, 0, 1.0], [12, 0, 1.0], [17, 2, 1.0], [22, 4, 1.0], [27, 6, 1.0], [32, 8, 1.0], [37, 10, 1.0], [42, 12, 1.0], [47, 14, 1.0], [52, 18, 1.0]]
 	var actual := _all_waves(_level_world(game.defs.levels[0]))
 	check(actual.size() == v050.size(), "10 波 (%d)" % actual.size())
 	for wi in mini(actual.size(), v050.size()):
@@ -552,7 +552,7 @@ func test_level_1_is_unchanged() -> void:
 		for n in v050[wi][1]:
 			expected_queue.append(["brute", "%.4f" % v050[wi][2]])
 		var got: Array = actual[wi].map(func(q): return [q.type, "%.4f" % float(q.hp)])
-		check(got == expected_queue, "第 %d 波的出生佇列（類型、順序、血量倍率）和 v0.5.0 相同：%s" % [wi + 1, got])
+		check(got == expected_queue, "第 %d 波的出生佇列（類型、順序、血量倍率）和記錄的相同：%s" % [wi + 1, got])
 
 
 func test_per_level_waves() -> void:

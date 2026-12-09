@@ -9,7 +9,12 @@ extends SceneTree
 ##
 ## Options (after "--"):
 ##   --from=N          start the turret search at N (the result is then "first win from N", not "fewest")
-##   --only-current    skip the v0.4.1 baseline
+##   --only-current    skip the baseline
+##   --baseline=PATH   compare with another defs file (default: the v0.4.1 file below), e.g.
+##                     --baseline=res://tools/defs_v050.json
+##   --cannons=N       place N cannons first (ammo refilled too), then search the turret count;
+##                     compare with 0 to see what cannons are worth
+##   --level=N         use level N's map, spawns and waves (default: the rules map and waves, = Level 1)
 ##   --set=path=value  try a number without editing defs.json, e.g. --set=enemies.brute.hp=200
 ##                     (applies to the current config only; the path must name an existing number)
 
@@ -25,6 +30,9 @@ const CLEAR_TIME := 400.0     ## extra time after the last wave starts before a 
 const BASELINE_PATH := "res://tools/defs_v041.json"
 
 var start_k := 1
+var cannons := 0
+var level_index := -1   ## -1: no level (the rules map and waves); otherwise an index into defs.levels
+var baseline_path := BASELINE_PATH
 
 
 func _initialize() -> void:
@@ -44,6 +52,20 @@ func _initialize() -> void:
 			start_k = int(n)
 		elif arg == "--only-current":
 			only_current = true
+		elif arg.begins_with("--cannons="):
+			var n := arg.trim_prefix("--cannons=")
+			if not n.is_valid_int() or int(n) < 0 or int(n) > 8:
+				_die("--cannons needs a whole number from 0 to 8: %s" % arg)
+				return
+			cannons = int(n)
+		elif arg.begins_with("--level="):
+			var n := arg.trim_prefix("--level=")
+			if not n.is_valid_int() or int(n) < 1 or int(n) > file_defs.levels.size():
+				_die("--level needs a level number from 1 to %d: %s" % [file_defs.levels.size(), arg])
+				return
+			level_index = int(n) - 1
+		elif arg.begins_with("--baseline="):
+			baseline_path = arg.trim_prefix("--baseline=")
 		elif arg.begins_with("--set="):
 			var e := _apply_set(cur, arg)
 			if e != "":
@@ -60,14 +82,16 @@ func _initialize() -> void:
 		return
 	var a := {}
 	if not only_current:
-		var old := Defs.load_defs(BASELINE_PATH)
-		err = Defs.validate(old, false)   # the baseline is the old v0.4.1 format: no levels or categories
+		var old := Defs.load_defs(baseline_path)
+		err = Defs.validate(old, false)   # an old baseline may have no levels or categories
 		if err == "":
 			err = _sim_preconditions(old)
+		if err == "" and level_index >= 0 and (not old.has("levels") or old.levels.size() <= level_index):
+			err = "it has no level %d" % (level_index + 1)
 		if err != "":
-			_die("the v0.4.1 baseline %s is invalid: %s" % [BASELINE_PATH, err])
+			_die("the baseline %s is invalid: %s" % [baseline_path, err])
 			return
-		a = _report("baseline: v0.4.1 (%s)" % BASELINE_PATH.get_file(), old)
+		a = _report("baseline: %s" % baseline_path.get_file(), old)
 		if a.status == "error":
 			return
 	var b := _report("current defs" + (" with --set" if cur != file_defs else ""), cur)
@@ -143,9 +167,18 @@ func _step_key(node, part: String):
 	return null
 
 
+func _level(defs: Dictionary) -> Dictionary:
+	return defs.levels[level_index] if level_index >= 0 else {}
+
+
+func _world(defs: Dictionary) -> World:
+	return World.new(defs, World.DEFAULT_W, World.DEFAULT_H, World.DEFAULT_SEED, true, _level(defs))
+
+
 func _report(label: String, defs: Dictionary) -> Dictionary:
-	print("== %s" % label)
-	var probe := World.new(defs)
+	var where := "level %d" % (level_index + 1) if level_index >= 0 else "rules map (Level 1)"
+	print("== %s, %s, %d cannon%s" % [label, where, cannons, "" if cannons == 1 else "s"])
+	var probe := _world(defs)
 	if probe.error != "":
 		_die("cannot build the map for %s: %s" % [label, probe.error])
 		return {"status": "error"}
@@ -178,7 +211,7 @@ func _report(label: String, defs: Dictionary) -> Dictionary:
 	var tdef: Dictionary = defs.buildings.turret
 	var drill_t := float(defs.buildings.drill.time)
 	var per_drill := _mined(r.time, drill_t)   # copper one drill makes over the game
-	var start_cu := int(defs.rules.start_resources.get("copper", 0))
+	var start_cu := int(Defs.level_rules(defs, _level(defs)).start_resources.get("copper", 0))
 	var build: int = r.k * int(tdef.cost.get("copper", 0))
 	# Two views of the build cost: all turrets at once with only the start copper, and over the whole
 	# game, where kill rewards (paid into the core) can also pay for building.
@@ -198,7 +231,7 @@ func _report(label: String, defs: Dictionary) -> Dictionary:
 	var peak_copper_s: float = float(r.peak_shots) / float(tdef.ammo.copper) / WINDOW
 	var peak_drills := peak_copper_s * maxf(drill_t, World.TICK)
 	print("  busiest %ds: %d shots = %.2f copper/s -> %.1f drills just to keep turrets fed" % [int(WINDOW), r.peak_shots, peak_copper_s, peak_drills])
-	print("  copper mined by 4 drills before wave 1 (not counting belt travel): %d" % (4 * _mined(float(defs.rules.first_wave_delay), drill_t)))
+	print("  copper mined by 4 drills before wave 1 (not counting belt travel): %d" % (4 * _mined(float(Defs.level_rules(defs, _level(defs)).first_wave_delay), drill_t)))
 	out.drills = drills
 	out.peak_drills = peak_drills
 	return out
@@ -212,9 +245,16 @@ func _mined(secs: float, drill_t: float) -> int:
 
 ## Every enemy of every wave, by the same formula as World.start_next_wave().
 func _total_enemies(defs: Dictionary) -> int:
-	var wv: Dictionary = defs.rules.waves
+	var rules := Defs.level_rules(defs, _level(defs))
+	if rules.has("wave_list"):
+		var count := 0
+		for entry in rules.wave_list:
+			for type in entry.enemies:
+				count += int(entry.enemies[type])
+		return count
+	var wv: Dictionary = rules.waves
 	var n := 0
-	for wave in range(1, int(defs.rules.max_wave) + 1):
+	for wave in range(1, int(rules.max_wave) + 1):
 		n += int(wv.crawler_base) + wave * int(wv.crawler_per_wave)
 		n += maxi(0, wave - int(wv.brute_start_wave) + 1) * int(wv.brute_per_wave)
 	return n + int(wv.final_bonus_brutes)
@@ -236,35 +276,50 @@ func _ore_stats(w: World) -> Dictionary:
 
 
 func _run(defs: Dictionary, k: int) -> Dictionary:
-	var w := World.new(defs)   # the real game map: 48x32, default seed
+	var w := _world(defs)   # the real game map, default seed
 	w.resources["copper"] = 1000000
+	w.resources["ingot"] = 1000000
 	var cc := w.core.center()
 	var cells: Array = []
 	for y in w.h:
 		for x in w.w:
 			var c := Vector2i(x, y)
 			var dist := (Vector2(c) + Vector2(0.5, 0.5)).distance_to(cc)
-			if dist >= 3.0 and dist <= 7.0 and float(x) < cc.x and w.can_place("turret", c) == "":
+			# Level 1 enemies come from the left; other levels from several sides, so use every side there
+			if dist >= 3.0 and dist <= 7.0 and (level_index >= 1 or float(x) < cc.x) and w.can_place("turret", c) == "":
 				cells.append(c)
 	cells.sort_custom(func(p, q):
 		return absf(p.y + 0.5 - cc.y) * 2.0 + absf(p.x + 0.5 - cc.x) < absf(q.y + 0.5 - cc.y) * 2.0 + absf(q.x + 0.5 - cc.x))
 	var turrets: Array = []
+	var guns: Array = []   # cannons, placed first on the best cells
+	for c in cells:
+		if guns.size() >= cannons:
+			break
+		var free := true
+		for g in guns:
+			if absi(g.pos.x - c.x) + absi(g.pos.y - c.y) < 2:
+				free = false
+		if free and w.place("cannon", c):
+			guns.append(w.building_at(c))
 	for c in cells:
 		if turrets.size() >= k:
 			break
+		if w.building_at(c) != null:
+			continue
 		# leave a gap between turrets so they don't wall off the core by themselves
 		var ok := true
-		for t in turrets:
+		for t in turrets + guns:
 			if absi(t.pos.x - c.x) + absi(t.pos.y - c.y) < 2:
 				ok = false
 		if ok and w.place("turret", c):
 			turrets.append(w.building_at(c))
-	w.resources["copper"] = int(defs.rules.start_resources.get("copper", 0))   # so kill rewards can be measured
+	w.resources["copper"] = int(Defs.level_rules(defs, _level(defs)).start_resources.get("copper", 0))   # so kill rewards can be measured
 	var reward := 0
 	var max_ammo := int(defs.rules.max_ammo)
 	# time limit: the last wave starts, every queued enemy spawns, then CLEAR_TIME to finish
-	var cap := float(defs.rules.first_wave_delay) + float(defs.rules.wave_interval) * (int(defs.rules.max_wave) - 1) \
-			+ float(defs.rules.spawn_interval) * _total_enemies(defs) + CLEAR_TIME
+	var rules := Defs.level_rules(defs, _level(defs))
+	var cap := float(rules.first_wave_delay) + float(rules.wave_interval) * (int(w.max_wave) - 1) \
+			+ float(rules.spawn_interval) * _total_enemies(defs) + CLEAR_TIME
 	var window_ticks := int(round(WINDOW / World.TICK))
 	var ring := PackedInt32Array()
 	ring.resize(window_ticks)
@@ -273,6 +328,9 @@ func _run(defs: Dictionary, k: int) -> Dictionary:
 	var tick := 0
 	while w.state == "playing" and w.time < cap:
 		var before_shots: Array = []
+		for g in guns:
+			if w.buildings.has(g.id):
+				g.ammo = max_ammo
 		for t in turrets:
 			if w.buildings.has(t.id):
 				t.ammo = max_ammo
