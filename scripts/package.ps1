@@ -107,12 +107,18 @@ How to run: double-click CoreForge.exe. Godot does not need to be installed.
 The exe is not code-signed, so Windows SmartScreen may warn you the first time:
 click "More info", then "Run anyway".
 
-Controls: WASD move the camera, mouse wheel zoom (it rotates a selected conveyor;
-Ctrl + wheel always zooms), 1-7 select a building, R rotate,
-left click place, right click cancel or demolish, Space pause, F 2x speed,
+Start: pick a level on the title screen. Level 1 has 10 waves; Level 2 adds
+water and has 15 stronger waves.
+
+Controls: WASD move the camera, mouse wheel zoom (it rotates a selected
+conveyor or pipe; Ctrl + wheel always zooms). Build menu (bottom right):
+click a category, then a building; or Tab / Shift+Tab switch category and
+1-9 select the Nth building in it. R rotate, left click place,
+right click cancel or demolish, X demolish tool, Space pause, F 2x speed,
 N start the next wave early, H show help.
 Goal: drills mine ore, conveyors carry it to the core, and turrets protect the core.
-Survive 10 waves to win.
+On Level 2, pumps and pipes bring water that speeds up drills and turrets.
+Survive the last wave to win.
 "@
     Set-Content -LiteralPath (Join-Path $export 'README.txt') -Value $readme -Encoding utf8BOM
     $zipName = "CoreForge-v$Version-windows-x64.zip"

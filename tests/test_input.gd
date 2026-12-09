@@ -3,6 +3,7 @@ extends SceneTree
 ## 用法：godot --headless --path . -s res://tests/test_input.gd
 
 const World = preload("res://scripts/world.gd")
+const Defs = preload("res://scripts/defs.gd")
 const L := MOUSE_BUTTON_MASK_LEFT
 const R := MOUSE_BUTTON_MASK_RIGHT
 
@@ -53,6 +54,18 @@ func _run_all() -> void:
 		"test_wheel_zooms_otherwise",
 		"test_wheel_rotation_debounce",
 		"test_r_key_still_rotates",
+		"test_level_loading_and_rules_fallback",
+		"test_level_1_is_unchanged",
+		"test_per_level_waves",
+		"test_level_buildable_lists",
+		"test_level_validation",
+		"test_choose_each_level_from_title",
+		"test_restart_and_level_select",
+		"test_pipe_rotation",
+		"test_pipe_keys_per_level",
+		"test_pipe_drag",
+		"test_build_menu",
+		"test_hover_shows_empty_water_tank",
 	]
 	for t in tests:
 		_fresh_world()
@@ -475,3 +488,347 @@ func test_r_key_still_rotates() -> void:
 	game._on_key(KEY_R, true)
 	game._on_key(KEY_R, true)
 	check(game.rot == 3, "Shift+R 逆時針")
+
+
+# ---------------------------------------------------------------- 關卡
+
+func _level_world(level: Dictionary) -> World:
+	return World.new(game.defs, World.DEFAULT_W, World.DEFAULT_H, World.DEFAULT_SEED, true, level)
+
+
+## 依序開出每一波，回傳各波的出生佇列。
+func _all_waves(wd: World) -> Array:
+	var result: Array = []
+	while wd.wave < wd.max_wave:
+		wd.spawn_queue.clear()
+		wd.start_next_wave()
+		result.append(wd.spawn_queue.duplicate(true))
+	return result
+
+
+func _wave_hp(queue: Array) -> float:
+	var total := 0.0
+	for s in queue:
+		total += float(game.defs.enemies[s.type].hp) * float(s.hp)
+	return total
+
+
+func test_level_loading_and_rules_fallback() -> void:
+	var rules: Dictionary = game.defs.rules
+	check(game.defs.levels.size() == 3, "載入三個關卡 (%d)" % game.defs.levels.size())
+	check(Defs.level_rules(game.defs, {}) == rules, "沒有關卡資料時使用 rules")
+	var delay: float = rules.first_wave_delay
+	var r: Dictionary = Defs.level_rules(game.defs, {"name": "T", "first_wave_delay": delay + 5.0})
+	check(r.first_wave_delay == delay + 5.0, "關卡覆寫的欄位生效")
+	check(r.wave_interval == rules.wave_interval and r.max_wave == rules.max_wave, "沒覆寫的欄位沿用 rules")
+	check(rules.first_wave_delay == delay, "覆寫不會改到 rules 本身")
+
+
+func test_level_1_is_unchanged() -> void:
+	var old := World.new(game.defs)
+	var one := _level_world(game.defs.levels[0])
+	check(one.terrain == old.terrain and one.spawns == old.spawns, "地圖相同")
+	check(one.resources == old.resources, "起始資源相同")
+	check(one.wave_timer == old.wave_timer and one.max_wave == old.max_wave, "波次時間與總波數相同")
+	check(_all_waves(one) == _all_waves(old), "每一波的敵人相同")
+	# 和 v0.5.0（main 9e0694c）記錄的固定值比對，共用的程式改了也抓得到
+	check(one.terrain.hex_encode().sha256_text() == "260d180de894478df1d2b77cbd7ee5ba7a5729fff6fb50f7cd830926cebe8467", "地形和 v0.5.0 相同")
+	check(one.w == 48 and one.h == 32 and one.core.pos == Vector2i(39, 15), "地圖大小與核心位置和 v0.5.0 相同 (%dx%d %s)" % [one.w, one.h, one.core.pos])
+	check(one.spawns == [Vector2i(1, 16), Vector2i(1, 5), Vector2i(1, 26)], "出生點和 v0.5.0 相同 %s" % [one.spawns])
+	check(one.resources == {"copper": 220, "coal": 0, "ingot": 0}, "起始資源和 v0.5.0 相同 %s" % [one.resources])
+	var fresh := _level_world(game.defs.levels[0])   # one 已經開過所有波次
+	check(fresh.wave_timer == 75.0 and fresh.max_wave == 10, "首波倒數與總波數和 v0.5.0 相同 (%.1f, %d)" % [fresh.wave_timer, fresh.max_wave])
+	# v0.5.0 每一波：先出 n 隻爬蟲，再出 m 隻甲蟲，同一波的血量倍率都一樣
+	var v050 := [[5, 0, 1.0], [7, 0, 1.12], [9, 0, 1.24], [11, 1, 1.36], [13, 2, 1.48], [15, 3, 1.6], [17, 4, 1.72], [19, 5, 1.84], [21, 6, 1.96], [23, 9, 2.08]]
+	var actual := _all_waves(_level_world(game.defs.levels[0]))
+	check(actual.size() == v050.size(), "10 波 (%d)" % actual.size())
+	for wi in mini(actual.size(), v050.size()):
+		var expected_queue: Array = []
+		for n in v050[wi][0]:
+			expected_queue.append(["crawler", "%.4f" % v050[wi][2]])
+		for n in v050[wi][1]:
+			expected_queue.append(["brute", "%.4f" % v050[wi][2]])
+		var got: Array = actual[wi].map(func(q): return [q.type, "%.4f" % float(q.hp)])
+		check(got == expected_queue, "第 %d 波的出生佇列（類型、順序、血量倍率）和 v0.5.0 相同：%s" % [wi + 1, got])
+
+
+func test_per_level_waves() -> void:
+	var custom := _level_world({"name": "T", "wave_list": [
+		{"enemies": {"crawler": 2.0}},
+		{"enemies": {"brute": 1.0, "crawler": 1.0}, "hp": 3.0},
+	]})
+	check(custom.max_wave == 2, "總波數 = wave_list 長度")
+	var waves := _all_waves(custom)
+	check(waves[0].size() == 2 and waves[0][0].type == "crawler" and waves[0][0].hp == 1.0, "第一波照清單 %s" % [waves[0]])
+	check(waves[1].size() == 2 and waves[1][0].type == "brute" and waves[1][0].hp == 3.0, "第二波照清單與血量倍率 %s" % [waves[1]])
+	var level2: Dictionary = game.defs.levels[1]
+	check(level2.has("wave_list") and level2.get("mode", "defense") == "defense", "第 2 關有自己的波次表、防守規則")
+	var one := _all_waves(_level_world(game.defs.levels[0]))
+	var two := _all_waves(_level_world(level2))
+	check(two.size() == 15 and two.size() > one.size(), "第 2 關 15 波 (%d vs %d)" % [two.size(), one.size()])
+	for i in mini(one.size(), two.size()):
+		check(_wave_hp(two[i]) > _wave_hp(one[i]), "第 2 關第 %d 波較強 (%.0f vs %.0f)" % [i + 1, _wave_hp(two[i]), _wave_hp(one[i])])
+	var win := _level_world(level2)
+	win.wave = win.max_wave
+	win.step()
+	check(win.state == "won", "撐過所有波次獲勝")
+	var lose := _level_world(level2)
+	lose.damage_building(lose.core, 1.0e9)
+	check(lose.state == "lost", "核心被毀落敗")
+
+
+func test_level_buildable_lists() -> void:
+	var only := _level_world({"name": "T", "buildable": ["wall"]})
+	check(only.can_place("conveyor", only.core.pos - Vector2i(1, 0)) == "This cannot be built", "清單外的建築不能蓋")
+	check(only.can_place("wall", only.core.pos - Vector2i(1, 0)) != "This cannot be built", "清單內的建築可以蓋")
+	for i in game.defs.levels.size():
+		game.start_level(i)
+		var allowed: Array = Defs.buildable_types(game.defs, game.defs.levels[i])
+		var expected: Array = allowed.duplicate()
+		expected.append("demolish")
+		check(game.hud.tool_buttons.keys() == expected, "第 %d 關建造列 %s" % [i + 1, game.hud.tool_buttons.keys()])
+		# 數字鍵：每個分類都從 1 開始，選到該分類裡的第 N 個
+		for category in game.hud.block_grids:
+			var members: Array = allowed.filter(func(t): return game.defs.buildings[t].category == category)
+			game.hud.open_category = category
+			for n in range(1, 10):
+				game.cancel()
+				game._on_key(KEY_0 + n, false)
+				var want: String = members[n - 1] if n <= members.size() else ""
+				check(game.selected == want, "第 %d 關 %s 分類按 %d：%s" % [i + 1, category, n, game.selected])
+	# 清單較少的關卡：建造列和說明只列清單裡的建築
+	var original: Array = game.defs.levels[2].buildable
+	game.defs.levels[2].buildable = ["wall", "conveyor"]
+	game.start_level(2)
+	check(game.hud.tool_buttons.keys() == ["conveyor", "wall", "demolish"], "只顯示清單內建築 %s" % [game.hud.tool_buttons.keys()])
+	check(game.hud.block_grids.keys() == ["transport", "defense"], "只有用得到的分類 %s" % [game.hud.block_grids.keys()])
+	check(game.hud.tool_buttons["wall"].text.begins_with("[1]"), "每個分類的編號從 1 開始 (%s)" % game.hud.tool_buttons["wall"].text)
+	game.defs.levels[2].buildable = original
+
+
+func _bad_level(fields) -> String:
+	var level = fields
+	if typeof(fields) == TYPE_DICTIONARY:
+		level = {"id": "t", "name": "T", "description": "D", "mode": "defense"}
+		level.merge(fields, true)
+	var bad: Dictionary = game.defs.duplicate(true)
+	bad.levels = [level]
+	return Defs.validate(bad)
+
+
+func test_level_validation() -> void:
+	check(Defs.validate(game.defs) == "", "正式資料通過檢查：%s" % Defs.validate(game.defs))
+	var missing: Dictionary = game.defs.duplicate(true)
+	missing.erase("levels")
+	check(Defs.validate(missing) == "Missing the \"levels\" section", "缺少 levels")
+	missing.levels = []
+	check(Defs.validate(missing) == "levels must be a non-empty list", "levels 是空的")
+	var cases := [
+		[5.0, "levels[0] must be an object"],
+		[{"id": ""}, "levels[0].id must not be empty"],
+		[{"mode": "attack"}, "levels[0].mode must be one of"],
+		[{"name": "T", "wavelist": []}, "Unknown field levels[0].wavelist"],
+		[{"name": "T", "mode": 1.0}, "levels[0].mode"],
+		[{"name": "T", "buildable": []}, "levels[0].buildable"],
+		[{"name": "T", "buildable": ["laser"]}, "unknown building"],
+		[{"name": "T", "buildable": ["core"]}, "cannot be built"],
+		[{"name": "T", "first_wave_delay": "soon"}, "levels[0].first_wave_delay"],
+		[{"name": "T", "wave_list": []}, "levels[0].wave_list"],
+		[{"name": "T", "wave_list": [{}]}, "levels[0].wave_list[0].enemies"],
+		[{"name": "T", "wave_list": [{"enemies": {"dragon": 1.0}}]}, "unknown enemy"],
+		[{"name": "T", "wave_list": [{"enemies": {"crawler": 0.0}}]}, "integer >= 1"],
+		[{"name": "T", "wave_list": [{"enemies": {"crawler": 1.0}, "hp": 0.0}]}, "wave_list[0].hp"],
+		[{"name": "T", "max_wave": 2.0, "wave_list": [{"enemies": {"crawler": 1.0}}]}, "cannot be combined"],
+	]
+	for c in cases:
+		var message := _bad_level(c[0])
+		check(message.contains(c[1]), "預期「%s」，得到「%s」" % [c[1], message])
+	check(_bad_level({"mode": "assault"}) == "", "assault 是合法的 mode")
+	for key in ["id", "name", "description", "mode"]:
+		var broken: Dictionary = game.defs.duplicate(true)
+		broken.levels[0].erase(key)
+		check(Defs.validate(broken) == "Missing field levels[0].%s" % key, "缺少 %s" % key)
+	var twice: Dictionary = game.defs.duplicate(true)
+	twice.levels[1].id = twice.levels[0].id
+	check(Defs.validate(twice).contains("already used"), "id 不可重複")
+	var global_list: Dictionary = game.defs.duplicate(true)
+	global_list.rules["wave_list"] = [{"enemies": {"crawler": 1.0}}]
+	check(Defs.validate(global_list).begins_with("rules.wave_list is not allowed"), "全域 rules 不能有 wave_list：%s" % Defs.validate(global_list))
+
+
+func test_choose_each_level_from_title() -> void:
+	game.level_select()
+	check(game.hud.title_layer.visible and game.hud.level_buttons.size() == 3, "標題畫面列出三關")
+	for i in 3:
+		game.level_select()
+		var info: Dictionary = game.defs.levels[i]
+		check(game.hud.level_buttons[i].text == "%s\n%s" % [info.name, info.description], "按鈕顯示名稱與描述 %s" % game.hud.level_buttons[i].text)
+		game.hud.level_buttons[i].pressed.emit()
+		check(game.started and game.level_index == i, "選第 %d 關後開始" % (i + 1))
+		check(not game.hud.title_layer.visible, "標題畫面關閉")
+		check(game.world.level == game.defs.levels[i], "世界使用該關資料")
+
+
+func test_restart_and_level_select() -> void:
+	game.start_level(1)
+	game.world.damage_building(game.world.core, 1.0e9)
+	game.hud.update_view()
+	check(game.hud.end_layer.visible, "落敗後顯示結束畫面")
+	game.hud.btn_restart.pressed.emit()
+	check(game.level_index == 1 and game.world.level == game.defs.levels[1], "重玩同一關")
+	check(game.started and game.world.state == "playing" and not game.hud.end_layer.visible, "重新開始")
+	game.world.damage_building(game.world.core, 1.0e9)
+	game.hud.update_view()
+	game.hud.btn_levels.pressed.emit()
+	check(not game.started and game.hud.title_layer.visible and not game.hud.end_layer.visible, "回到選關畫面")
+
+
+# ---------------------------------------------------------------- 水管
+
+func test_pipe_rotation() -> void:
+	_reset_wheel()
+	game.cancel()
+	game.select("pipe")
+	check(game.wheel_action(false) == "rotate", "選擇水管時滾輪是旋轉")
+	game.handle_wheel(false, false, Vector2.ZERO, 9000)
+	check(game.rot == 1, "滾輪往下：順時針 (rot %d)" % game.rot)
+	game._on_key(KEY_R, false)
+	check(game.rot == 2, "R 順時針")
+	game._on_key(KEY_R, true)
+	check(game.rot == 1, "Shift+R 逆時針")
+	game.press_left(Vector2i(4, 4))
+	var pipe = game.world.building_at(Vector2i(4, 4))
+	check(pipe != null and pipe.type == "pipe" and pipe.rot == 1, "放下的水管用選好的方向")
+	var copper: int = game.world.resources.copper
+	game._on_key(KEY_R, false)
+	game.press_left(Vector2i(4, 4))
+	check(game.world.building_at(Vector2i(4, 4)) == pipe and pipe.rot == 2, "原地改方向")
+	check(game.world.resources.copper == copper, "改方向不扣款")
+
+
+func test_pipe_keys_per_level() -> void:
+	game.start_level(0)
+	check(not game.hud.block_grids.has("liquid"), "第 1 關沒有 Liquid 分類")
+	check(not game.hud.tool_buttons.has("pump") and not game.hud.tool_buttons.has("pipe") and not game.hud.tool_buttons.has("tank"), "第 1 關建造列沒有水的建築")
+	game.start_level(1)
+	game.hud.category_buttons["liquid"].pressed.emit()
+	for pair in [[KEY_1, "pump"], [KEY_2, "pipe"], [KEY_3, "tank"]]:
+		game._on_key(pair[0], false)
+		check(game.selected == pair[1], "Liquid 分類按 %d 選 %s (%s)" % [pair[0] - KEY_0, pair[1], game.selected])
+	game.cancel()
+	game._on_key(KEY_4, false)
+	check(game.selected == "", "Liquid 分類只有 3 個建築")
+	check(game.hud.help_label.text.contains("1–9: select from the open category"), "說明提到數字鍵")
+
+
+## 水管和輸送帶一樣可以拖曳連續放置，並自動轉向。
+func test_pipe_drag() -> void:
+	var w = game.world
+	game.select("pipe")
+	game.press_left(Vector2i(3, 3))
+	game.pointer_moved(Vector2i(5, 3), L)
+	game.pointer_moved(Vector2i(5, 5), L)
+	var rots := []
+	for c in [Vector2i(3, 3), Vector2i(4, 3), Vector2i(5, 3), Vector2i(5, 4), Vector2i(5, 5)]:
+		var b = w.building_at(c)
+		rots.append(b.rot if b != null and b.type == "pipe" else -1)
+	check(rots == [0, 0, 1, 1, 1], "水管逐格放置並轉向 %s" % [rots])
+	check(w.resources.copper == 1000 - 5 * 2, "每段水管 2 銅 (%d)" % w.resources.copper)
+	game.pointer_moved(Vector2i(5, 3), 0)
+	game.cancel()
+	# 拖進儲水槽：最後一段轉向它，然後結束
+	w.place("tank", Vector2i(9, 3))
+	game.select("pipe")
+	game.press_left(Vector2i(6, 3))
+	game.pointer_moved(Vector2i(6, 4), L)
+	game.pointer_moved(Vector2i(8, 4), L)
+	game.pointer_moved(Vector2i(8, 3), L)
+	game.pointer_moved(Vector2i(9, 3), L)
+	check(w.building_at(Vector2i(8, 3)).rot == 0 and not game.placing, "拖進儲水槽時接上並結束")
+	# 拖到輸送帶：水管不會接上、也不會鋪過去
+	game.cancel()
+	w.place("conveyor", Vector2i(12, 8), 0)
+	game.select("pipe")
+	game.press_left(Vector2i(10, 8))
+	game.pointer_moved(Vector2i(12, 8), L)
+	check(w.building_at(Vector2i(12, 8)).type == "conveyor" and not game.placing and w.building_at(Vector2i(11, 8)).rot == 0, "水管不會接到輸送帶")
+	# 在水管上再拖：改方向、不扣款
+	game.cancel()
+	var copper: int = w.resources.copper
+	game.select("pipe")
+	game.rot = 3
+	game.press_left(Vector2i(3, 3))
+	check(w.building_at(Vector2i(3, 3)).rot == 3 and w.resources.copper == copper, "原地改方向不扣款")
+
+
+## Mindustry 風格的建造選單：分類按鈕、每個分類的建築、數字鍵自動切到該分類。
+func test_build_menu() -> void:
+	var hud = game.hud
+	game.start_level(1)
+	check(hud.block_grids.keys() == ["transport", "mining", "liquid", "crafting", "turret", "defense"], "第 2 關的分類 %s" % [hud.block_grids.keys()])
+	var expected := {"conveyor": "transport", "router": "transport", "drill": "mining", "pump": "liquid", "pipe": "liquid", "tank": "liquid",
+			"smelter": "crafting", "turret": "turret", "cannon": "turret", "wall": "defense"}
+	for type in expected:
+		check(hud.tool_buttons[type].get_parent() == hud.block_grids[expected[type]], "%s 在 %s" % [type, expected[type]])
+	check(hud.tool_buttons["demolish"].get_parent() == hud.category_col, "拆除按鈕在分類欄")
+	check(hud.category_buttons.size() == 6, "6 個分類按鈕")
+	hud.category_buttons["mining"].pressed.emit()
+	hud.update_view()
+	check(hud.open_category == "mining" and hud.block_grids["mining"].visible and not hud.block_grids["transport"].visible, "點分類只顯示該分類")
+	game._on_key(KEY_1, false)
+	check(game.selected == "drill", "Mining 分類按 1 選鑽頭")
+	game.select("cannon")
+	hud.update_view()
+	check(hud.open_category == "turret" and hud.block_grids["turret"].visible, "選了加農砲會打開 Turrets 分類")
+	hud.open_category = "transport"
+	game._on_key(KEY_TAB, false)
+	game._on_key(KEY_TAB, false)
+	hud.update_view()
+	check(hud.open_category == "liquid" and hud.block_grids["liquid"].visible and not hud.block_grids["turret"].visible, "Tab 兩次從 Transport 到 Liquid（%s）" % hud.open_category)
+	game._on_key(KEY_2, false)
+	check(game.selected == "pipe", "Liquid 分類按 2 選水管")
+	hud.open_category = "transport"
+	game._on_key(KEY_TAB, true)
+	check(hud.open_category == "defense", "Shift+Tab 從第一個分類繞到最後一個（%s）" % hud.open_category)
+	game._on_key(KEY_TAB, false)
+	check(hud.open_category == "transport", "Tab 從最後一個分類繞回第一個")
+	game.cancel()
+	hud.open_category = "transport"
+	hud.update_view()
+	game._on_key(KEY_1, false)   # 同一幀內：按 1 選輸送帶，再按 Tab
+	game._on_key(KEY_TAB, false)
+	hud.update_view()
+	check(hud.open_category == "mining", "選了建築後馬上按 Tab，分類不會被切回去（%s）" % hud.open_category)
+	game._on_key(KEY_1, false)
+	check(game.selected == "drill", "接著按 1 選到鑽頭（%s）" % game.selected)
+	check(hud.tool_buttons["pump"].text.begins_with("[1]") and hud.tool_buttons["pipe"].text.begins_with("[2]") and hud.tool_buttons["wall"].text.begins_with("[1]"), "每個分類的編號都從 1 開始")
+	game.start_level(0)
+	check(not hud.tool_buttons.has("pump") and not hud.tool_buttons.has("tank") and hud.block_grids["mining"].get_child_count() == 1, "第 1 關採礦分類只有鑽頭")
+	check(hud.block_grids.keys() == ["transport", "mining", "crafting", "turret", "defense"], "第 1 關分類 %s" % [hud.block_grids.keys()])
+	check(hud.tool_buttons["conveyor"].text.begins_with("[1]") and hud.tool_buttons["router"].text.begins_with("[2]"), "第 1 關 Transport 編號 1、2")
+	hud.open_category = "crafting"
+	game._on_key(KEY_TAB, false)
+	game._on_key(KEY_1, false)
+	check(game.selected == "turret", "第 1 關只用鍵盤也能選機槍塔（Tab、1）")
+	game._on_key(KEY_TAB, false)
+	game._on_key(KEY_1, false)
+	check(game.selected == "wall", "第 1 關只用鍵盤也能選牆（Tab、1）")
+
+
+## 有水的關卡：沒供水的鑽頭、砲塔也要顯示 Water 0.0/5；第 1 關沒有水，不顯示。
+func test_hover_shows_empty_water_tank() -> void:
+	var w = game.world
+	var cap := int(game.defs.buildings.turret.water_tank)
+	w.place("turret", Vector2i(4, 4))
+	game.hover = Vector2i(4, 4)
+	w.level = game.defs.levels[1]
+	var text: String = game.hover_text()
+	check(text.contains("Water 0.0/%d" % cap) and not text.contains("Boosted"), "第 2 關沒水的砲塔顯示 Water 0.0/%d：%s" % [cap, text])
+	w.building_at(Vector2i(4, 4)).water = 2.5
+	text = game.hover_text()
+	check(text.contains("Water 2.5/%d" % cap), "有水時顯示水量：%s" % text)
+	w.building_at(Vector2i(4, 4)).water = 0.0
+	w.level = game.defs.levels[0]
+	text = game.hover_text()
+	check(not text.contains("Water"), "第 1 關不顯示水：%s" % text)
+	game.hover = Vector2i(-1, -1)

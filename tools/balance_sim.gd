@@ -61,7 +61,7 @@ func _initialize() -> void:
 	var a := {}
 	if not only_current:
 		var old := Defs.load_defs(BASELINE_PATH)
-		err = Defs.validate(old)
+		err = Defs.validate(old, false)   # the baseline is the old v0.4.1 format: no levels or categories
 		if err == "":
 			err = _sim_preconditions(old)
 		if err != "":

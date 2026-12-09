@@ -11,8 +11,8 @@ const MAX_STEPS_PER_FRAME := 8   ## 掉幀時最多補幾個模擬步
 const PAN_SPEED := 700.0
 const ZOOM_MIN := 0.45
 const ZOOM_MAX := 2.5
-const DRAG_TYPES := ["conveyor", "wall"]   ## 可以按住拖曳連續放置的建築
-const ROTATABLE_TYPES := ["conveyor"]       ## 有方向的建築：選擇時滾輪改成旋轉
+const DRAG_TYPES := ["conveyor", "pipe", "wall"]   ## 可以按住拖曳連續放置的建築
+const ROTATABLE_TYPES := ["conveyor", "pipe"]       ## 有方向的建築：選擇時滾輪改成旋轉
 const WHEEL_ROTATE_COOLDOWN_MS := 80       ## 裝置沒回報捲動量（factor = 0）時，滾輪旋轉的最短間隔
 const WHEEL_ACCUM_RESET_MS := 500          ## 停止捲動這麼久之後，不足一格的捲動量歸零
 
@@ -21,10 +21,13 @@ const C_GROUND_B := Color("2a2e36")
 const C_ROCK := Color("4a4f59")
 const C_ROCK_EDGE := Color("5c626d")
 const C_GRID := Color(1, 1, 1, 0.035)
+const C_WATER := Color("24577a")
+const C_WATER_LIGHT := Color("6cc6f2")
 
 
 var defs: Dictionary
 var world: World
+var level_index := 0        ## 目前關卡（defs.levels 的索引）
 var font: Font
 var cam: Camera2D
 var hud: Hud
@@ -48,6 +51,73 @@ var last_pos := Vector2.ZERO   ## 拖曳手勢上一個滑鼠位置（單位是�
 var message := ""
 var message_t := 0.0
 var item_colors: Dictionary = {}
+var enemy_colors: Dictionary = {}   ## 敵人類型 -> Color（避免每幀解析色碼）
+var terrain_layer: Node2D
+var wave_layer: Node2D
+var wave_t := 0.0
+var hud_frame := 0
+
+
+## 地形不會變，畫一次就留著（Godot 會保留繪圖指令，不用每幀重畫）。
+class TerrainLayer extends Node2D:
+	var game
+
+	func _draw() -> void:
+		var w = game.world
+		if w == null:
+			return
+		var ts: float = game.TS
+		draw_rect(Rect2(Vector2.ZERO, Vector2(w.w, w.h) * ts), game.C_GROUND_A)
+		for y in w.h:
+			for x in w.w:
+				var c := Vector2i(x, y)
+				var r := Rect2(Vector2(c) * ts, Vector2(ts, ts))
+				var t: int = w.get_terrain(c)
+				if t == w.T_ROCK:
+					draw_rect(r, game.C_ROCK)
+					draw_rect(Rect2(r.position, Vector2(ts, 4)), game.C_ROCK_EDGE)
+				elif t == w.T_WATER:
+					draw_rect(r, game.C_WATER)
+				else:
+					if (x + y) % 2 == 1:
+						draw_rect(r, game.C_GROUND_B)
+					if w.ORE_ITEM.has(t):
+						var col: Color = game.item_colors[w.ORE_ITEM[t]]
+						draw_rect(r, Color(col.lightened(0.3), 0.12))
+						var hsh := absi(x * 73856093 ^ y * 19349663)
+						for k in 3:
+							var ox := float((hsh >> (k * 5)) % 22) + 5.0
+							var oy := float((hsh >> (k * 5 + 3)) % 22) + 5.0
+							draw_circle(r.position + Vector2(ox, oy), 4.2, col.lightened(0.45))
+							draw_circle(r.position + Vector2(ox, oy), 3.5, col)
+		var lines := PackedVector2Array()
+		for x in range(w.w + 1):
+			lines.append(Vector2(x, 0) * ts)
+			lines.append(Vector2(x, w.h) * ts)
+		for y in range(w.h + 1):
+			lines.append(Vector2(0, y) * ts)
+			lines.append(Vector2(w.w, y) * ts)
+		draw_multiline(lines, game.C_GRID, 1.0)
+
+
+## 水面的小波紋：一次畫完，每 0.2 秒更新一次就夠。
+class WaveLayer extends Node2D:
+	var game
+
+	func _draw() -> void:
+		var w = game.world
+		if w == null or not w.terrain.has(w.T_WATER):
+			return
+		var ts: float = game.TS
+		var pts := PackedVector2Array()
+		for y in w.h:
+			for x in w.w:
+				if w.get_terrain(Vector2i(x, y)) == w.T_WATER:
+					var wave_y := 10.0 + float((x * 7 + y * 13) % 12) + sin(w.time * 2.0 + x) * 1.5
+					var p := Vector2(x, y) * ts + Vector2(7, wave_y)
+					pts.append(p)
+					pts.append(p + Vector2(12, 0))
+		draw_multiline(pts, Color(game.C_WATER_LIGHT, 0.35), 1.5)
 
 
 func _ready() -> void:
@@ -58,7 +128,17 @@ func _ready() -> void:
 		return
 	for item in defs.items:
 		item_colors[item] = Color(defs.items[item].color)
+	for type in defs.enemies:
+		enemy_colors[type] = Color(defs.enemies[type].color)
 	font = Defs.make_font()
+	terrain_layer = TerrainLayer.new()
+	terrain_layer.game = self
+	terrain_layer.show_behind_parent = true
+	add_child(terrain_layer)
+	wave_layer = WaveLayer.new()
+	wave_layer.game = self
+	wave_layer.show_behind_parent = true
+	add_child(wave_layer)
 	cam = Camera2D.new()
 	add_child(cam)
 	cam.make_current()
@@ -125,7 +205,7 @@ func _show_fatal(text: String) -> void:
 
 
 func new_game() -> void:
-	world = World.new(defs)
+	world = World.new(defs, World.DEFAULT_W, World.DEFAULT_H, World.DEFAULT_SEED, true, defs.levels[level_index])
 	selected = ""
 	rot = 0
 	accum = 0.0
@@ -134,6 +214,9 @@ func new_game() -> void:
 	placing = false
 	removing = false
 	cam.zoom = Vector2.ONE
+	if terrain_layer != null:   # 新地圖：地形重畫一次
+		terrain_layer.queue_redraw()
+		wave_layer.queue_redraw()
 	if world.core != null:
 		cam.position = world.core.center() * TS - Vector2(260, 0)
 
@@ -143,9 +226,34 @@ func start_game() -> void:
 	paused = false
 
 
+## 重玩目前這一關。
 func restart() -> void:
 	new_game()
 	started = true
+
+
+## 從標題畫面選關：建立該關的地圖、換上該關的建造列並開始。
+func start_level(i: int) -> void:
+	level_index = i
+	new_game()
+	if world.error != "":
+		hud.visible = false
+		_show_fatal(map_error_text(world.error))
+		return
+	message_t = 0.0
+	hud.refresh_level()
+	start_game()
+	hud.update_view()
+
+
+## 回到選關畫面。
+func level_select() -> void:
+	started = false
+	panning = false
+	end_gesture()
+	new_game()
+	message_t = 0.0
+	hud.update_view()
 
 
 # ---------------------------------------------------------------- 迴圈
@@ -165,8 +273,14 @@ func _process(delta: float) -> void:
 				# 電腦跟不上時放棄多出的完整步（遊戲變慢而不是卡死），但保留不足一步的餘數
 				accum = fmod(accum, World.TICK)
 	message_t = maxf(message_t - delta, 0.0)
+	wave_t += delta
+	if wave_t >= 0.2:   # 水波紋每 0.2 秒更新一次
+		wave_t = 0.0
+		wave_layer.queue_redraw()
 	queue_redraw()
-	hud.update_view()
+	hud_frame += 1
+	if hud_frame % 3 == 0:   # 介面文字不用每幀更新；有輸入時會立刻更新
+		hud.update_view()
 
 
 func _pan_with_keys(delta: float) -> void:
@@ -224,8 +338,8 @@ func flash(text: String) -> void:
 
 func try_place(c: Vector2i) -> bool:
 	var existing := world.building_at(c)
-	if selected == "conveyor" and existing != null and existing.type == "conveyor":
-		return world.place("conveyor", c, rot)
+	if ROTATABLE_TYPES.has(selected) and existing != null and existing.type == selected:
+		return world.place(selected, c, rot)
 	var reason := world.can_place(selected, c)
 	if reason != "":
 		flash(reason)
@@ -264,8 +378,8 @@ static func line_cells(a: Vector2i, b: Vector2i) -> Array[Vector2i]:
 	return line_cells_f(Vector2(a) + Vector2(0.5, 0.5), Vector2(b) + Vector2(0.5, 0.5))
 
 
-## 拖曳放置（只限輸送帶與牆）：沿游標經過的格子逐格放置，輸送帶會轉向拖曳方向。
-## 碰到能收貨的建築（核心、熔爐、砲塔…）時，輸送帶接上它並結束；
+## 拖曳放置（輸送帶、水管與牆）：沿游標經過的格子逐格放置，輸送帶和水管會轉向拖曳方向。
+## 碰到能收貨（輸送帶）或收水（水管）的建築，例如核心、熔爐、砲塔、儲水槽時，接上它並結束；
 ## 碰到牆、鑽頭、岩石或資源不足就保留原方向，停在最後成功的那一格。
 func _drag_to(pos: Vector2) -> void:
 	var from := last_pos
@@ -276,27 +390,33 @@ func _drag_to(pos: Vector2) -> void:
 		var step: Vector2i = nxt - last_cell
 		var step_rot := World.DIRS.find(step)
 		var existing := world.building_at(nxt)
-		if selected == "conveyor" and existing != null and existing.type != "conveyor":
-			if World.ACCEPTORS.has(existing.type):
-				_rotate_conveyor(last_cell, step_rot)
+		var directional := ROTATABLE_TYPES.has(selected)
+		if directional and existing != null and existing.type != selected:
+			if _accepts_from_line(existing):
+				_rotate_placed(last_cell, step_rot)
 			end_gesture()
 			return
 		var old_rot := rot
-		if selected == "conveyor":
+		if directional:
 			rot = step_rot
 		if not try_place(nxt):
 			rot = old_rot
 			end_gesture()
 			return
-		if selected == "conveyor":
-			_rotate_conveyor(last_cell, step_rot)
+		if directional:
+			_rotate_placed(last_cell, step_rot)
 		last_cell = nxt
 
 
-func _rotate_conveyor(c: Vector2i, r: int) -> void:
+## 拖曳中的輸送帶（水管）能不能接上 b：輸送帶接收貨的建築，水管接收水的建築。
+func _accepts_from_line(b: World.Building) -> bool:
+	return world.accepts_water(b) if selected == "pipe" else World.ACCEPTORS.has(b.type)
+
+
+func _rotate_placed(c: Vector2i, r: int) -> void:
 	var b := world.building_at(c)
-	if b != null and b.type == "conveyor":
-		world.place("conveyor", c, r)
+	if b != null and b.type == selected:
+		world.place(selected, c, r)
 
 
 ## 拖曳拆除：逐格拆除上一格到目前格之間的建築，不會漏格。
@@ -363,7 +483,7 @@ func _notification(what: int) -> void:
 		end_gesture()
 
 
-## 滾輪要做什麼：選擇有方向的建築（輸送帶）時旋轉，否則縮放；按住 Ctrl 一律縮放。
+## 滾輪要做什麼：選擇有方向的建築（輸送帶、水管）時旋轉，否則縮放；按住 Ctrl 一律縮放。
 func wheel_action(ctrl: bool) -> String:
 	return "rotate" if ROTATABLE_TYPES.has(selected) and not ctrl else "zoom"
 
@@ -404,13 +524,15 @@ func _zoom_at(factor: float, screen_pos: Vector2) -> void:
 	var half := get_viewport_rect().size * 0.5
 	var off := screen_pos - half
 	var world_pt := cam.position + off / cam.zoom
-	var z := clampf(cam.zoom.x * factor, ZOOM_MIN, ZOOM_MAX)
+	var zoom_min := ZOOM_MIN * minf(1.0, float(World.DEFAULT_W) / world.w)   # 大地圖可以拉得更遠
+	var z := clampf(cam.zoom.x * factor, zoom_min, ZOOM_MAX)
 	cam.zoom = Vector2(z, z)
 	cam.position = world_pt - off / cam.zoom
 	_clamp_camera()
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	hud_frame = 2   # 下一幀就更新介面
 	if not started:
 		return
 	if event is InputEventMouseButton:
@@ -444,14 +566,13 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _on_key(k: Key, shift: bool) -> void:
 	if k >= KEY_1 and k <= KEY_9:
-		var n := int(k - KEY_0)
-		for type in Defs.buildable_types(defs):
-			if int(defs.buildings[type].key) == n:
-				select(type)
+		hud.select_by_number(int(k - KEY_0))   # 目前打開的分類裡的第 N 個建築
 		return
 	match k:
 		KEY_R:
 			rotate_selection(-1 if shift else 1)
+		KEY_TAB:
+			hud.cycle_category(-1 if shift else 1)
 		KEY_Q, KEY_ESCAPE:
 			cancel()
 		KEY_X:
@@ -494,6 +615,18 @@ func hover_text() -> String:
 				s += "  Mining %s" % (defs.items[item].name if item != "" else "nothing")
 			"conveyor":
 				s += "  Items %d" % b.items.size()
+			"pump":
+				s += "  Output %d water/s" % int(d.rate)
+			"pipe":
+				s += "  Water %.1f/%d" % [b.water, int(d.capacity)]
+			"tank":
+				s += "  Water %d/%d" % [int(b.water), int(d.capacity)]
+		if d.has("water_use"):
+			# 有幫浦的關卡一律顯示（沒水時 0.0 最需要看到）；沒有水的關卡不顯示
+			if b.water > 0.0 or b.boost > 0.0 or Defs.buildable_types(defs, world.level).has("pump"):
+				s += "  Water %.1f/%d" % [b.water, int(d.water_tank)]
+			if b.boost > 0.0:
+				s += "  Boosted (water)"
 		return s + "  — " + d.desc
 	var t := world.get_terrain(hover)
 	if t == World.T_ROCK:
@@ -502,6 +635,8 @@ func hover_text() -> String:
 		return "Copper ore: place a drill to mine it"
 	if t == World.T_COAL:
 		return "Coal ore: place a drill to mine it"
+	if t == World.T_WATER:
+		return "Water: only a pump can be built here, and enemies cannot cross"
 	return ""
 
 
@@ -511,20 +646,24 @@ func _draw() -> void:
 	if world == null:
 		return
 	var view := _visible_cells()
-	_draw_terrain(view)
 	if show_flow:
 		_draw_flow(view)
+	var px := Rect2(Vector2(view.position) * TS, Vector2(view.size) * TS).grow(TS)   # 畫面範圍（像素）
 	for s in world.spawns:
 		var pulse := 0.5 + 0.5 * sin(world.time * 4.0)
 		var sc := (Vector2(s) + Vector2(0.5, 0.5)) * TS
+		if not px.has_point(sc):
+			continue
 		draw_circle(sc, TS * (0.9 + pulse * 0.15), Color(1, 0.25, 0.25, 0.12))
 		draw_arc(sc, TS * 0.9, 0, TAU, 32, Color(1, 0.3, 0.3, 0.7), 2.0)
 	for b in world.buildings.values():
-		_draw_building(b)
+		if px.intersects(Rect2(Vector2(b.pos) * TS, Vector2(b.size, b.size) * TS)):
+			_draw_building(b)
 	for e in world.enemies:
-		_draw_enemy(e)
-	_draw_projectile()
-	_draw_effects()
+		if px.has_point(e.pos * TS):
+			_draw_enemy(e)
+	_draw_projectile(px)
+	_draw_effects(px)
 	_draw_ghost()
 	draw_rect(Rect2(Vector2.ZERO, Vector2(world.w, world.h) * TS), Color(1, 1, 1, 0.25), false, 2.0)
 
@@ -538,29 +677,6 @@ func _visible_cells() -> Rect2i:
 	var x1 := clampi(ceili(br.x) + 1, 0, world.w)
 	var y1 := clampi(ceili(br.y) + 1, 0, world.h)
 	return Rect2i(x0, y0, x1 - x0, y1 - y0)
-
-
-func _draw_terrain(view: Rect2i) -> void:
-	for y in range(view.position.y, view.end.y):
-		for x in range(view.position.x, view.end.x):
-			var c := Vector2i(x, y)
-			var r := Rect2(Vector2(c) * TS, Vector2(TS, TS))
-			var t := world.get_terrain(c)
-			if t == World.T_ROCK:
-				draw_rect(r, C_ROCK)
-				draw_rect(Rect2(r.position, Vector2(TS, 4)), C_ROCK_EDGE)
-				continue
-			draw_rect(r, C_GROUND_A if (x + y) % 2 == 0 else C_GROUND_B)
-			if World.ORE_ITEM.has(t):
-				var col: Color = item_colors[World.ORE_ITEM[t]]
-				draw_rect(r, Color(col.lightened(0.3), 0.12))
-				var hsh := absi(x * 73856093 ^ y * 19349663)
-				for k in 3:
-					var ox := float((hsh >> (k * 5)) % 22) + 5.0
-					var oy := float((hsh >> (k * 5 + 3)) % 22) + 5.0
-					draw_circle(r.position + Vector2(ox, oy), 3.5, col)
-					draw_arc(r.position + Vector2(ox, oy), 3.5, 0, TAU, 10, col.lightened(0.45), 1.0)
-			draw_rect(r, C_GRID, false, 1.0)
 
 
 func _draw_flow(view: Rect2i) -> void:
@@ -627,8 +743,8 @@ func _draw_conveyor(b: World.Building, r: Rect2, c: Vector2) -> void:
 
 ## 物品的位置（像素）：依物品自己的入口走直線或弧線；輸送帶轉向過的物品從轉向時的位置平滑接到新出口。
 ## 幾何在 World.item_offset()（單位：格）。
-static func item_point(rot: int, it: Dictionary, c: Vector2) -> Vector2:
-	return c + World.item_offset(rot, it) * TS
+static func item_point(belt_rot: int, it: Dictionary, c: Vector2) -> Vector2:
+	return c + World.item_offset(belt_rot, it) * TS
 
 
 ## 轉角弧線：[圓心（輸入邊與輸出邊交會的格子角落）, 起始角（輸入邊中點）, 掃過角度（±90°）]。
@@ -735,12 +851,58 @@ func _draw_cannon(b: World.Building, r: Rect2, c: Vector2) -> void:
 	_draw_ammo(b, r)
 
 
+func _draw_pump(r: Rect2, c: Vector2) -> void:
+	draw_rect(r.grow(-3), Color("3d4b57"))
+	draw_rect(r.grow(-3), C_WATER_LIGHT, false, 2.0)
+	draw_circle(c, 8.0, C_WATER)
+	for k in 3:
+		var v := Vector2.from_angle(world.time * 5.0 + k * TAU / 3.0) * 8.0
+		draw_line(c, c + v, C_WATER_LIGHT, 2.5)
+
+
+## 儲水槽：方形槽身，裡面的水位依儲水量升降。
+func _draw_tank(b: World.Building, r: Rect2) -> void:
+	draw_rect(r.grow(-2), Color("3d4b57"))
+	draw_rect(r.grow(-2), C_WATER_LIGHT, false, 2.0)
+	var inner := r.grow(-6)
+	var frac := clampf(b.water / float(defs.buildings.tank.capacity), 0.0, 1.0)
+	draw_rect(inner, Color("1d2733"))
+	if frac > 0.0:
+		draw_rect(Rect2(inner.position + Vector2(0, inner.size.y * (1.0 - frac)), Vector2(inner.size.x, inner.size.y * frac)), C_WATER_LIGHT)
+
+
+## 水管：往出口的管身，加上有水管或幫浦接進來的支管；有水時管芯是藍色。
+func _draw_pipe(b: World.Building, c: Vector2) -> void:
+	var forward: Vector2i = World.DIRS[b.rot]
+	var ends: Array[Vector2i] = [forward]
+	for dir in World.DIRS:
+		var nb := world.building_at(b.pos + dir)
+		if dir != forward and nb != null and (nb.type == "pump" or nb.type == "tank" or (nb.type == "pipe" and nb.pos + World.DIRS[nb.rot] == b.pos)):
+			ends.append(dir)
+	if ends.size() == 1:
+		ends.append(-forward)
+	var core_col := C_WATER_LIGHT if b.water > 0.0 else Color("2a2e36")
+	for dir in ends:
+		draw_line(c, c + Vector2(dir) * TS * 0.5, Color("78828f"), 14.0)
+	draw_circle(c, 7.0, Color("78828f"))
+	for dir in ends:
+		draw_line(c, c + Vector2(dir) * TS * 0.5, core_col, 7.0)
+	draw_circle(c, 3.5, core_col)
+	_draw_arrow(c + Vector2(forward) * 5.0, Vector2(forward), 7.0, Color.WHITE, 2.0)
+
+
 func _draw_building(b: World.Building) -> void:
 	var r := Rect2(Vector2(b.pos) * TS, Vector2(b.size, b.size) * TS)
 	var c := r.get_center()
 	match b.type:
 		"conveyor":
 			_draw_conveyor(b, r, c)
+		"pump":
+			_draw_pump(r, c)
+		"pipe":
+			_draw_pipe(b, c)
+		"tank":
+			_draw_tank(b, r)
 		"drill":
 			draw_rect(r.grow(-2), Color("7a5a33"))
 			draw_rect(r.grow(-2), Color("a57b45"), false, 2.0)
@@ -777,6 +939,11 @@ func _draw_building(b: World.Building) -> void:
 			var pulse := 0.6 + 0.4 * sin(world.time * 2.0)
 			var s := TS * 0.9
 			draw_colored_polygon(PackedVector2Array([c + Vector2(0, -s), c + Vector2(s, 0), c + Vector2(0, s), c + Vector2(-s, 0)]), Color(0.45, 0.8, 1.0, pulse))
+	if b.boost > 0.0:
+		# 加速中的水滴標記（供水不足、水剛好被用完時也會顯示）
+		var drop := r.position + Vector2(7, 8)
+		draw_colored_polygon(PackedVector2Array([drop + Vector2(0, -6), drop + Vector2(3.5, 0), drop + Vector2(-3.5, 0)]), C_WATER_LIGHT)
+		draw_circle(drop + Vector2(0, 1), 3.8, C_WATER_LIGHT)
 	if b.hp < b.max_hp:
 		var w := r.size.x - 4
 		draw_rect(Rect2(r.position + Vector2(2, -5), Vector2(w, 3)), Color(0, 0, 0, 0.6))
@@ -786,7 +953,7 @@ func _draw_building(b: World.Building) -> void:
 func _draw_enemy(e: World.Enemy) -> void:
 	var p := e.pos * TS
 	var rad := e.radius * TS
-	var col := Color(defs.enemies[e.type].color)
+	var col: Color = enemy_colors[e.type]
 	draw_circle(p, rad, col)
 	draw_arc(p, rad, 0, TAU, 20, col.darkened(0.5), 2.0)
 	draw_circle(p + Vector2(rad * 0.35, -rad * 0.2), rad * 0.18, Color(1, 1, 0.8))
@@ -795,8 +962,10 @@ func _draw_enemy(e: World.Enemy) -> void:
 		draw_rect(Rect2(p + Vector2(-rad, -rad - 6), Vector2(rad * 2 * e.hp / e.max_hp, 3)), Color("ff6b6b"))
 
 
-func _draw_effects() -> void:
+func _draw_effects(px: Rect2) -> void:
 	for fx in world.effects:
+		if not px.has_point(fx.a * TS) and not (fx.type == "shot" and px.has_point(fx.b * TS)):
+			continue
 		var a: float = clampf(fx.t / fx.max, 0.0, 1.0)
 		match fx.type:
 			"shot":
@@ -822,23 +991,25 @@ func _draw_ghost() -> void:
 	var r := Rect2(Vector2(hover) * TS, Vector2(TS, TS))
 	var c := r.get_center()
 	if selected == "demolish":
-		var col := Color(1, 0.3, 0.3, 0.8)
+		var cross := Color(1, 0.3, 0.3, 0.8)
 		draw_rect(r, Color(1, 0.2, 0.2, 0.2))
-		draw_line(r.position + Vector2(6, 6), r.end - Vector2(6, 6), col, 3.0)
-		draw_line(Vector2(r.end.x - 6, r.position.y + 6), Vector2(r.position.x + 6, r.end.y - 6), col, 3.0)
+		draw_line(r.position + Vector2(6, 6), r.end - Vector2(6, 6), cross, 3.0)
+		draw_line(Vector2(r.end.x - 6, r.position.y + 6), Vector2(r.position.x + 6, r.end.y - 6), cross, 3.0)
 		return
 	var existing := world.building_at(hover)
-	var ok := world.can_place(selected, hover) == "" or (selected == "conveyor" and existing != null and existing.type == "conveyor")
+	var ok := world.can_place(selected, hover) == "" or (ROTATABLE_TYPES.has(selected) and existing != null and existing.type == selected)
 	var col := Color(0.3, 1, 0.5, 0.35) if ok else Color(1, 0.3, 0.3, 0.35)
 	draw_rect(r, col)
 	draw_rect(r, Color(col, 0.9), false, 2.0)
-	if selected == "conveyor":
+	if ROTATABLE_TYPES.has(selected):
 		_draw_arrow(c, Vector2(World.DIRS[rot]), 12.0, Color(1, 1, 1, 0.9), 3.0)
 	var d: Dictionary = defs.buildings[selected]
 	if d.has("range"):
 		draw_arc(c, float(d.range) * TS, 0, TAU, 64, Color(1, 1, 1, 0.35), 1.5)
-func _draw_projectile()->void:
+func _draw_projectile(px: Rect2) -> void:
 	for p in world.projectiles:
+		if not px.has_point(p.pos * TS):
+			continue
 		var head :Vector2= p.pos * TS
 		var target = world.buildings.get(p.tid)
 		var dir :=Vector2.RIGHT
