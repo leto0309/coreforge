@@ -529,9 +529,9 @@ func test_water_is_conserved_in_any_build_order() -> void:
 	check(fwd.building_at(Vector2i(5, 5)).water < 100.0, "來源儲水槽的水減少")
 
 
-## 牆列 wall_xs（整列，只在 gap_y 留缺口）。敵人從 (4, 10) 沿路線走向 (12, 10)，用 World.step() 推進。
-## 回傳 {arrived: 是否走完路線, max_y: 走到的最大 y, broken: 被打掉的牆的 x}。
-func _wall_run(wall_xs: Array, gap_y: int, build_reverse: bool = false) -> Dictionary:
+## 牆列 wall_xs（整列，只在 gap_y 留缺口）。敵人從 (start_x, 10) 沿路線走向 (12, 10)，用 World.step() 推進。
+## 回傳 {arrived: 在抵達範圍內走完路線, max_y: 走到的最大 y, broken: 被打掉的牆的 x}。
+func _wall_run(wall_xs: Array, gap_y: int, build_reverse: bool = false, start_x: int = 4) -> Dictionary:
 	var w := World.new(defs, 40, 40, 1, false)
 	w.place_core(Vector2i(35, 10))
 	w.wave_timer = 1.0e6
@@ -548,21 +548,25 @@ func _wall_run(wall_xs: Array, gap_y: int, build_reverse: bool = false) -> Dicti
 	w.recompute_flow()
 	var waypoint := Vector2i(12, 10)
 	w.route_fields[waypoint] = w._bfs_field(waypoint)
-	var e := w.spawn_enemy("crawler", Vector2(4.5, 10.5))
+	var e := w.spawn_enemy("crawler", Vector2(start_x + 0.5, 10.5))
 	var route: Array[Vector2i] = [waypoint]
 	e.route = route
 	var max_y := 0.0
+	var arrived := false
 	for i in 3600:
 		if e.route.is_empty() or e.hp <= 0.0:
 			break
+		var cell := Vector2i(floori(e.pos.x), floori(e.pos.y))   # 路線在這一步被清掉時，敵人所在的格子
 		w.step()
 		max_y = maxf(max_y, e.pos.y)
+		if e.route.is_empty():
+			arrived = Vector2(cell).distance_to(Vector2(waypoint)) <= World.WAYPOINT_RADIUS
 	var broken: Array = []
 	for c in cells:
 		if w.building_at(c) == null and not broken.has(c.x):
 			broken.append(c.x)
 	broken.sort()
-	return {"arrived": e.route.is_empty(), "max_y": max_y, "broken": broken}
+	return {"arrived": arrived, "max_y": max_y, "broken": broken}
 
 
 ## 第 2 關的路線和第 1 關同一套規則：繞路 <= 破牆成本 + DETOUR_SLACK 就繞。
@@ -578,3 +582,14 @@ func test_route_two_wall_layers() -> void:
 	check(far.arrived and far.max_y < 13.0 and far.broken == [7, 8], "兩層牆、缺口太遠：打穿兩層到達路線點 %s" % [far])
 	var inside := _wall_run([7, 11], 25)
 	check(inside.arrived and inside.max_y < 13.0 and inside.broken == [7], "第二層在抵達範圍內：只打第一層 %s" % [inside])
+	# 牆在抵達格 (10, 10) 上，敵人在旁邊 (9, 10)：打穿它的成本是 14，繞缺口要 29 > 14 + 14，所以打牆
+	var w := World.new(defs, 40, 40, 1, false)
+	w.place_core(Vector2i(35, 10))
+	w.resources.copper = 100000
+	for y in 40:
+		if y != 24:
+			check(w.place("wall", Vector2i(10, y)), "放牆 (10, %d)" % y)
+	var cost := w._route_cost_field(Vector2i(12, 10))
+	check(cost[w.idx(Vector2i(9, 10))] == World.BUILDING_PATH_COST, "旁邊的空格打穿抵達格的牆，成本 = %d (%.1f)" % [int(World.BUILDING_PATH_COST), cost[w.idx(Vector2i(9, 10))]])
+	var edge := _wall_run([10], 24, false, 9)
+	check(edge.arrived and edge.max_y < 13.0 and edge.broken == [10], "牆在抵達格上：打牆，不繞缺口 %s" % [edge])

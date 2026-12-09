@@ -978,7 +978,8 @@ func _arrival_cells(waypoint: Vector2i) -> Array[Vector2i]:
 
 
 ## 路線點的成本場：和 flow 一樣，建築每格成本 BUILDING_PATH_COST（可打穿）。
-## 終點是整個抵達範圍；抵達格上有建築時，要先打掉它（起始成本 BUILDING_PATH_COST）。
+## 終點是整個抵達範圍。擴散時每格的成本算在「出發格」上（field[n] = field[c] + 成本(n)），
+## 所以抵達格的初值是「走進它的成本 − 1」：空地 0；有建築 BUILDING_PATH_COST − 1，旁邊的空格就是打穿它的 BUILDING_PATH_COST。
 func _route_cost_field(waypoint: Vector2i) -> PackedFloat32Array:
 	if not route_cost.has(waypoint):
 		var field := PackedFloat32Array()
@@ -988,7 +989,7 @@ func _route_cost_field(waypoint: Vector2i) -> PackedFloat32Array:
 		var starts: Array[float] = []
 		for c in _arrival_cells(waypoint):
 			sources.append(idx(c))
-			starts.append(0.0 if _cell_cost(c) <= 1.0 else BUILDING_PATH_COST)   # 和其他格一樣，建築格的成本含打穿它
+			starts.append(_cell_cost(c) - 1.0)
 		_dijkstra_from(field, sources, starts, true)
 		route_cost[waypoint] = field
 	return route_cost[waypoint]
