@@ -963,7 +963,14 @@ func test_default_ore_away_from_core() -> void:
 		centers.append(wd.ore_cell(f))
 	for c in centers:
 		check(wd.get_terrain(c) == World.T_COPPER or wd.get_terrain(c) == World.T_COAL, "礦區中心 %s 是礦" % c)
-		check(wd.flow_at(c) < World.INF, "礦區 %s 連得到核心" % c)
+		var reach := wd._bfs_field(c, true)   # 建築當障礙：不必拆任何建築
+		var touches_core := false
+		for y in range(wd.core.pos.y - 1, wd.core.pos.y + wd.core.size + 1):
+			for x in range(wd.core.pos.x - 1, wd.core.pos.x + wd.core.size + 1):
+				var n := Vector2i(x, y)
+				if wd.in_bounds(n) and wd.building_at(n) == null and reach[wd.idx(n)] < World.INF:
+					touches_core = true
+		check(touches_core, "礦區 %s 不用拆牆就連得到核心" % c)
 	for i in centers.size():
 		for j in range(i + 1, centers.size()):
 			check(Vector2(centers[i]).distance_to(Vector2(centers[j])) >= 6.0, "礦區中心 %s 和 %s 分散（至少 6 格）" % [centers[i], centers[j]])
@@ -1119,7 +1126,8 @@ func test_float_costs_keep_paths() -> void:
 	check(wd.flow_at(Vector2i(13, 6)) < World.INF and wd.flow_at(Vector2i(2, 6)) < World.INF, "輸送帶後方的格子走得到 (%.4f)" % wd.flow_at(Vector2i(13, 6)))
 	var e := wd.spawn_enemy("crawler", Vector2(2.5, 6.5))
 	run(wd, 12.0)
-	check(e.pos.x > 12.0 or wd.building_at(Vector2i(14, 6)) == null, "敵人沿通道走到輸送帶前打掉它 (x = %.1f)" % e.pos.x)
+	check(wd.building_at(Vector2i(14, 6)) == null, "敵人走到輸送帶前打掉它")
+	check(e.pos.x > 14.0, "打掉之後穿過去 (x = %.1f)" % e.pos.x)
 
 
 ## 射程很短的敵人（自訂 0.6）：擋路的是 3×3 核心時，會走到核心邊上，打得到核心。
@@ -1131,6 +1139,21 @@ func test_short_range_enemy_reaches_core() -> void:
 	run(wd, 4.0)
 	check(wd.core.hp < wd.core.max_hp, "核心受到傷害 (%.0f/%.0f)" % [wd.core.hp, wd.core.max_hp])
 	check(wd.building_at(Vector2i(floori(e.pos.x), floori(e.pos.y))) == null, "敵人沒有走進核心格 (%.2f, %.2f)" % [e.pos.x, e.pos.y])
+	# 從角落方向接近（3×3 核心的角落離中心比射程 + 1.5 遠）：沿著邊往中間收，打得到、不來回走
+	var wd2 := blank_world()
+	var e2 := wd2.spawn_enemy("crawler", Vector2(14.5, 4.5))
+	e2.attack_range = 0.6
+	e2.offset = Vector2.ZERO
+	run(wd2, 3.0)
+	var hp_mid := wd2.core.hp
+	var spot := e2.pos
+	var drift := 0.0
+	for i in 60:
+		wd2.step()
+		drift = maxf(drift, e2.pos.distance_to(spot))
+	check(hp_mid < wd2.core.max_hp and wd2.core.hp < hp_mid, "從角落接近也持續打到核心 (%.0f → %.0f)" % [hp_mid, wd2.core.hp])
+	check(drift < 0.01, "開火時位置穩定，不來回走 (%.3f)" % drift)
+	check(wd2.building_at(Vector2i(floori(e2.pos.x), floori(e2.pos.y))) == null, "沒有走進核心格 (%.2f, %.2f)" % [e2.pos.x, e2.pos.y])
 
 
 ## 完全封死的混合防線：整排牆中間有一格輸送帶。敵人正對著牆出發，選便宜的輸送帶當突破口，牆一面都沒被打穿。

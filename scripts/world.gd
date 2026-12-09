@@ -1174,15 +1174,13 @@ func _walk_field(e: Enemy, cell: Vector2i, field: PackedFloat64Array, dt: float)
 		return false
 	var blocker := building_at(next)
 	if blocker != null:
-		var rect := Rect2(Vector2(blocker.pos), Vector2.ONE * float(blocker.size))
-		if e.pos.distance_to(blocker.center()) > e.attack_range + float(blocker.size) * 0.5:
-			# 射程太短（例如自訂的近戰敵人）：先走到建築邊上，進入射程再停
-			var edge := e.pos.clamp(rect.position, rect.end)
-			var away := (e.pos - edge).normalized() if e.pos != edge else Vector2.ZERO
-			_move_toward(e, edge + away * 0.05, dt)
-		else:
-			_move_toward(e, Vector2(cell) + Vector2(0.5, 0.5) + e.offset, dt)
-		_enemy_shoot(e, blocker)
+		var reach := e.attack_range + float(blocker.size) * 0.5   # 和 _enemy_shoot 同一個射程判斷
+		var home := Vector2(cell) + Vector2(0.5, 0.5) + e.offset
+		if home.distance_to(blocker.center()) <= reach:
+			_move_toward(e, home, dt)   # 平常：站在自己的格子裡開火
+		elif e.pos.distance_to(blocker.center()) > reach:
+			_move_toward(e, _attack_spot(e, blocker, reach), dt)   # 射程太短：走到打得到的位置
+		_enemy_shoot(e, blocker)   # 射程內但回格子中心會出射程：原地開火，不來回走
 		return true
 	if e.cooldown <= TIME_EPS:   # 冷卻中不會開火，不必搜尋
 		var passing := nearest_building(e.pos, e.attack_range)
@@ -1190,6 +1188,20 @@ func _walk_field(e: Enemy, cell: Vector2i, field: PackedFloat64Array, dt: float)
 			_enemy_shoot(e, passing)
 	_move_toward(e, Vector2(next) + Vector2(0.5, 0.5) + e.offset, dt)
 	return true
+
+
+## 建築外、離建築中心不超過 reach 的位置（射程很短的敵人打擋路建築時站這裡）：
+## 從敵人那一側的邊往中間收，避開大建築的角落（角落離中心比 reach 遠）。
+func _attack_spot(e: Enemy, b: Building, reach: float) -> Vector2:
+	var c := b.center()
+	var half := float(b.size) * 0.5
+	var margin := 0.05   # 留在建築外一點
+	var r := maxf(reach - margin * 2.0, 0.0)
+	var band := sqrt(maxf(r * r - half * half, 0.0))   # 邊上離中線多遠還打得到
+	var d := e.pos - c
+	if absf(d.x) >= absf(d.y):
+		return Vector2(c.x + signf(d.x) * (half + margin), c.y + clampf(d.y, -band, band))
+	return Vector2(c.x + clampf(d.x, -band, band), c.y + signf(d.y) * (half + margin))
 
 
 ## 敵人還有路線點時朝下一個點走，規則和第一關相同（_walk_field）。
