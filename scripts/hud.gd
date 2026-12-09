@@ -252,20 +252,23 @@ func _build_help() -> void:
 ## 精簡的說明（同類的按鍵併成一行），高度要留給右下角的建造選單。
 func _help_text() -> String:
 	var types := Defs.buildable_types(game.defs, game.world.level)
+	var water := types.has("pipe")
 	var lines: Array = [
-		"Controls   (H: hide)",
+		"Controls    G: enemy paths    H / F1: hide this help",
 		"Move: WASD / arrows / middle drag    Zoom: wheel (Ctrl + wheel always)",
-		"Build: Tab picks a category, 1–9 a building    R / wheel: rotate",
-		"Left click: place, drag for lines    Right click: cancel / demolish",
-		"X: demolish   Q: cancel   Space: pause   F: 2x speed",
-		"N: next wave now   G: show enemy paths",
+		"Build: Tab / Shift+Tab picks a category, 1–9 a building",
+		"Rotate: R / Shift+R, or wheel with a %s selected" % ("conveyor or pipe" if water else "conveyor"),
+		"Left click: place; drag for %s" % ("conveyors, pipes and walls" if water else "conveyors and walls"),
+		"Right click: cancel / demolish    X: demolish tool",
+		"Q / Esc: cancel   Space / P: pause   F: 2x speed   N: next wave",
 		"",
 		"Goal: drills → conveyors → core; turrets need ammo by conveyor",
 		"Survive %d waves to win" % game.world.max_wave,
 	]
 	if types.has("pump"):
 		lines.insert(lines.size() - 1, "Water: pumps and pipes speed up drills and turrets")
-	return "\n".join(lines)
+	return "
+".join(lines)
 
 
 ## 換關卡後更新建造列與說明。

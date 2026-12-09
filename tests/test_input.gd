@@ -721,8 +721,13 @@ func test_pipe_keys_per_level() -> void:
 	game.cancel()
 	game._on_key(KEY_4, false)
 	check(game.selected == "", "Liquid 分類只有 3 個建築")
-	check(game.hud.help_label.text.contains("Tab picks a category, 1–9 a building"), "說明提到分類鍵和數字鍵")
-	check(game.hud.help_label.text.contains("Water: pumps and pipes"), "第 2 關的說明提到水")
+	var help2: String = game.hud.help_label.text
+	for key in ["Tab / Shift+Tab", "1–9", "R / Shift+R", "wheel with a conveyor or pipe selected", "drag for conveyors, pipes and walls", "Q / Esc", "Space / P", "H / F1", "Water: pumps and pipes"]:
+		check(help2.contains(key), "第 2 關說明提到「%s」" % key)
+	game.start_level(0)
+	var help1: String = game.hud.help_label.text
+	check(help1.contains("wheel with a conveyor selected") and help1.contains("drag for conveyors and walls"), "第 1 關說明不提水管")
+	check(not help1.contains("Water") and not help1.contains("pipe"), "第 1 關說明沒有水")
 
 
 ## 水管和輸送帶一樣可以拖曳連續放置，並自動轉向。
