@@ -267,7 +267,7 @@ func junction() -> Image:
 	cv.rect(0, 88, 128, 4, M_DARK)
 	for x: float in [8.0, 18.0, 102.0, 112.0]:
 		cv.rect(x, 44, 4, 40, TREAD)
-	cv.rect(40, 0, 56, 128, Color(0, 0, 0, 0.4))   # 天橋的影子（往右下偏）
+	cv.rect(98, 0, 9, 128, Color(0, 0, 0, 0.4))   # 天橋的影子：投在右邊的下層帶子上
 	cv.rect(32, 0, 64, 128, M_MID)
 	cv.rect(38, 0, 52, 128, Color("3f443a"))
 	for y: float in [8.0, 18.0, 102.0, 112.0]:
@@ -380,7 +380,7 @@ func pipe_arm() -> Image:
 	var half := 24.0
 	for i in int(half * 2):
 		var t := (i + 0.5) / (half * 2.0)
-		var col := Color("8a949f").lerp(Color("3c434c"), t) if t > 0.3 else Color("a9b2bc").lerp(Color("8a949f"), t / 0.3)
+		var col := Color("8a949f").lerp(Color("3c434c"), (t - 0.3) / 0.7) if t > 0.3 else Color("a9b2bc").lerp(Color("8a949f"), t / 0.3)
 		cv.rect(64 - half + i, 0, 1, 64, col)
 	cv.rect(64 - half - 6, 0, half * 2 + 12, 10, Color("4c545e"))   # 法蘭
 	cv.rect(64 - half - 6, 0, half * 2 + 12, 3, Color("aab3bd"))
