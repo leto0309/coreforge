@@ -2228,6 +2228,18 @@ func test_power_grids_and_satisfaction() -> void:
 	# 拆掉節點：兩邊的線都清掉
 	var t1_links: Array = t1.links
 	check(gen.links.is_empty() and t1_links.is_empty(), "拆掉節點後，原本連到它的建築沒有線了")
+	# 拆掉（或打爆）節點：只接著它的建築自動改接到範圍內另一個還有空位的節點
+	var w5 := _power_world()
+	w5.place("power_node", Vector2i(4, 5))
+	w5.place("spark_tower", Vector2i(6, 5))
+	w5.place("power_node", Vector2i(7, 5))
+	var t5 = w5.building_at(Vector2i(6, 5))
+	var n5 = w5.building_at(Vector2i(7, 5))
+	check(t5.links.size() == 1 and not n5.links.has(t5.id), "前提：塔只接第一個節點")
+	w5.demolish(Vector2i(4, 5))
+	check(t5.links == [n5.id] and n5.links.has(t5.id), "拆掉第一個節點：塔改接到旁邊的節點 (%s)" % [t5.links])
+	w5.damage_building(n5, n5.hp + 1.0)
+	check(t5.links.is_empty(), "附近沒有節點了：塔就沒有線")
 	# 暫停時拆蓋（不走模擬步）：電網馬上更新
 	var w4 := _power_world()
 	w4.place("generator", Vector2i(2, 3))

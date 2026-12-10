@@ -827,15 +827,21 @@ func _add_building(type: String, pos: Vector2i, size: int, rot: int) -> Building
 
 
 func _remove_building(b: Building) -> void:
+	var orphans: Array = []   # 拆掉節點後一條線都不剩的電力建築：等一下自動改接到範圍內其他節點
 	for id in b.links:   # 拆掉電力建築：對面也把這條線拿掉
 		var other: Building = buildings.get(id)
 		if other != null:
 			other.links.erase(b.id)
+			if other.links.is_empty() and not is_node(other):
+				orphans.append(other)
 	b.links.clear()
 	b.grid = -1
 	if is_power(b):
 		power_dirty = true
 	buildings.erase(b.id)
+	orphans.sort_custom(func(p, q): return p.pos.y < q.pos.y or (p.pos.y == q.pos.y and p.pos.x < q.pos.x))
+	for o in orphans:
+		_auto_link(o)
 	sites.erase(b)   # 工地被拆或被打爆：從施工佇列拿掉
 	_order_dirty = true
 	for y in b.size:
