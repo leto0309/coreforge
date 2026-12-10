@@ -72,7 +72,8 @@ To check a release by hand: unzip the zip from `dist/`, open PowerShell in the u
 | F | Toggle 1x / 2x speed |
 | N | Start the next wave early |
 | G | Show the enemy path field (flow field) |
-| H / F1 | Show or hide the help panel and the build menu (bottom right); number keys and Tab still pick buildings while it is hidden |
+| H / F1 | Show or hide the help panel |
+| I | Show or hide the build menu (bottom right); number keys and Tab still pick buildings while it is hidden |
 
 ## Game mechanics
 

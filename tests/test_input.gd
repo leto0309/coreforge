@@ -56,7 +56,7 @@ func _run_all() -> void:
 		"test_spawn_zone_hover_and_drag",
 		"test_power_hover_text",
 		"test_effect_culling",
-		"test_h_hides_help_and_menu",
+		"test_i_hides_menu",
 		"test_offscreen_markers",
 		"test_wheel_rotation_debounce",
 		"test_r_key_still_rotates",
@@ -1723,25 +1723,50 @@ func test_effect_culling() -> void:
 	check(T > 0.0, "TS")
 
 
-## H / F1：說明面板和建造選單一起隱藏、一起顯示；藏起來時數字鍵照樣選建築，畫面外箭頭可以用右下角。
-func test_h_hides_help_and_menu() -> void:
+## H / F1 只藏說明；I 只藏建造選單。選單藏起來時 Tab、數字鍵照樣選建築，換關卡也保持藏著；
+## 畫面外的箭頭在選單顯示時繞開它，藏起來時可以用右下角。
+func test_i_hides_menu() -> void:
 	game.start_level(1)
+	_relayout(game.hud)
 	var hud = game.hud
 	check(hud.help_panel.visible and hud.menu_panel.visible, "前提：一開始都看得到")
 	game._on_key(KEY_H, false)
-	check(not hud.help_panel.visible and not hud.menu_panel.visible, "按 H：說明和建造選單都藏起來")
-	game._on_key(KEY_1, false)
-	check(game.selected != "", "選單藏起來時，數字鍵照樣選建築（%s）" % game.selected)
-	game.cancel()
-	# 選單藏起來：右下角外面的敵人，箭頭直接貼在畫面角落（不用繞開選單）
+	check(not hud.help_panel.visible and hud.menu_panel.visible, "H：只藏說明")
+	game._on_key(KEY_H, false)
+	check(hud.help_panel.visible, "再按 H：說明回來")
+	# 右下角外面的敵人：選單顯示時箭頭繞開選單
 	var w = game.world
 	var vp: Vector2 = game.get_viewport_rect().size
 	var z: float = game.cam.zoom.x
 	w.spawns.clear()
 	w.enemies.clear()
 	w.spawn_enemy("crawler", game.cam.position / game.TS + vp / (game.TS * z) * 0.5 + Vector2(3, 3))
-	var ms: Array = game.offscreen_markers()
-	check(ms.size() == 1 and ms[0].pos.distance_to(vp - game.MARKER_INSET) < 40.0, "選單藏起來：箭頭在右下角 %s" % [ms])
-	game._on_key(KEY_F1, false)
-	check(hud.help_panel.visible and hud.menu_panel.visible, "按 F1：兩個都回來")
+	var corner: Vector2 = vp - game.MARKER_INSET
+	var shown: Array = game.offscreen_markers()
+	check(shown.size() == 1 and not hud.menu_panel.get_global_rect().has_point(shown[0].pos) and shown[0].pos.distance_to(corner) > 40.0, "選單顯示：箭頭繞開選單 %s" % [shown])
+	game._on_key(KEY_I, false)
+	check(not hud.menu_panel.visible and hud.help_panel.visible, "I：只藏建造選單")
+	var hidden: Array = game.offscreen_markers()
+	check(hidden.size() == 1 and hidden[0].pos.distance_to(corner) < 40.0, "選單藏起來：箭頭在右下角 %s" % [hidden])
+	# 藏起來時 Tab 換分類、數字鍵選建築
+	hud.open_category = "transport"
+	game._on_key(KEY_TAB, false)
+	hud.update_view()
+	check(hud.open_category == "mining", "藏起來時 Tab 照樣換分類（%s）" % hud.open_category)
+	game._on_key(KEY_1, false)
+	check(game.selected == "drill", "藏起來時數字鍵選到這個分類的第 1 個（%s）" % game.selected)
+	game.cancel()
+	game._on_key(KEY_TAB, false)
+	game._on_key(KEY_TAB, false)
+	hud.update_view()
+	check(hud.open_category == "power", "Tab 兩次到 Power（%s）" % hud.open_category)
+	# 藏著換關卡：還是藏著，分類回到這一關有的，鍵盤照樣能選
+	game.start_level(0)
+	check(not hud.menu_panel.visible, "換關卡：選單還是藏著")
+	check(hud.block_grids.has(hud.open_category), "換關卡：分類是這一關有的（%s）" % hud.open_category)
+	game._on_key(KEY_1, false)
+	check(game.selected != "" and Defs.allowed_in_level(game.defs, game.selected, game.world.level), "換關卡後數字鍵選到第 1 關的建築（%s）" % game.selected)
+	game.cancel()
+	game._on_key(KEY_I, false)
+	check(hud.menu_panel.visible, "再按 I：選單回來")
 	game.start_level(0)

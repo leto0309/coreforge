@@ -735,6 +735,8 @@ func _on_key(k: Key, shift: bool) -> void:
 			show_flow = not show_flow
 		KEY_H, KEY_F1:
 			hud.toggle_help()
+		KEY_I:
+			hud.toggle_menu()
 
 
 func toggle_pause() -> void:
