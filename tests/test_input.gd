@@ -1734,6 +1734,11 @@ func test_i_hides_menu() -> void:
 	check(not hud.help_panel.visible and hud.menu_panel.visible, "H：只藏說明")
 	game._on_key(KEY_H, false)
 	check(hud.help_panel.visible, "再按 H：說明回來")
+	game._on_key(KEY_F1, false)
+	check(not hud.help_panel.visible and hud.menu_panel.visible, "F1：也只藏說明")
+	game._on_key(KEY_F1, false)
+	check(hud.help_panel.visible, "再按 F1：說明回來")
+	check(hud.help_label.text.contains("I: show/hide menu"), "說明裡有 I 鍵")
 	# 右下角外面的敵人：選單顯示時箭頭繞開選單
 	var w = game.world
 	var vp: Vector2 = game.get_viewport_rect().size
@@ -1744,10 +1749,13 @@ func test_i_hides_menu() -> void:
 	var corner: Vector2 = vp - game.MARKER_INSET
 	var shown: Array = game.offscreen_markers()
 	check(shown.size() == 1 and not hud.menu_panel.get_global_rect().has_point(shown[0].pos) and shown[0].pos.distance_to(corner) > 40.0, "選單顯示：箭頭繞開選單 %s" % [shown])
+	var menu_rect: Rect2 = hud.menu_panel.get_global_rect()
 	game._on_key(KEY_I, false)
 	check(not hud.menu_panel.visible and hud.help_panel.visible, "I：只藏建造選單")
 	var hidden: Array = game.offscreen_markers()
-	check(hidden.size() == 1 and hidden[0].pos.distance_to(corner) < 40.0, "選單藏起來：箭頭在右下角 %s" % [hidden])
+	# 不依賴視窗比例：藏起來後箭頭落回原本被選單佔住的地方，而且比繞開時更靠近右下角
+	check(hidden.size() == 1 and menu_rect.has_point(hidden[0].pos) and hidden[0].pos.distance_to(corner) < shown[0].pos.distance_to(corner),
+		"選單藏起來：箭頭回到原本選單的位置 %s（選單 %s）" % [hidden, menu_rect])
 	# 藏起來時 Tab 換分類、數字鍵選建築
 	hud.open_category = "transport"
 	game._on_key(KEY_TAB, false)

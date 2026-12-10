@@ -258,7 +258,7 @@ func _help_text() -> String:
 	var lines: Array = [
 		"G: enemy paths    H / F1: hide help    Zoom: wheel (Ctrl + wheel always)",   # 縮放併進第一行：第 2 關多了 Power 分類，選單變高
 		("Drone: WASD / arrows; it builds inside its circle, one at a time    Pan: middle drag" if game.world.has_drone else "Move: WASD / arrows / middle drag"),
-		"Build: Tab / Shift+Tab picks a category, 1–9 a building    I: hide menu",
+		"Build: Tab / Shift+Tab picks a category, 1–9 a building    I: show/hide menu",
 		"Rotate: R / Shift+R, or wheel with a %s selected" % ("conveyor or pipe" if water else "conveyor"),
 		"Left click: place; drag for %s" % ("conveyors, pipes and walls" if water else "conveyors and walls"),
 		"Right click: cancel; with nothing selected, demolish (drag for more)",
