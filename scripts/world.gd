@@ -569,7 +569,7 @@ func in_build_range(c: Vector2i) -> bool:
 
 ## 依方向 dir 移動無人機 dt 秒（玩家操作，不屬於模擬步，所以暫停時也能飛）；不會飛出地圖。
 func move_drone(dir: Vector2, dt: float) -> void:
-	if not has_drone or dir == Vector2.ZERO:
+	if not has_drone or state != "playing" or dir == Vector2.ZERO:   # 遊戲結束後不再飛
 		return
 	drone_pos = (drone_pos + dir.normalized() * drone_speed * dt).clamp(Vector2.ZERO, Vector2(w, h))
 

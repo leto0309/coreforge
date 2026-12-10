@@ -312,13 +312,17 @@ func move_view(delta: float, dir: Vector2) -> void:
 			world.move_drone(dir, delta)
 			following = true
 		if following:
-			var target := world.drone_pos * TS - FOLLOW_OFFSET / cam.zoom.x
-			cam.position = cam.position.lerp(target, 1.0 - exp(-FOLLOW_RATE * delta))
+			cam.position = cam.position.lerp(_follow_target(), 1.0 - exp(-FOLLOW_RATE * delta))
 		_clamp_camera()
 		return
 	if dir != Vector2.ZERO:
 		cam.position += dir.normalized() * PAN_SPEED * delta / cam.zoom.x
 	_clamp_camera()
+
+
+## 跟隨無人機時鏡頭要去的位置（和 _clamp_camera() 一樣限制在地圖內，地圖邊上縮放才不會抖）。
+func _follow_target() -> Vector2:
+	return (world.drone_pos * TS - FOLLOW_OFFSET / cam.zoom.x).clamp(Vector2.ZERO, Vector2(world.w, world.h) * TS)
 
 
 ## 目前按住的方向鍵（WASD 或方向鍵），沒按是零向量。
@@ -596,9 +600,9 @@ func _zoom_at(factor: float, screen_pos: Vector2) -> void:
 	var z := clampf(cam.zoom.x * factor, zoom_min, ZOOM_MAX)
 	if world.has_drone and following:
 		# 跟著無人機：不往游標偏（否則下一幀又被拉回，畫面會回彈），只把縮放造成的目標位移加上去，保留原本的平滑落後量
-		var before := world.drone_pos * TS - FOLLOW_OFFSET / cam.zoom.x
+		var before := _follow_target()
 		cam.zoom = Vector2(z, z)
-		cam.position += world.drone_pos * TS - FOLLOW_OFFSET / cam.zoom.x - before
+		cam.position += _follow_target() - before
 	else:
 		cam.zoom = Vector2(z, z)
 		cam.position = world_pt - off / cam.zoom

@@ -1244,5 +1244,30 @@ func test_drone_more_cases() -> void:
 	game.press_right(Vector2i(16, 6))
 	check(game.message != World.MSG_RANGE and wd.core != null, "拆核心不會說超出範圍（%s）" % game.message)
 	game.pointer_moved(Vector2i(16, 6), 0)
+	# 遊戲結束後：範圍外的輸送帶點擊、拖曳、拆除都不說超出範圍，也不開始拖；無人機不再飛
+	wd.resources.copper = 1000
+	wd.state = "lost"
+	game.message = ""
+	game.select("conveyor")
+	game.press_left(Vector2i(9, 3))
+	check(not game.placing and game.message != World.MSG_RANGE and wd.building_at(Vector2i(9, 3)).rot == 1, "結束後點範圍外的輸送帶：不拖、不說超出範圍（%s）" % game.message)
+	game.cancel()
+	game.message = ""
+	game.press_right(Vector2i(9, 3))
+	check(game.message != World.MSG_RANGE and wd.building_at(Vector2i(9, 3)) != null, "結束後拆範圍外的建築：不說超出範圍")
+	game.pointer_moved(Vector2i(9, 3), 0)
+	var pz: Vector2 = wd.drone_pos
+	wd.move_drone(Vector2.LEFT, 1.0)
+	check(wd.drone_pos == pz, "結束後無人機不再飛")
 	game.world = fw
+	game.start_level(0)
+	# 地圖左邊：鏡頭被限制在 x = 0；跟隨中縮放不會往右跳
+	var lw = game.world
+	lw.drone_pos = Vector2(1.0, lw.drone_pos.y)
+	game.cam.zoom = Vector2(0.45, 0.45)
+	for i in 200:
+		game.move_view(1.0 / 60.0, Vector2.ZERO)
+	check(absf(game.cam.position.x) < 0.01, "地圖左邊：鏡頭停在 x = 0 (%.4f)" % game.cam.position.x)
+	game.handle_wheel(true, true, Vector2(640, 360), 12000)
+	check(absf(game.cam.position.x) < 0.01, "地圖左邊放大：不往右跳 (%.4f)" % game.cam.position.x)   # 修正前會跳 60 多像素
 	game.start_level(0)
