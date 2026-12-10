@@ -59,7 +59,7 @@ To check a release by hand: unzip the zip from `dist/`, open PowerShell in the u
 |---|---|
 | WASD / arrow keys | Move the builder drone (the camera follows it) |
 | Middle-mouse drag | Pan the camera freely (it follows the drone again once the drone moves) |
-| Mouse wheel | Zoom. With a conveyor or pipe selected it rotates it instead (wheel down = clockwise, like R; wheel up = counter-clockwise, like Shift+R) |
+| Mouse wheel | Zoom (you can never zoom out far enough to see the whole map; red arrows at the screen edge point to enemies and spawn points off screen). With a conveyor or pipe selected it rotates it instead (wheel down = clockwise, like R; wheel up = counter-clockwise, like Shift+R) |
 | Ctrl + mouse wheel | Always zoom, even while placing conveyors |
 | Build menu (bottom right) | Pick a category (Transport, Mining, Liquid, Crafting, Turrets, Defense), then click a building |
 | Tab / Shift+Tab | Open the next / previous category |

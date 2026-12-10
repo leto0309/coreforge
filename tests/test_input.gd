@@ -52,6 +52,8 @@ func _run_all() -> void:
 		"test_click_router_onto_conveyor",
 		"test_wheel_rotates_selected_conveyor",
 		"test_wheel_zooms_otherwise",
+		"test_camera_height",
+		"test_offscreen_markers",
 		"test_wheel_rotation_debounce",
 		"test_r_key_still_rotates",
 		"test_level_loading_and_rules_fallback",
@@ -417,20 +419,21 @@ func test_wheel_rotates_selected_conveyor() -> void:
 
 ## 沒選建築、選其他建築、或按住 Ctrl 時，滾輪照舊縮放。
 func test_wheel_zooms_otherwise() -> void:
+	game.start_level(0)   # 正式地圖：預設高度和最遠之間還有空間可以拉遠
 	for sel in ["", "turret", "wall", "demolish"]:
 		game.cancel()
 		if sel != "":
 			game.select(sel)
-		game.cam.zoom = Vector2.ONE
+		game.cam.zoom = Vector2(game.ZOOM_DEFAULT, game.ZOOM_DEFAULT)
 		game.rot = 0
 		game.handle_wheel(true, false, Vector2(640, 360), 5000)
-		check(game.cam.zoom.x > 1.0 and game.rot == 0, "選擇「%s」時滾輪縮放" % sel)
+		check(game.cam.zoom.x > game.ZOOM_DEFAULT and game.rot == 0, "選擇「%s」時滾輪縮放" % sel)
 	game.select("conveyor")
-	game.cam.zoom = Vector2.ONE
+	game.cam.zoom = Vector2(game.ZOOM_DEFAULT, game.ZOOM_DEFAULT)
 	game.rot = 0
 	check(game.wheel_action(true) == "zoom", "按住 Ctrl 時是縮放")
 	game.handle_wheel(false, true, Vector2(640, 360), 6000)
-	check(game.cam.zoom.x < 1.0 and game.rot == 0, "選擇輸送帶時 Ctrl + 滾輪仍然縮放、不旋轉")
+	check(game.cam.zoom.x < game.ZOOM_DEFAULT and game.rot == 0, "選擇輸送帶時 Ctrl + 滾輪仍然縮放、不旋轉")
 
 
 func _reset_wheel() -> void:
@@ -1265,7 +1268,7 @@ func test_drone_more_cases() -> void:
 	# 地圖左邊：鏡頭被限制在 x = 0；跟隨中縮放不會往右跳
 	var lw = game.world
 	lw.drone_pos = Vector2(1.0, lw.drone_pos.y)
-	game.cam.zoom = Vector2(0.45, 0.45)
+	game.cam.zoom = Vector2(game.zoom_min(), game.zoom_min())
 	for i in 200:
 		game.move_view(1.0 / 60.0, Vector2.ZERO)
 	check(absf(game.cam.position.x) < 0.01, "地圖左邊：鏡頭停在 x = 0 (%.4f)" % game.cam.position.x)
@@ -1313,4 +1316,61 @@ func test_site_hover_text() -> void:
 	check(not game.hover_text().contains("(queued)") and not game.hover_text().contains("closer"), "暫停中飛回來：不是排隊（%s）" % game.hover_text())
 	game.paused = false
 	game.hover = Vector2i(-1, -1)
+	game.start_level(0)
+
+
+## 鏡頭高度（Mindustry 式）：一開始只看得到附近；拉到最遠也看不到整張地圖。
+func test_camera_height() -> void:
+	var vp: Vector2 = game.get_viewport_rect().size
+	for lv in [0, 1]:
+		game.start_level(lv)
+		var w = game.world
+		check(game.cam.zoom.x == maxf(game.ZOOM_DEFAULT, game.zoom_min()), "第 %d 關：一開始是預設高度" % (lv + 1))
+		var cols: float = vp.x / (game.TS * game.cam.zoom.x)
+		check(cols < w.w * 0.6, "第 %d 關：一開始看到 %.1f 格寬（地圖 %d）" % [lv + 1, cols, w.w])
+		check(game.cam.position.distance_to(game._follow_target()) < 0.01, "第 %d 關：一開始鏡頭就在無人機跟隨的位置" % (lv + 1))
+		for i in 60:
+			game.handle_wheel(false, true, Vector2(640, 360), 20000 + i * 300)
+		check(is_equal_approx(game.cam.zoom.x, game.zoom_min()) and game.zoom_min() >= game.ZOOM_MIN, "第 %d 關：最多拉到 zoom_min (%.2f)" % [lv + 1, game.cam.zoom.x])
+		var see: Vector2 = vp / (game.TS * game.cam.zoom.x)
+		check(see.x < w.w and see.y < w.h, "第 %d 關：拉到最遠也看不到整張地圖（%.1f×%.1f / %d×%d）" % [lv + 1, see.x, see.y, w.w, w.h])
+		for i in 60:
+			game.handle_wheel(true, true, Vector2(640, 360), 60000 + i * 300)
+		check(game.cam.zoom.x == game.ZOOM_MAX, "第 %d 關：最多拉近到 ZOOM_MAX" % (lv + 1))
+	game.start_level(0)
+
+
+## 畫面外的敵人和出生點：邊緣有箭頭指過去；畫面內的沒有；同一段邊緣的敵人合成一個；不會被選單蓋住。
+func test_offscreen_markers() -> void:
+	game.start_level(0)
+	var w = game.world
+	var vp: Vector2 = game.get_viewport_rect().size
+	var z: float = game.cam.zoom.x
+	var to_screen := func(p: Vector2) -> Vector2: return (p * game.TS - game.cam.position) * z + vp * 0.5
+	var off_spawns := 0
+	for s in w.spawns:
+		if not Rect2(Vector2.ZERO, vp).has_point(to_screen.call(Vector2(s) + Vector2(0.5, 0.5))):
+			off_spawns += 1
+	check(off_spawns > 0, "前提：一開始至少有一個出生點在畫面外")
+	var ms: Array = game.offscreen_markers()
+	check(ms.size() == off_spawns and ms.all(func(m): return m.kind == "spawn"), "沒有敵人：只有畫面外的出生點有箭頭（%d / %d）" % [ms.size(), off_spawns])
+	# 畫面內的敵人：沒有箭頭
+	var center_cell: Vector2 = game.cam.position / game.TS
+	w.spawn_enemy("crawler", center_cell)
+	check(game.offscreen_markers().size() == off_spawns, "畫面內的敵人不畫箭頭")
+	# 畫面左邊外面的一群敵人：合成一個箭頭，貼在左邊緣、指向左邊
+	var left_cell := Vector2(center_cell.x - vp.x / (game.TS * z) * 0.5 - 3.0, center_cell.y)
+	for i in 5:
+		w.spawn_enemy("crawler", left_cell + Vector2(0, i * 0.05))
+	var enemy_ms: Array = game.offscreen_markers().filter(func(m): return m.kind == "enemy")
+	check(enemy_ms.size() == 1 and enemy_ms[0].count == 5, "同一個方向的 5 個敵人合成一個箭頭（%s）" % [enemy_ms])
+	if enemy_ms.size() == 1:
+		check(absf(enemy_ms[0].pos.x - game.MARKER_INSET.x) < 0.5 and enemy_ms[0].dir.x < -0.9, "箭頭在左邊緣、指向左邊（%s）" % [enemy_ms[0]])
+	# 右下角外面的敵人：箭頭不會落在建造選單裡
+	var far: Vector2 = game.cam.position / game.TS + vp / (game.TS * z) * 0.5 + Vector2(4, 4)
+	w.spawn_enemy("crawler", far)
+	var menu: Rect2 = game.hud.menu_panel.get_global_rect()
+	for m in game.offscreen_markers():
+		check(Rect2(Vector2.ZERO, vp).has_point(m.pos) and m.pos.y >= game.MARKER_TOP - 0.5, "箭頭在畫面裡、不在資源列上（%s）" % [m.pos])
+		check(not menu.has_point(m.pos), "箭頭不在建造選單裡（%s）" % [m.pos])
 	game.start_level(0)

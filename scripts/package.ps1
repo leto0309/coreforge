@@ -115,8 +115,10 @@ Start: pick a level on the title screen. Level 1 has 10 waves; Level 2 adds
 water and has 15 stronger waves.
 
 Controls: WASD move the builder drone (it builds what you place near it, one
-at a time; the camera follows it, middle drag pans), mouse wheel zoom (it rotates a selected
-conveyor or pipe; Ctrl + wheel always zooms). Build menu (bottom right):
+at a time; the camera follows it, middle drag pans), mouse wheel zoom
+(never the whole map: red arrows at the screen edge point to enemies and
+spawn points off screen; with a conveyor or pipe selected the wheel rotates
+it; Ctrl + wheel always zooms). Build menu (bottom right):
 click a category, then a building; or Tab / Shift+Tab switch category and
 1-9 select the Nth building in it. R rotate, left click place,
 right click cancel or demolish, X demolish tool, Space pause, F 2x speed,

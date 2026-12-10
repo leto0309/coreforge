@@ -25,8 +25,15 @@ const MINER_DRILL := preload("res://assets/buildings/miner-drill.png")
 const TS := 32.0                 ## 每格像素
 const MAX_STEPS_PER_FRAME := 8   ## 掉幀時最多補幾個模擬步
 const PAN_SPEED := 700.0
-const ZOOM_MIN := 0.45
-const ZOOM_MAX := 2.5
+## 鏡頭高度（Mindustry 式）：預設只看得到無人機附近約 27×15 格，最遠也只到 40×22 格，
+## 看不到整張地圖：要飛無人機去看，畫面外的敵人和出生點用邊緣箭頭提示。
+const ZOOM_DEFAULT := 1.5
+const ZOOM_MIN := 1.0
+const ZOOM_MAX := 3.0
+const SEE_MAX := 0.85                   ## 拉到最遠時最多看到地圖寬、高的這個比例（直立的視窗也一樣）
+const MARKER_INSET := Vector2(30, 30)   ## 邊緣箭頭離畫面邊緣的距離（螢幕像素）
+const MARKER_TOP := 72.0                ## 上方留給資源列
+const MARKER_BUCKET := 28.0             ## 同一段邊緣上的敵人合成一個箭頭（螢幕像素）
 const DRAG_TYPES := ["conveyor", "pipe", "wall"]   ## 可以按住拖曳連續放置的建築
 const ROTATABLE_TYPES := ["conveyor", "pipe"]       ## 有方向的建築：選擇時滾輪改成旋轉
 const WHEEL_ROTATE_COOLDOWN_MS := 80       ## 裝置沒回報捲動量（factor = 0）時，滾輪旋轉的最短間隔
@@ -234,13 +241,14 @@ func new_game() -> void:
 	speed_mult = 1
 	placing = false
 	removing = false
-	cam.zoom = Vector2.ONE
+	var z0 := maxf(ZOOM_DEFAULT, zoom_min())
+	cam.zoom = Vector2(z0, z0)
 	if terrain_layer != null:   # 新地圖：地形重畫一次
 		terrain_layer.queue_redraw()
 		wave_layer.queue_redraw()
 	following = true
 	if world.core != null:
-		cam.position = world.core.center() * TS - FOLLOW_OFFSET
+		cam.position = world.core.center() * TS - FOLLOW_OFFSET / cam.zoom.x
 
 
 func start_game() -> void:
@@ -593,12 +601,18 @@ func handle_wheel(up: bool, ctrl: bool, screen_pos: Vector2, now_ms: int, factor
 		wheel_accum -= step
 
 
+## 最遠能拉到多遠：ZOOM_MIN，但視窗很大或很直時再拉近一點，不讓整張地圖塞進畫面。
+func zoom_min() -> float:
+	var vp := get_viewport_rect().size
+	var fit := maxf(vp.x / (TS * world.w * SEE_MAX), vp.y / (TS * world.h * SEE_MAX))
+	return clampf(maxf(ZOOM_MIN, fit), ZOOM_MIN, ZOOM_MAX)
+
+
 func _zoom_at(factor: float, screen_pos: Vector2) -> void:
 	var half := get_viewport_rect().size * 0.5
 	var off := screen_pos - half
 	var world_pt := cam.position + off / cam.zoom
-	var zoom_min := ZOOM_MIN * minf(1.0, float(World.DEFAULT_W) / world.w)   # 大地圖可以拉得更遠
-	var z := clampf(cam.zoom.x * factor, zoom_min, ZOOM_MAX)
+	var z := clampf(cam.zoom.x * factor, zoom_min(), ZOOM_MAX)
 	if world.has_drone and following:
 		# 跟著無人機：不往游標偏（否則下一幀又被拉回，畫面會回彈），只把縮放造成的目標位移加上去，保留原本的平滑落後量
 		var before := _follow_target()
@@ -761,6 +775,80 @@ func _draw() -> void:
 	_draw_ghost()
 	_draw_drone()
 	draw_rect(Rect2(Vector2.ZERO, Vector2(world.w, world.h) * TS), Color(1, 1, 1, 0.25), false, 2.0)
+	_draw_offscreen_markers()
+
+
+## 畫面外的敵人和出生點：在畫面邊緣畫指向它們的箭頭（避開上方資源列和右下角建造選單）。
+## 回傳 [{pos: 螢幕座標, dir: 指向, kind: "enemy" / "spawn", count: 合併的敵人數}]。
+func offscreen_markers() -> Array:
+	var vp := get_viewport_rect().size
+	var z := cam.zoom.x
+	var screen := Rect2(Vector2.ZERO, vp)
+	var edge := Rect2(Vector2(MARKER_INSET.x, MARKER_TOP), vp - Vector2(MARKER_INSET.x * 2.0, MARKER_TOP + MARKER_INSET.y))
+	var menu := Rect2()
+	if hud != null and hud.menu_panel != null and hud.menu_panel.is_visible_in_tree():
+		menu = hud.menu_panel.get_global_rect().grow(10)
+	var out: Array = []
+	var buckets := {}
+	var points: Array = []
+	for s in world.spawns:
+		points.append(["spawn", (Vector2(s) + Vector2(0.5, 0.5)) * TS])
+	for e in world.enemies:
+		points.append(["enemy", e.pos * TS])
+	for p in points:
+		var sp: Vector2 = (p[1] - cam.position) * z + vp * 0.5
+		if screen.has_point(sp):
+			continue
+		var m := _edge_point(edge, vp * 0.5, sp)
+		if menu.has_area() and menu.has_point(m):   # 會被建造選單蓋住：移到選單左邊或上面（比較近的那邊）
+			var left := Vector2(menu.position.x, m.y)
+			var top := Vector2(m.x, menu.position.y)
+			m = left if m.distance_to(left) < m.distance_to(top) else top
+		var dir := (sp - vp * 0.5).normalized()
+		if p[0] == "spawn":
+			out.append({"pos": m, "dir": dir, "kind": "spawn", "count": 0})
+			continue
+		var key := Vector2i((m / MARKER_BUCKET).round())
+		if buckets.has(key):
+			buckets[key].count += 1
+		else:
+			buckets[key] = {"pos": m, "dir": dir, "kind": "enemy", "count": 1}
+			out.append(buckets[key])
+	return out
+
+
+## 從 center 往 target 的射線打到 rect 邊上的那一點（center 在 rect 裡面）。
+func _edge_point(rect: Rect2, center: Vector2, target: Vector2) -> Vector2:
+	var d := target - center
+	var t := INF
+	if d.x > 0.0:
+		t = minf(t, (rect.end.x - center.x) / d.x)
+	elif d.x < 0.0:
+		t = minf(t, (rect.position.x - center.x) / d.x)
+	if d.y > 0.0:
+		t = minf(t, (rect.end.y - center.y) / d.y)
+	elif d.y < 0.0:
+		t = minf(t, (rect.position.y - center.y) / d.y)
+	return center + d * t
+
+
+func _draw_offscreen_markers() -> void:
+	var vp := get_viewport_rect().size
+	var z := cam.zoom.x
+	var pulse := 0.5 + 0.5 * sin(world.time * 4.0)
+	for mk in offscreen_markers():
+		var c: Vector2 = cam.position + (mk.pos - vp * 0.5) / z   # 螢幕座標換回世界座標
+		var d: Vector2 = mk.dir
+		var n := Vector2(-d.y, d.x)
+		var r := 11.0 / z
+		if mk.kind == "spawn":   # 出生點：空心圈 + 小箭頭
+			draw_arc(c, r, 0, TAU, 20, Color(1, 0.3, 0.3, 0.55 + 0.35 * pulse), 2.0 / z)
+			draw_colored_polygon(PackedVector2Array([c + d * r * 1.9, c + d * r * 1.15 + n * r * 0.5, c + d * r * 1.15 - n * r * 0.5]), Color(1, 0.3, 0.3, 0.8))
+		else:   # 敵人：實心箭頭，越多越大
+			var s := r * (1.0 + 0.12 * minf(float(mk.count) - 1.0, 5.0))
+			var tri := PackedVector2Array([c + d * s * 1.2, c - d * s * 0.7 + n * s * 0.8, c - d * s * 0.7 - n * s * 0.8])
+			draw_colored_polygon(tri, Color(1, 0.32, 0.25, 0.92))
+			draw_polyline(PackedVector2Array([tri[0], tri[1], tri[2], tri[0]]), Color(0.15, 0.02, 0.02, 0.9), 1.5 / z)
 
 
 func _visible_cells() -> Rect2i:
