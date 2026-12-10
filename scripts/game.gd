@@ -108,12 +108,13 @@ class TerrainLayer extends Node2D:
 				var t: int = w.get_terrain(c)
 				var hsh := absi(x * 73856093 ^ y * 19349663)
 				var row := 1 if t == w.T_ROCK else (2 if t == w.T_WATER else 0)   # 地形圖集：列 0 地面、1 岩石、2 水
-				draw_texture_rect_region(tiles, r, Rect2(Vector2((hsh >> 6) % 4, row) * tile, tile))
+				# 往內縮半個紋素：線性取樣不會混到圖集裡隔壁那格（例如岩石的亮灰滲進水的上緣）
+				draw_texture_rect_region(tiles, r, Rect2(Vector2((hsh >> 6) % 4, row) * tile, tile).grow(-0.5))
 				if w.ORE_ITEM.has(t):   # 礦脈貼圖：兩種變化，顏色稍微深淺不同
 					var variant := (hsh >> 4) % 2
 					var ore_row := 0 if t == w.T_COPPER else 1
 					var tint := Color.WHITE.lerp(Color("9c9eab"), float(hsh % 5) * 0.055)
-					draw_texture_rect_region(atlas, r, Rect2(Vector2(variant, ore_row) * ore_tile, ore_tile), tint)
+					draw_texture_rect_region(atlas, r, Rect2(Vector2(variant, ore_row) * ore_tile, ore_tile).grow(-0.5), tint)
 		# 第二輪：跨格的邊緣效果（畫在所有地形格之後，才不會被下一格蓋掉）
 		for y in w.h:
 			for x in w.w:
