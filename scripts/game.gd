@@ -12,6 +12,7 @@ const BRUTE_ACID := Color("bc50fa")
 const CRAWLER_WALK := preload("res://assets/enemies/crawler-walk.png")
 const BRUTE_FLOWER := preload("res://assets/enemies/brute-flower.png")
 const ORE_VEIN_ATLAS := preload("res://assets/resources/ore-veins.png")
+const TERRAIN_ATLAS := preload("res://assets/terrain/terrain.png")
 const RESOURCE_ATLAS := preload("res://assets/resources/ore-icons.png")
 const RESOURCE_ICON_CELLS := {"copper": Vector2i(0, 0), "coal": Vector2i(1, 0), "ingot": Vector2i(0, 1)}
 const CORE_FORTRESS := preload("res://assets/buildings/core-fortress.png")
@@ -40,10 +41,9 @@ const ROTATABLE_TYPES := ["conveyor", "pipe"]       ## 有方向的建築：選�
 const WHEEL_ROTATE_COOLDOWN_MS := 80       ## 裝置沒回報捲動量（factor = 0）時，滾輪旋轉的最短間隔
 const WHEEL_ACCUM_RESET_MS := 500          ## 停止捲動這麼久之後，不足一格的捲動量歸零
 
-const C_GROUND_A := Color("262a31")
-const C_GROUND_B := Color("2a2e36")
-const C_ROCK := Color("4a4f59")
-const C_ROCK_EDGE := Color("5c626d")
+const C_GROUND_A := Color("262a31")   ## 地形貼圖底下的底色（貼圖載入前、地圖外框）
+const C_ROCK_EDGE := Color("7d8490")   ## 岩石上緣的受光線
+const C_ROCK_FACE := Color("2a2d33")   ## 岩石下緣的側面
 const C_GRID := Color(1, 1, 1, 0.035)
 const C_WATER := Color("24577a")
 const C_WATER_LIGHT := Color("6cc6f2")
@@ -98,26 +98,49 @@ class TerrainLayer extends Node2D:
 		var ts: float = game.TS
 		var atlas: Texture2D = game.ORE_VEIN_ATLAS
 		var ore_tile := atlas.get_size() * 0.5
+		var tiles: Texture2D = game.TERRAIN_ATLAS
+		var tile := tiles.get_size() / Vector2(4, 3)
 		draw_rect(Rect2(Vector2.ZERO, Vector2(w.w, w.h) * ts), game.C_GROUND_A)
 		for y in w.h:
 			for x in w.w:
 				var c := Vector2i(x, y)
 				var r := Rect2(Vector2(c) * ts, Vector2(ts, ts))
 				var t: int = w.get_terrain(c)
+				var hsh := absi(x * 73856093 ^ y * 19349663)
+				var row := 1 if t == w.T_ROCK else (2 if t == w.T_WATER else 0)   # 地形圖集：列 0 地面、1 岩石、2 水
+				draw_texture_rect_region(tiles, r, Rect2(Vector2((hsh >> 6) % 4, row) * tile, tile))
+				if w.ORE_ITEM.has(t):   # 礦脈貼圖：兩種變化，顏色稍微深淺不同
+					var variant := (hsh >> 4) % 2
+					var ore_row := 0 if t == w.T_COPPER else 1
+					var tint := Color.WHITE.lerp(Color("9c9eab"), float(hsh % 5) * 0.055)
+					draw_texture_rect_region(atlas, r, Rect2(Vector2(variant, ore_row) * ore_tile, ore_tile), tint)
+		# 第二輪：跨格的邊緣效果（畫在所有地形格之後，才不會被下一格蓋掉）
+		for y in w.h:
+			for x in w.w:
+				var c := Vector2i(x, y)
+				var t: int = w.get_terrain(c)
+				var p := Vector2(c) * ts
 				if t == w.T_ROCK:
-					draw_rect(r, game.C_ROCK)
-					draw_rect(Rect2(r.position, Vector2(ts, 4)), game.C_ROCK_EDGE)
-				elif t == w.T_WATER:
-					draw_rect(r, game.C_WATER)
-				else:
-					if (x + y) % 2 == 1:
-						draw_rect(r, game.C_GROUND_B)
-					if w.ORE_ITEM.has(t):   # 礦脈貼圖：兩種變化，顏色稍微深淺不同
-						var hsh := absi(x * 73856093 ^ y * 19349663)
-						var variant := (hsh >> 4) % 2
-						var ore_row := 0 if t == w.T_COPPER else 1
-						var tint := Color.WHITE.lerp(Color("9c9eab"), float(hsh % 5) * 0.055)
-						draw_texture_rect_region(atlas, r, Rect2(Vector2(variant, ore_row) * ore_tile, ore_tile), tint)
+					if not _same(w, c + Vector2i.UP, t):   # 上緣受光
+						draw_rect(Rect2(p, Vector2(ts, 2)), game.C_ROCK_EDGE)
+					if not _same(w, c + Vector2i.DOWN, t):   # 下緣：岩壁側面 + 投在下面一格的影子
+						draw_rect(Rect2(p + Vector2(0, ts - 6), Vector2(ts, 6)), game.C_ROCK_FACE)
+						draw_rect(Rect2(p + Vector2(0, ts - 6), Vector2(ts, 1)), Color(game.C_ROCK_EDGE, 0.5))
+						if w.in_bounds(c + Vector2i.DOWN):
+							draw_rect(Rect2(p + Vector2(0, ts), Vector2(ts, 5)), Color(0, 0, 0, 0.28))
+					if not _same(w, c + Vector2i.LEFT, t):
+						draw_rect(Rect2(p, Vector2(2, ts)), Color(0, 0, 0, 0.22))
+					if not _same(w, c + Vector2i.RIGHT, t):
+						draw_rect(Rect2(p + Vector2(ts - 2, 0), Vector2(2, ts)), Color(0, 0, 0, 0.3))
+				elif t == w.T_WATER:   # 岸邊：水這一側一道淺色浪花
+					for d: Vector2i in [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]:
+						if w.in_bounds(c + d) and not _same(w, c + d, t):
+							var edge := Rect2(p, Vector2(ts, ts))
+							if d.x == 0:
+								edge = Rect2(p + Vector2(0, 0 if d.y < 0 else ts - 2), Vector2(ts, 2))
+							else:
+								edge = Rect2(p + Vector2(0 if d.x < 0 else ts - 2, 0), Vector2(2, ts))
+							draw_rect(edge, Color(game.C_WATER_LIGHT, 0.22))
 		var lines := PackedVector2Array()
 		for x in range(w.w + 1):
 			lines.append(Vector2(x, 0) * ts)
@@ -126,6 +149,10 @@ class TerrainLayer extends Node2D:
 			lines.append(Vector2(0, y) * ts)
 			lines.append(Vector2(w.w, y) * ts)
 		draw_multiline(lines, game.C_GRID, 1.0)
+
+	## 鄰格是同一種地形（地圖外面算不同，邊緣照樣畫）。
+	func _same(w, c: Vector2i, t: int) -> bool:
+		return w.in_bounds(c) and w.get_terrain(c) == t
 
 
 ## 水面的小波紋：一次畫完，每 0.2 秒更新一次就夠。

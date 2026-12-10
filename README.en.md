@@ -131,7 +131,7 @@ Key techniques:
 
 ## Art
 
-All graphics are original. [tools/art_gen.gd](tools/art_gen.gd) draws them in code, following the team's art direction: olive military metal, a carnivorous-flower brute, an orange crawler and pixel-art ore. No third-party assets are used.
+All graphics are original. [tools/art_gen.gd](tools/art_gen.gd) draws them in code, following the team's art direction: olive military metal, a carnivorous-flower brute, an orange crawler, pixel-art ore and pixel-art terrain (gravel ground, boulder rock, rippled water). No third-party assets are used.
 
 - Check (the default, writes nothing): `godot --headless --path . -s tools/art_gen.gd`. The PNGs under `assets/` must be exactly the ones the script draws, pixel for pixel; `scripts/test.ps1` runs it
 - Regenerate: `godot --headless --path . -s tools/art_gen.gd -- --write` (overwrites the PNGs under `assets/`)
