@@ -152,6 +152,7 @@ var has_drone := false      ## 有沒有建造無人機（正式地圖且 rules.
 var drone_pos := Vector2.ZERO   ## 無人機位置（格，連續座標）
 var drone_speed := 0.0      ## 格／秒
 var drone_range := INF      ## 建造範圍（格）；沒有無人機時是無限大
+var spawn_radius := 0.0     ## 敵人出生區半徑（格，像 Mindustry 的 drop zone）：區內不能建造，無人機飛不進去；0 = 沒有出生區
 var refund_percent := 100 ## 同一個比例的整數百分比（驗證保證 refund_ratio 是 0.01 的倍數），退費用整數計算
 var wave_timer := 0.0
 var spawn_queue: Array = []
@@ -189,6 +190,7 @@ func _init(p_defs: Dictionary, width: int = DEFAULT_W, height: int = DEFAULT_H, 
 	max_wave = int(rules.max_wave)
 	refund_ratio = float(rules.get("refund_ratio", 1.0))
 	refund_percent = roundi(refund_ratio * 100.0)
+	spawn_radius = float(rules.get("spawn_radius", 0.0))
 	wave_timer = float(rules.first_wave_delay)
 	rng.seed = map_seed
 	if generate:
@@ -270,6 +272,10 @@ func generate_map() -> String:
 		return "No room for water on a %dx%d map; check the level's water list" % [w, h]
 	if place_core(core_pos) == null:
 		return "Cannot place the core"
+	for y in range(core_pos.y, core_pos.y + cs):   # 核心（也是無人機的起點）不能在敵人出生區裡
+		for x in range(core_pos.x, core_pos.x + cs):
+			if in_spawn_zone(Vector2(x, y) + Vector2(0.5, 0.5)):
+				return "The core is inside an enemy spawn zone; move it or the spawns, or lower rules.spawn_radius"
 	recompute_flow()
 	# 保證每個出生點都走得到核心：走不到就挖一條通道
 	for s in spawns:
@@ -532,6 +538,8 @@ func can_place(type: String, c: Vector2i) -> String:
 		return "Cannot build on rock"
 	if get_terrain(c) == T_WATER and type != "pump":
 		return "Cannot build on water"
+	if in_spawn_zone(Vector2(c) + Vector2(0.5, 0.5)):   # 敵人出生區（Mindustry 的 drop zone）：完全不能蓋
+		return MSG_SPAWN
 	if type == "pump" and get_terrain(c) != T_WATER:
 		return "Pumps must be placed on water"
 	var existing := building_at(c)
@@ -559,6 +567,7 @@ func can_place(type: String, c: Vector2i) -> String:
 
 const MSG_ENEMIES := "Enemies are in the way"
 const MSG_RANGE := "Out of build range"
+const MSG_SPAWN := "Too close to an enemy spawn"
 const SITE_START_HP := 0.1   ## 工地剛放下時的耐久比例，蓋好時長到 100%（中途受的傷會留著）
 const HP_SNAP := 1.0e-6   ## 完工時離滿血不到這麼多就算滿血（遠小於任何傷害）
 const TOUCH_EPS := 1.0e-4   ## 身體剛好碰到格線（含座標的浮點誤差）不算蓋到
@@ -583,11 +592,46 @@ func in_build_range(c: Vector2i) -> bool:
 	return not has_drone or (Vector2(c) + Vector2(0.5, 0.5)).distance_to(drone_pos) <= drone_range + 1.0e-6
 
 
-## 依方向 dir 移動無人機 dt 秒（玩家操作，不屬於模擬步，所以暫停時也能飛）；不會飛出地圖。
+## 點 p（格，連續座標）是否在任何一個敵人出生區裡（離出生點中心不到 spawn_radius 格）。格子用它的中心點判斷。
+func in_spawn_zone(p: Vector2) -> bool:
+	if spawn_radius <= 0.0:
+		return false
+	for s in spawns:
+		if p.distance_to(Vector2(s) + Vector2(0.5, 0.5)) < spawn_radius:
+			return true
+	return false
+
+
+## 依方向 dir 移動無人機 dt 秒（玩家操作，不屬於模擬步，所以暫停時也能飛）；不會飛出地圖，也飛不進敵人出生區：
+## 整段走不了就沿著 x 或 y 滑過去，都不行就往前走到出生區邊上為止。已經在出生區裡（例如規則改了）可以自由飛出來。
 func move_drone(dir: Vector2, dt: float) -> void:
 	if not has_drone or state != "playing" or dir == Vector2.ZERO:   # 遊戲結束後不再飛
 		return
-	drone_pos = (drone_pos + dir.normalized() * drone_speed * dt).clamp(Vector2.ZERO, Vector2(w, h))
+	var step := dir.normalized() * drone_speed * dt
+	var bounds := Vector2(w, h)
+	var full := (drone_pos + step).clamp(Vector2.ZERO, bounds)
+	if in_spawn_zone(drone_pos) or not in_spawn_zone(full):
+		drone_pos = full
+		return
+	var best := drone_pos
+	var lo := 0.0   # 沿原方向最多能走多遠（二分到出生區邊上）
+	var hi := 1.0
+	for i in 12:
+		var mid := (lo + hi) * 0.5
+		if in_spawn_zone((drone_pos + step * mid).clamp(Vector2.ZERO, bounds)):
+			hi = mid
+		else:
+			lo = mid
+	best = (drone_pos + step * lo).clamp(Vector2.ZERO, bounds)
+	var rest := step * (1.0 - lo)   # 剩下的沿 x 或 y 滑（碰到圓邊時順著邊走）
+	for slide: Vector2 in [Vector2(rest.x, 0.0), Vector2(0.0, rest.y)]:
+		if slide == Vector2.ZERO:
+			continue
+		var p := (best + slide).clamp(Vector2.ZERO, bounds)
+		if not in_spawn_zone(p):
+			best = p
+			break
+	drone_pos = best
 
 
 ## existing 是否可以被新建築 type 直接取代（輸送帶 <-> 分流器）。

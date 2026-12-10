@@ -133,6 +133,10 @@ static func _rules(defs: Dictionary, rules: Dictionary, path: String) -> String:
 			return derr
 		if dr.speed <= 0.0 or dr.range <= 0.0:
 			return "%s.drone.speed and range must be greater than 0" % path
+	if rules.has("spawn_radius"):   # 敵人出生區半徑（格）：區內不能建造、無人機飛不進去；0 = 沒有
+		var sr = rules.spawn_radius
+		if typeof(sr) != TYPE_FLOAT or sr < 0.0:
+			return "%s.spawn_radius must be a number of tiles (0 or more)" % path
 	if rules.has("refund_ratio"):
 		var r = rules.refund_ratio
 		if typeof(r) != TYPE_FLOAT or r < 0.0 or r > 1.0:

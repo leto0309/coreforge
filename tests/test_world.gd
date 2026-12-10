@@ -25,6 +25,8 @@ func _initialize() -> void:
 		"test_drone_build_range",
 		"test_drone_blocks_rotate_swap_demolish",
 		"test_drone_movement",
+		"test_spawn_zone",
+		"test_spawn_zone_drone",
 		"test_drone_validation",
 		"test_site_builds_in_time",
 		"test_site_queue_and_range",
@@ -624,8 +626,10 @@ func test_ammo_delivery_independent_of_build_order() -> void:
 
 
 func test_small_map_generation() -> void:
+	var no_zone := defs.duplicate(true)   # 這裡只測地圖大小；小地圖的核心會落在出生區裡（另外在 test_spawn_zone 測）
+	no_zone.rules.spawn_radius = 0.0
 	for size in [Vector2i(20, 5), Vector2i(16, 8), Vector2i(20, 8), Vector2i(48, 32)]:
-		var wd := World.new(defs, size.x, size.y)
+		var wd := World.new(no_zone, size.x, size.y)
 		check(wd.error == "" and wd.core != null, "%s 地圖建立成功 (%dx%d)" % [size, wd.w, wd.h])
 		check(wd.w >= World.MIN_W and wd.h >= World.MIN_H, "太小的地圖自動放大到最小尺寸")
 		for s in wd.spawns:
@@ -1614,6 +1618,7 @@ func test_drone_movement() -> void:
 	var p := wd.drone_pos
 	wd.move_drone(Vector2(1, 1), 0.25)
 	check(is_equal_approx(wd.drone_pos.distance_to(p), wd.drone_speed * 0.25), "斜飛也是同樣的速度（方向正規化）")
+	wd.spawn_radius = 0.0   # 這裡只測地圖邊界（地圖左邊是出生區，另外在 test_spawn_zone 測）
 	wd.move_drone(Vector2.LEFT, 100.0)
 	check(wd.drone_pos.x == 0.0, "不會飛出地圖左邊 %s" % wd.drone_pos)
 	wd.move_drone(Vector2(1, 1), 100.0)
@@ -1877,3 +1882,92 @@ func test_site_keeps_damage() -> void:
 		while b.site:
 			wd.step()
 		check(b.hp == b.max_hp, "build_time %.1f：沒受傷完工就是滿血（差 %s）" % [t, str(b.max_hp - b.hp)])
+
+
+## 敵人出生區（像 Mindustry 的 drop zone）：離出生點中心不到 rules.spawn_radius 格的格子都不能蓋。
+func test_spawn_zone() -> void:
+	var wd := _drone_world()
+	check(wd.spawn_radius == float(defs.rules.spawn_radius) and wd.spawn_radius > 0.0, "正式資料有出生區半徑 (%.1f)" % wd.spawn_radius)
+	var inside := 0
+	var outside := 0
+	for s in wd.spawns:
+		var sc := Vector2(s) + Vector2(0.5, 0.5)
+		for y in range(s.y - 9, s.y + 10):
+			for x in range(s.x - 9, s.x + 10):
+				var c := Vector2i(x, y)
+				if not wd.in_bounds(c) or wd.get_terrain(c) != World.T_GROUND or wd.building_at(c) != null:
+					continue
+				var d := (Vector2(c) + Vector2(0.5, 0.5)).distance_to(sc)
+				var other := false   # 這一格在另一個出生區裡（第 1 關的出生區連在一起）
+				for s2 in wd.spawns:
+					other = other or (s2 != s and (Vector2(c) + Vector2(0.5, 0.5)).distance_to(Vector2(s2) + Vector2(0.5, 0.5)) < wd.spawn_radius)
+				wd.drone_pos = Vector2(c) + Vector2(0.5, 0.5) + Vector2(wd.spawn_radius + 2.0, 0)   # 無人機在旁邊（範圍內）
+				if d < wd.spawn_radius:
+					inside += 1
+					if wd.can_place("wall", c) != World.MSG_SPAWN or wd.place("wall", c):
+						check(false, "出生區裡的 %s（離出生點 %.2f 格）不能蓋" % [c, d])
+				elif d < wd.spawn_radius + 1.5 and not other and wd.in_build_range(c):
+					outside += 1
+					check(wd.can_place("wall", c) == "", "出生區外的 %s（%.2f 格）可以蓋：%s" % [c, d, wd.can_place("wall", c)])
+	check(inside > 50 and outside > 5, "前提：出生區裡外都有空地可以試（裡面 %d、外面 %d）" % [inside, outside])
+	check(wd.can_place("drill", Vector2i(-1, -1)) == "Outside the map", "地圖外照舊回報 Outside the map")
+	# 沒寫 spawn_radius（舊資料）：沒有出生區
+	var old := defs.duplicate(true)
+	old.rules.erase("spawn_radius")
+	check(Defs.validate(old) == "", "沒寫 spawn_radius 的舊資料照樣通過")
+	var ow := World.new(old)
+	ow.resources.copper = 1000
+	var near: Vector2i = ow.spawns[0] + Vector2i(3, 0)
+	ow.drone_pos = Vector2(near) + Vector2(0.5, 0.5)
+	check(ow.spawn_radius == 0.0 and not ow.in_spawn_zone(Vector2(ow.spawns[0]) + Vector2(0.5, 0.5)), "沒寫 spawn_radius：沒有出生區")
+	check(ow.get_terrain(near) != World.T_GROUND or ow.can_place("wall", near) == "", "沒寫 spawn_radius：出生點旁邊可以蓋")
+	# 資料檢查
+	for bad in [-1.0, "7"]:
+		var bd := defs.duplicate(true)
+		bd.rules.spawn_radius = bad
+		check(Defs.validate(bd) == "rules.spawn_radius must be a number of tiles (0 or more)", "spawn_radius = %s 被拒絕：%s" % [bad, Defs.validate(bd)])
+	# 核心在出生區裡：地圖建不出來，錯誤訊息說清楚
+	var tiny := World.new(defs, 16, 8)
+	check(tiny.error.contains("inside an enemy spawn zone"), "小地圖的核心在出生區裡：%s" % tiny.error)
+
+
+## 無人機飛不進出生區：直直撞過去會停在邊上，斜著碰到會沿著邊滑；已經在裡面的可以飛出來。
+func test_spawn_zone_drone() -> void:
+	var wd := _drone_world()
+	var R := wd.spawn_radius
+	var s: Vector2 = Vector2(wd.spawns[0]) + Vector2(0.5, 0.5)   # 第 1 關中間的出生點（左邊）
+	var nearest := func() -> float:
+		var d := INF
+		for sp in wd.spawns:
+			d = minf(d, wd.drone_pos.distance_to(Vector2(sp) + Vector2(0.5, 0.5)))
+		return d
+	wd.drone_pos = s + Vector2(R + 5.0, 0.0)
+	for i in 200:
+		wd.move_drone(Vector2.LEFT, 1.0 / 60.0)
+	check(not wd.in_spawn_zone(wd.drone_pos) and nearest.call() < R + 0.05, "直直往出生點飛：停在出生區邊上（離出生點 %.3f 格）" % nearest.call())
+	# 斜斜碰到邊：沿著邊滑（還在動，但一直在外面）
+	wd.drone_pos = s + Vector2(R + 0.02, 0.0).rotated(-0.6)
+	var before := wd.drone_pos
+	var moved := 0.0
+	for i in 60:
+		var p := wd.drone_pos
+		wd.move_drone(Vector2(-1.0, -0.2), 1.0 / 60.0)
+		moved += p.distance_to(wd.drone_pos)
+		if wd.in_spawn_zone(wd.drone_pos):
+			check(false, "滑的時候跑進出生區了 %s" % wd.drone_pos)
+			break
+	check(moved > 1.0, "斜著碰到出生區：沿著邊滑（移動了 %.2f 格，從 %s 到 %s）" % [moved, before, wd.drone_pos])
+	# 亂飛很久也不會進去（含暫停時：move_drone 不看暫停）
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7
+	wd.drone_pos = wd.core.center()
+	var ever_inside := false
+	for i in 4000:
+		wd.move_drone(Vector2.from_angle(rng.randf() * TAU), rng.randf_range(0.0, 0.2))
+		ever_inside = ever_inside or wd.in_spawn_zone(wd.drone_pos)
+	check(not ever_inside, "亂飛 4000 次都沒有進出生區")
+	# 已經在出生區裡（例如資料改了）：可以飛出來
+	wd.drone_pos = s + Vector2(1.0, 0.0)
+	var d0: float = wd.drone_pos.distance_to(s)
+	wd.move_drone(Vector2.RIGHT, 0.5)
+	check(wd.drone_pos.distance_to(s) > d0, "在出生區裡：可以往外飛")

@@ -65,7 +65,7 @@ To check a release by hand: unzip the zip from `dist/`, open PowerShell in the u
 | Tab / Shift+Tab | Open the next / previous category |
 | 1–9 | Select the Nth building of the open category (every page starts at 1) |
 | R (Shift+R) | Rotate |
-| Left click | Place. Hold and drag to place conveyors, pipes and walls in a line (conveyors turn to follow the drag and connect automatically when dragged into the core or another building; the drag stops at rock or when you run out of resources). You cannot build on a tile an enemy is standing on; a drag skips those tiles |
+| Left click | Place. Hold and drag to place conveyors, pipes and walls in a line (conveyors turn to follow the drag and connect automatically when dragged into the core or another building; the drag stops at rock or when you run out of resources). You cannot build on a tile an enemy is standing on; a drag skips those tiles. The 7 tiles around each enemy spawn (the faint red circle) are a spawn zone: nothing can be built there and the drone cannot fly in |
 | Right click | Cancel the current selection; with nothing selected, demolish (drag to demolish several) |
 | X | Demolish tool (refunds half the cost, `rules.refund_ratio`) |
 | Space / P | Pause |

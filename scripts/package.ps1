@@ -122,7 +122,9 @@ it; Ctrl + wheel always zooms). Build menu (bottom right):
 click a category, then a building; or Tab / Shift+Tab switch category and
 1-9 select the Nth building in it. R rotate, left click place,
 right click cancel or demolish, X demolish tool, Space pause, F 2x speed,
-N start the next wave early, H show help.
+N start the next wave early, H show help. The faint red circle around each
+enemy spawn is a spawn zone: nothing can be built there and the drone cannot
+fly in.
 Goal: drills mine ore, conveyors carry it to the core, and turrets protect the core.
 Cannons need alloy from a smelter (copper + coal) and hit groups of enemies.
 A junction lets two conveyor lines cross. You can't build on a tile an enemy

@@ -787,8 +787,11 @@ func hover_text() -> String:
 		return "Copper ore: place a drill to mine it"
 	if t == World.T_COAL:
 		return "Coal ore: place a drill to mine it"
+	var zone := "  — Enemy spawn zone: no building, and the drone cannot enter" if world.in_spawn_zone(Vector2(hover) + Vector2(0.5, 0.5)) else ""
 	if t == World.T_WATER:
-		return "Water: only a pump can be built here, and enemies cannot cross"
+		return "Water: only a pump can be built here, and enemies cannot cross" + zone
+	if zone != "":
+		return "Enemy spawn zone: no building, and the drone cannot enter"
 	return ""
 
 
@@ -805,6 +808,8 @@ func _draw() -> void:
 	for s in world.spawns:
 		var pulse := 0.5 + 0.5 * sin(world.time * 4.0)
 		var sc := (Vector2(s) + Vector2(0.5, 0.5)) * TS
+		if world.spawn_radius > 0.0 and px.grow(world.spawn_radius * TS).has_point(sc):
+			_draw_spawn_zone(sc, world.spawn_radius * TS)
 		if not px.has_point(sc):
 			continue
 		draw_circle(sc, TS * (0.9 + pulse * 0.15), Color(1, 0.25, 0.25, 0.12))
@@ -924,6 +929,23 @@ func _draw_offscreen_markers() -> void:
 			var arrow := PackedVector2Array([c + d * s * 1.3, c - d * s * 0.8 + n * s * 0.75, c - d * s * 0.25, c - d * s * 0.8 - n * s * 0.75])
 			draw_colored_polygon(arrow, Color(1, 0.32, 0.25, 0.95))
 			draw_polyline(PackedVector2Array([arrow[0], arrow[1], arrow[2], arrow[3], arrow[0]]), Color(0.15, 0.02, 0.02, 0.9), 1.5 / z)
+
+
+## 敵人出生區（像 Mindustry 的 drop zone）：淡紅色的圓，外圈是慢慢轉的紅色虛線。
+## 幾個出生區連在一起時（第 1 關），落在別的出生區裡的那段虛線不畫，只留整片的外框。
+func _draw_spawn_zone(center: Vector2, radius: float) -> void:
+	draw_circle(center, radius, Color(1, 0.2, 0.2, 0.07))
+	var dashes := 48
+	var turn := world.time * 0.15
+	for i in dashes:
+		var a0 := turn + TAU * i / dashes
+		var mid := center + Vector2.from_angle(a0 + TAU / dashes * 0.275) * radius
+		var covered := false
+		for s in world.spawns:
+			var other := (Vector2(s) + Vector2(0.5, 0.5)) * TS
+			covered = covered or (other.distance_to(center) > 1.0 and other.distance_to(mid) < radius - 1.0)
+		if not covered:
+			draw_arc(center, radius, a0, a0 + TAU / dashes * 0.55, 4, Color(1, 0.3, 0.3, 0.7), 2.0, true)
 
 
 func _visible_cells() -> Rect2i:

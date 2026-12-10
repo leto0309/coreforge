@@ -53,6 +53,7 @@ func _run_all() -> void:
 		"test_wheel_rotates_selected_conveyor",
 		"test_wheel_zooms_otherwise",
 		"test_camera_height",
+		"test_spawn_zone_hover_and_drag",
 		"test_offscreen_markers",
 		"test_wheel_rotation_debounce",
 		"test_r_key_still_rotates",
@@ -1597,3 +1598,47 @@ func _relayout(n: Node) -> void:
 
 func _cdiff(a: Color, b: Color) -> float:
 	return (absf(a.r - b.r) + absf(a.g - b.g) + absf(a.b - b.b)) / 3.0
+
+
+## 出生區：滑鼠提示說不能蓋；拖曳牆壁碰到出生區就停（像碰到岩石）。
+func test_spawn_zone_hover_and_drag() -> void:
+	game.start_level(0)
+	var w = game.world
+	w.resources.copper = 100000
+	var s: Vector2i = w.spawns[0]
+	game.hover = s
+	check(game.hover_text().contains("Enemy spawn zone"), "出生點上的提示：%s" % game.hover_text())
+	game.hover = Vector2i(-1, -1)
+	# 從出生區外面往出生點拖一排牆：外面的蓋了，碰到出生區就停。找一列：出生區邊上裡外各幾格都是空地
+	var row := -1
+	var edge := -1
+	for sp in w.spawns:
+		for dy in range(-3, 4):
+			var y: int = sp.y + dy
+			var x_edge: int = sp.x + 1
+			while x_edge < w.w and w.in_spawn_zone(Vector2(x_edge, y) + Vector2(0.5, 0.5)):
+				x_edge += 1
+			var ok: bool = row < 0 and w.in_bounds(Vector2i(x_edge + 3, y))
+			for x in range(x_edge - 2, x_edge + 4):
+				ok = ok and w.get_terrain(Vector2i(x, y)) == World.T_GROUND and w.building_at(Vector2i(x, y)) == null
+			if ok:
+				row = y
+				edge = x_edge
+	check(row >= 0, "前提：有一列在出生區邊上裡外都是空地")
+	if row < 0:
+		return
+	var start := Vector2i(edge + 3, row)
+	w.has_drone = false   # 只測出生區，不受建造範圍影響
+	game.select("wall")
+	game.press_left(start)
+	game.pointer_moved(Vector2i(edge - 2, row), L)
+	game.end_gesture()
+	for x in range(edge - 2, start.x + 1):
+		var c := Vector2i(x, row)
+		if x < edge:
+			check(w.building_at(c) == null, "出生區裡沒有蓋 %s" % c)
+		else:
+			check(w.building_at(c) != null and w.building_at(c).type == "wall", "出生區外的牆蓋了 %s" % c)
+	check(game.message == World.MSG_SPAWN, "提示說太靠近出生點：%s" % game.message)
+	game.cancel()
+	game.start_level(0)
