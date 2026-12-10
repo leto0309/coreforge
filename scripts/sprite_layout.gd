@@ -9,4 +9,6 @@ const TANK_GLASS := Rect2(0.36, 0.17, 0.28, 0.66)     ## 水箱的觀察窗：�
 const PIPE_CORE := 0.14                               ## 水管中間的水道寬（有水時畫成藍色）
 const PUMP_ROTOR := 0.5                               ## 幫浦葉輪貼圖畫多大（一格的比例）
 const DRONE_SIZE := 30.0                              ## 無人機機身貼圖畫多大（像素）
+const GENERATOR_WINDOW := Rect2(0.3, 0.42, 0.4, 0.28)  ## 發電機爐口：燒煤時的火光畫在這裡
+const SPARK_TIP := Vector2(0.5, 0.5)                  ## 電弧塔頂端的球：電弧從這裡射出（也是充好電時發光的地方）
 const DRONE_ROTOR := 0.25                             ## 旋翼中心離機身中心（機身貼圖邊長的比例，x、y 各這麼多）

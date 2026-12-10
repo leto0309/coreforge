@@ -171,6 +171,8 @@ const WATER_DEEP := Color("1d4560")
 const WATER_HI := Color("6cc6f2")
 const FIRE_DARK := Color("3a1a10")
 const JUNCTION_ACCENT := Color("d8a640")
+const POWER := Color("f2c14e")      ## 電力的顏色（節點、線圈、連線）
+const MEND := Color("7fe3a0")       ## 修理信標的綠色
 
 
 ## 護欄：一條直的金屬條（左亮右暗）加鉚釘。
@@ -403,6 +405,104 @@ func pipe_hub() -> Image:
 	var core := 128.0 * Layout.PIPE_CORE
 	cv.circle(64, 64, core * 0.5 + 3, Color("1c2026"))
 	cv.circle(64, 64, core * 0.5 + 1, Color("2a2e36"))
+	return cv.finish()
+
+
+## 燃煤發電機：厚重機身，中間爐口（遊戲燒煤時畫火光），左上進煤口，右邊兩組銅線圈，下面警示帶。
+func generator() -> Image:
+	var cv := Canvas.new(128, 128, SS)
+	cv.chamfer(2, 2, 124, 124, 12, M_SHADOW)
+	cv.bevel(5, 5, 118, 118, 7, M_BASE, M_LIGHT, M_DARK)
+	var w: Rect2 = Layout.GENERATOR_WINDOW
+	var win := Rect2(w.position * 128.0, w.size * 128.0)
+	cv.chamfer(win.position.x - 6, win.position.y - 6, win.size.x + 12, win.size.y + 12, 5, M_SHADOW)
+	cv.chamfer(win.position.x - 3, win.position.y - 3, win.size.x + 6, win.size.y + 6, 4, Color("8c4a3f"))
+	cv.rect(win.position.x, win.position.y, win.size.x, win.size.y, FIRE_DARK)
+	for i in 3:   # 爐口的格柵
+		var x := win.position.x + win.size.x * (i + 1) / 4.0
+		cv.rect(x - 1.5, win.position.y, 3, win.size.y, Color("2a1510"))
+	cv.chamfer(14, 14, 34, 24, 5, M_DARK)   # 進煤口
+	cv.rect(18, 18, 26, 16, Color("161613"))
+	for i in 3:
+		cv.rect(20, 21 + i * 5, 22, 2, Color("2b2b26"))
+	for y: float in [20.0, 34.0]:   # 銅線圈
+		cv.rect(80, y - 4, 34, 10, M_SHADOW)
+		for k in 6:
+			cv.rect(82 + k * 5.2, y - 3, 3.4, 8, COPPER_ACCENT.darkened(0.1 if k % 2 == 0 else 0.3))
+	cv.circle(97, 51, 5, M_SHADOW)
+	cv.circle(97, 51, 3.4, POWER)
+	cv.rect(12, 100, 104, 14, M_SHADOW)
+	cv.hazard(14, 102, 100, 10, 7.0)
+	_rivets_square(cv, 11, 128, 2.6)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 120
+	cv.grime(rng, 0.05)
+	return cv.finish()
+
+
+## 電力節點：小底座上一根短柱，頂端是發光的接線頭（連線從中心畫出去）。
+func power_node() -> Image:
+	var cv := Canvas.new(128, 128, SS)
+	cv.chamfer(22, 22, 84, 84, 16, M_SHADOW)
+	cv.bevel(26, 26, 76, 76, 6, M_BASE, M_LIGHT, M_DARK)
+	for p: Vector2 in [Vector2(34, 34), Vector2(94, 34), Vector2(34, 94), Vector2(94, 94)]:
+		cv.rivet(p.x, p.y, 2.6)
+	cv.circle(64, 64, 22, M_SHADOW)
+	cv.shaded_circle(64, 64, 19, M_MID)
+	cv.ring(64, 64, 13, 16, POWER.darkened(0.35))
+	cv.circle(64, 64, 11, POWER)
+	cv.circle(60, 60, 4.5, Color("fff4c8"))
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 121
+	cv.grime(rng, 0.04)
+	return cv.finish()
+
+
+## 電弧塔：八角底座上一座線圈塔（一圈圈銅線，從上面看是同心圓），頂端一顆金屬球（電弧從這裡射出）。
+func spark_tower() -> Image:
+	var cv := Canvas.new(128, 128, SS)
+	cv.chamfer(3, 3, 122, 122, 18, M_SHADOW)
+	cv.chamfer(6, 6, 116, 116, 16, M_BASE)
+	cv.chamfer(6, 6, 116, 8, 4, M_LIGHT)
+	cv.chamfer(16, 16, 96, 96, 12, M_DARK)
+	var tip: Vector2 = Layout.SPARK_TIP * 128.0
+	for i in 4:   # 線圈：外大內小，銅色和暗色交替
+		var r := 44.0 - i * 8.0
+		cv.circle(tip.x, tip.y, r, M_SHADOW)
+		cv.ring(tip.x, tip.y, r - 5.0, r - 1.0, COPPER_ACCENT.darkened(0.15 + 0.1 * (i % 2)))
+	cv.circle(tip.x, tip.y, 14, M_SHADOW)
+	cv.shaded_circle(tip.x, tip.y, 12, Color("b9c4cc"))
+	cv.circle(tip.x - 4, tip.y - 4, 3.5, Color.WHITE)
+	for p: Vector2 in [Vector2(14, 64), Vector2(114, 64), Vector2(64, 14), Vector2(64, 114)]:
+		cv.rect(p.x - 5, p.y - 5, 10, 10, M_DARK)
+		cv.rect(p.x - 3, p.y - 3, 6, 6, POWER.darkened(0.3))
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 122
+	cv.grime(rng, 0.04)
+	return cv.finish()
+
+
+## 修理信標：方形底座，中間一個綠色十字發射器，四角是放射狀的導管。
+func mender() -> Image:
+	var cv := Canvas.new(128, 128, SS)
+	cv.chamfer(2, 2, 124, 124, 14, M_SHADOW)
+	cv.bevel(5, 5, 118, 118, 6, M_BASE, M_LIGHT, M_DARK)
+	for corner: Vector2 in [Vector2(-1, -1), Vector2(1, -1), Vector2(-1, 1), Vector2(1, 1)]:
+		var a := Vector2(64, 64) + corner * 22.0
+		var b := Vector2(64, 64) + corner * 46.0
+		cv.line(a, b, 9, M_SHADOW)
+		cv.line(a, b, 5, MEND.darkened(0.45))
+	cv.circle(64, 64, 30, M_SHADOW)
+	cv.shaded_circle(64, 64, 27, M_MID)
+	cv.ring(64, 64, 22, 26, MEND.darkened(0.3))
+	cv.circle(64, 64, 21, Color("1b2a20"))
+	cv.rect(57, 47, 14, 34, MEND)
+	cv.rect(47, 57, 34, 14, MEND)
+	cv.rect(59, 49, 4, 30, Color("d8ffe4"))
+	_rivets_square(cv, 13, 128, 2.6)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 123
+	cv.grime(rng, 0.04)
 	return cv.finish()
 
 
@@ -1120,6 +1220,10 @@ func outputs() -> Dictionary:
 		"res://assets/buildings/pipe-arm.png": pipe_arm(),
 		"res://assets/buildings/pipe-hub.png": pipe_hub(),
 		"res://assets/drone/drone.png": drone(),
+		"res://assets/buildings/generator.png": generator(),
+		"res://assets/buildings/power-node.png": power_node(),
+		"res://assets/buildings/spark-tower.png": spark_tower(),
+		"res://assets/buildings/mender.png": mender(),
 	}
 
 

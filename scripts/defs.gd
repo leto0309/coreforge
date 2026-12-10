@@ -5,7 +5,7 @@ const DEFS_PATH := "res://data/defs.json"
 ## 關卡可以覆寫的 rules 欄位；沒寫的一律沿用 rules。wave_list 只有關卡有。
 const LEVEL_RULE_KEYS := ["start_resources", "first_wave_delay", "wave_interval", "max_wave", "spawn_interval", "hp_growth", "waves", "ore_layout", "wave_list"]
 ## 建造選單的分類（依顯示順序）：id -> 顯示名稱。每個可建造的建築要有 category。
-const CATEGORIES := {"transport": "Transport", "mining": "Mining", "liquid": "Liquid", "crafting": "Crafting", "turret": "Turrets", "defense": "Defense"}
+const CATEGORIES := {"transport": "Transport", "mining": "Mining", "liquid": "Liquid", "power": "Power", "crafting": "Crafting", "turret": "Turrets", "defense": "Defense"}
 const LEVEL_MODES := ["defense", "assault"]   ## assault 的規則尚未實作，目前玩法和 defense 相同
 
 
@@ -48,8 +48,12 @@ static func validate(defs: Dictionary, strict: bool = true) -> String:
 		"junction": {"time": TYPE_FLOAT, "capacity": TYPE_FLOAT},
 		"pump": {"rate": TYPE_FLOAT}, "pipe": {"capacity": TYPE_FLOAT},
 		"tank": {"capacity": TYPE_FLOAT, "rate": TYPE_FLOAT},
+		"generator": {"time": TYPE_FLOAT, "power": TYPE_FLOAT},
+		"power_node": {"laser_range": TYPE_FLOAT, "max_links": TYPE_FLOAT},
+		"spark_tower": {"range": TYPE_FLOAT, "reload": TYPE_FLOAT, "damage": TYPE_FLOAT, "chain": TYPE_FLOAT, "chain_range": TYPE_FLOAT, "chain_falloff": TYPE_FLOAT, "power_use": TYPE_FLOAT},
+		"mender": {"range": TYPE_FLOAT, "reload": TYPE_FLOAT, "heal": TYPE_FLOAT, "power_use": TYPE_FLOAT},
 	}
-	var optional := ["pump", "pipe", "tank", "junction"]   # 後來加的建築：沒寫就是沒有（舊版資料）
+	var optional := ["pump", "pipe", "tank", "junction", "generator", "power_node", "spark_tower", "mender"]   # 後來加的建築：沒寫就是沒有（舊版資料）
 	for type in extra:
 		if not defs.buildings.has(type) and not optional.has(type):
 			return "Missing building definition buildings.%s" % type
@@ -79,9 +83,17 @@ static func validate(defs: Dictionary, strict: bool = true) -> String:
 			return "%s.category must be one of: %s" % [path, ", ".join(CATEGORIES.keys())]
 		if d.has("ammo") and typeof(d.ammo) == TYPE_DICTIONARY and d.ammo.is_empty():
 			return "%s.ammo must list at least one item" % path
-		for key in ["rate", "capacity"]:
+		for key in ["rate", "capacity", "time", "power", "laser_range", "range", "reload", "damage", "chain_range", "power_use"]:
 			if extra.get(type, {}).has(key) and d[key] <= 0.0:
 				return "%s.%s must be greater than 0" % [path, key]
+		if type == "power_node" and (d.max_links != floorf(d.max_links) or d.max_links < 1):
+			return "%s.max_links must be a whole number of at least 1" % path
+		if type == "spark_tower" and (d.chain != floorf(d.chain) or d.chain < 0):
+			return "%s.chain must be a whole number (0 or more)" % path
+		if type == "spark_tower" and (d.chain_falloff <= 0.0 or d.chain_falloff > 1.0):
+			return "%s.chain_falloff must be greater than 0 and at most 1" % path
+		if type == "mender" and (d.heal <= 0.0 or d.heal > 1.0):
+			return "%s.heal must be greater than 0 and at most 1" % path
 		if d.has("water_use") or d.has("water_tank") or d.has("water_boost"):
 			err = _need(d, path, {"water_use": TYPE_FLOAT, "water_tank": TYPE_FLOAT, "water_boost": TYPE_FLOAT})
 			if err != "":

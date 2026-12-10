@@ -47,7 +47,7 @@ const ORE_LAYOUT_V041 := {
 	"copper": [[0.69, 0.28], [0.67, 0.72], [0.52, 0.53]],
 	"coal": [[0.54, 0.12], [0.56, 0.85]],
 }
-const ACCEPTORS :=["conveyor", "core", "router", "junction", "smelter", "turret", "cannon"]
+const ACCEPTORS :=["conveyor", "core", "router", "junction", "smelter", "turret", "cannon", "generator"]
 
 
 class Building:
@@ -79,6 +79,10 @@ class Building:
 	var site := false                  ## 施工中（#16）：佔住格子、會被打，但完工前完全不運作
 	var build_total := 0.0             ## 施工中：總共要幾秒
 	var build_left := 0.0              ## 施工中：還要幾秒
+	var links: Array[int] = []         ## 電力（#17）：連到的電力建築 id（兩邊都記）
+	var grid := -1                     ## 電力：所在電網的索引（grids）；不是電力建築或還沒算是 -1
+	var fuel := 0.0                    ## 發電機：目前這塊煤還能燒幾秒
+	var burning := false               ## 發電機：這一步有沒有在發電
 
 	func center() -> Vector2:
 		return Vector2(pos) + Vector2(size, size) * 0.5
@@ -137,6 +141,8 @@ var route_cost: Dictionary = {}   ## 路線點 -> 和 flow 同樣成本的成本
 var wave := 0
 var max_wave := 10
 var refund_ratio := 1.0   ## 拆除（和輸送帶／分流器互換）退回成本的比例，無條件捨去；rules.refund_ratio，沒寫是 1
+var grids: Array = []      ## 電網（#17）：每個 {members, producers, consumers, prod, use, sat}，位置順序
+var power_dirty := true    ## 電力建築或連線變了：下一步重算電網
 var sites: Array = []      ## 施工中的建築，依放下的順序（無人機照這個順序一次蓋一個）
 ## 無人機正在蓋（或下一步要蓋）的工地：放下順序中第一個在範圍內的；遊戲結束就沒有。
 ## 每次現算，所以完工、拆掉、飛走、暫停中放下都不會留下過時的值。
@@ -727,6 +733,8 @@ func place(type: String, c: Vector2i, rot: int = 0) -> bool:
 			_refund(defs.buildings[existing.type].cost)
 		_remove_building(existing)
 	var b := _add_building(type, c, 1, posmod(rot, 4))
+	if is_power(b):   # 電力建築放下就自動接線（工地也先接好，完工才算進電網）
+		_auto_link(b)
 	var t := build_time(type)
 	if t > 0.0:   # 有無人機時要施工：先放工地，無人機依序蓋好才開始運作
 		b.site = true
@@ -819,6 +827,12 @@ func _add_building(type: String, pos: Vector2i, size: int, rot: int) -> Building
 
 
 func _remove_building(b: Building) -> void:
+	for id in b.links:   # 拆掉電力建築：對面也把這條線拿掉
+		var other: Building = buildings.get(id)
+		if other != null:
+			other.links.erase(b.id)
+	if is_power(b):
+		power_dirty = true
 	buildings.erase(b.id)
 	sites.erase(b)   # 工地被拆或被打爆：從施工佇列拿掉
 	_order_dirty = true
@@ -885,6 +899,11 @@ func offer(b: Building, item: String, from_cell: Vector2i) -> bool:
 			if not need.has(item) or b.inv.get(item, 0) >= BUFFER_CAP:
 				return false
 			b.inv[item] = b.inv.get(item, 0) + 1
+			return true
+		"generator":   # 只燒煤
+			if item != "coal" or b.inv.get("coal", 0) >= BUFFER_CAP:
+				return false
+			b.inv["coal"] = b.inv.get("coal", 0) + 1
 			return true
 		"turret", "cannon":
 			var ammo_def: Dictionary = defs.buildings[b.type].ammo
@@ -1187,6 +1206,191 @@ func _update_turret(b: Building, dt: float) -> void:
 		target.hp -= float(d.damage)
 	effects.append({"type": "shot", "a": c, "b": target.pos, "kind": b.type, "barrel": (b.shots - 1) % 2, "aim": b.aim,
 			"t": 0.08, "max": 0.08})
+
+
+# ---------------------------------------------------------------- 電力（#17）
+
+## 是不是電力建築：發電（power）、用電（power_use）或電力節點（laser_range）。
+func is_power(b: Building) -> bool:
+	var d: Dictionary = defs.buildings.get(b.type, {})
+	return d.has("power") or d.has("power_use") or d.has("laser_range")
+
+
+func is_node(b: Building) -> bool:
+	return defs.buildings.get(b.type, {}).has("laser_range")
+
+
+func max_links(b: Building) -> int:
+	return int(defs.buildings[b.type].max_links)
+
+
+func _link(a: Building, b: Building) -> void:
+	if a == b or a.links.has(b.id):
+		return
+	a.links.append(b.id)
+	b.links.append(a.id)
+	power_dirty = true
+
+
+## 放下電力建築時自動接線（像 Mindustry）。節點：連到 laser_range 內還沒接上電的電力建築，
+## 以及還有空位的其他節點，近的先、最多 max_links 條。其他電力建築：連到範圍內最近、還有空位的節點。
+## 同樣距離用位置（列、行）決定，結果和字典順序無關。
+func _auto_link(b: Building) -> void:
+	var c := b.center()
+	var near := func(list: Array) -> Array:
+		list.sort_custom(func(p, q):
+			var dp: float = p.center().distance_to(c)
+			var dq: float = q.center().distance_to(c)
+			if absf(dp - dq) > 1.0e-6:
+				return dp < dq
+			return p.pos.y < q.pos.y or (p.pos.y == q.pos.y and p.pos.x < q.pos.x))
+		return list
+	if is_node(b):
+		var reach := float(defs.buildings[b.type].laser_range)
+		var found: Array = []
+		for o in buildings.values():
+			if o != b and is_power(o) and o.center().distance_to(c) <= reach + 1.0e-6:
+				found.append(o)
+		for o in near.call(found):
+			if b.links.size() >= max_links(b):
+				break
+			if is_node(o):
+				if o.links.size() < max_links(o):
+					_link(b, o)
+			elif o.links.is_empty():
+				_link(b, o)
+		return
+	var nodes: Array = []
+	for o in buildings.values():
+		if is_node(o) and o.links.size() < max_links(o) and o.center().distance_to(c) <= float(defs.buildings[o.type].laser_range) + 1.0e-6:
+			nodes.append(o)
+	var sorted: Array = near.call(nodes)
+	if not sorted.is_empty():
+		_link(sorted[0], b)
+
+
+## 重算電網：從位置順序的第一棟電力建築開始，沿著連線找出連在一起的建築（工地不算、不導電）。
+func _rebuild_grids() -> void:
+	grids = []
+	for b in buildings.values():
+		b.grid = -1
+	for b in ordered_buildings():
+		if b.grid >= 0 or not is_power(b):
+			continue
+		var g := {"members": [], "producers": [], "consumers": [], "prod": 0.0, "use": 0.0, "sat": 0.0}
+		var index := grids.size()
+		var queue: Array = [b]
+		b.grid = index
+		while not queue.is_empty():
+			var cur: Building = queue.pop_front()
+			g.members.append(cur)
+			for id in cur.links:
+				var o: Building = buildings.get(id)
+				if o != null and not o.site and o.grid < 0:
+					o.grid = index
+					queue.append(o)
+		var by_pos := func(p, q): return p.pos.y < q.pos.y or (p.pos.y == q.pos.y and p.pos.x < q.pos.x)
+		g.members.sort_custom(by_pos)
+		for m in g.members:
+			var d: Dictionary = defs.buildings[m.type]
+			if d.has("power"):
+				g.producers.append(m)
+			if d.has("power_use"):
+				g.consumers.append(m)
+		grids.append(g)
+	power_dirty = false
+
+
+## 發電機燒煤；每個電網加總發電和用電，滿足率 = min(1, 發電 ÷ 用電)（沒有用電建築時是 1）。
+func _update_power(dt: float) -> void:
+	if power_dirty:
+		_rebuild_grids()
+	for b in buildings_of("generator"):
+		_update_generator(b, dt)
+	for g in grids:
+		var prod := 0.0
+		for p in g.producers:
+			if p.burning:
+				prod += float(defs.buildings[p.type].power)
+		var use := 0.0
+		for q in g.consumers:
+			use += float(defs.buildings[q.type].power_use)
+		g.prod = prod
+		g.use = use
+		g.sat = 1.0 if use <= 0.0 else clampf(prod / use, 0.0, 1.0)
+
+
+## 發電機：這塊煤燒完了就再丟一個（有的話）；有在燒的這一步就發電。
+func _update_generator(b: Building, dt: float) -> void:
+	if b.fuel <= TIME_EPS and b.inv.get("coal", 0) > 0:
+		b.inv["coal"] -= 1
+		b.fuel += float(defs.buildings[b.type].time)
+	b.burning = b.fuel > TIME_EPS
+	if b.burning:
+		b.fuel = maxf(b.fuel - dt, 0.0)
+
+
+## 用電建築這一步的電力滿足率（0..1）；不在電網裡（工地、資料錯）是 0。
+func power_satisfaction(b: Building) -> float:
+	if b.grid < 0 or b.grid >= grids.size():
+		return 0.0
+	return float(grids[b.grid].sat)
+
+
+## 電弧塔：裝填照滿足率前進；打範圍內最近的敵人，電弧再跳到附近 chain 個沒被打到的敵人（每跳傷害乘 chain_falloff）。
+func _update_spark_tower(b: Building, dt: float) -> void:
+	var d: Dictionary = defs.buildings[b.type]
+	var sat := power_satisfaction(b)
+	b.cooldown = maxf(b.cooldown - dt * sat, 0.0)
+	if sat <= 0.0 or b.cooldown > TIME_EPS:
+		return
+	var c := b.center()
+	var target: Enemy = nearest_enemy(c, float(d.range))
+	if target == null:
+		return
+	b.cooldown = float(d.reload)
+	b.aim = (target.pos - c).angle()
+	b.shots += 1
+	var hit: Array = [target]
+	var points: Array = [c, target.pos]
+	var damage := float(d.damage)
+	target.hp -= damage
+	var from := target
+	for i in int(d.chain):
+		damage *= float(d.chain_falloff)
+		var best: Enemy = null
+		var best_d := float(d.chain_range)
+		for e in enemies:
+			if e.hp <= 0.0 or hit.has(e):
+				continue
+			var dist: float = e.pos.distance_to(from.pos)
+			if dist <= best_d:
+				best_d = dist
+				best = e
+		if best == null:
+			break
+		best.hp -= damage
+		hit.append(best)
+		points.append(best.pos)
+		from = best
+	effects.append({"type": "arc", "a": c, "points": points, "t": 0.15, "max": 0.15, "seed": tick_no})
+
+
+## 修理信標：計時照滿足率前進，每 reload 秒把 range 格內的建築（不含工地）各修 heal 比例的耐久。
+func _update_mender(b: Building, dt: float) -> void:
+	var d: Dictionary = defs.buildings[b.type]
+	b.progress += dt * power_satisfaction(b)
+	if b.progress + TIME_EPS < float(d.reload):
+		return
+	b.progress = maxf(b.progress - float(d.reload), 0.0)
+	var c := b.center()
+	var r := float(d.range)
+	var healed := false
+	for o in ordered_buildings():
+		if o.hp < o.max_hp and o.center().distance_to(c) <= r + 1.0e-6:
+			o.hp = minf(o.max_hp, o.hp + o.max_hp * float(d.heal))
+			healed = true
+	effects.append({"type": "mend", "a": c, "r": r, "t": 0.5, "max": 0.5, "healed": healed})
 
 
 func nearest_enemy(from: Vector2, max_range: float) -> Enemy:
@@ -1589,6 +1793,7 @@ func ordered_buildings() -> Array:
 		_logistics = _ordered.filter(func(b): return LOGISTICS_TYPES.has(b.type))
 		_turrets = _ordered.filter(func(b): return b.type == "turret" or b.type == "cannon")
 		_order_dirty = false
+		power_dirty = true   # 建築變了（新蓋、拆掉、工地完工）：電網要重算
 	return _ordered
 
 
@@ -1638,9 +1843,15 @@ func step(dt: float = TICK) -> void:
 	# 交叉器在物流之後一起出貨：分流器已經送完、熔爐已經加工，下游的狀態不看左右擺放（更新順序）
 	for b in buildings_of("junction"):
 		_update_junction(b)
+	# 電力：發電機燒這一步送到的煤，再算每個電網的滿足率（用電建築這一步照它運作）
+	_update_power(dt)
 	# 2. 戰鬥：本步送到的彈藥一律可用。機槍塔與加農砲依位置順序一起更新（與原本相同）
 	for b in _turrets:
 		_update_turret(b, dt)
+	for b in buildings_of("spark_tower"):
+		_update_spark_tower(b, dt)
+	for b in buildings_of("mender"):
+		_update_mender(b, dt)
 	for e in enemies:
 		if e.hp <= 0.0:
 			continue   # 這一步已被砲塔擊殺的敵人不再行動

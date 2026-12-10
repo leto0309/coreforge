@@ -34,6 +34,11 @@ const TANK := preload("res://assets/buildings/tank.png")
 const PIPE_ARM := preload("res://assets/buildings/pipe-arm.png")
 const PIPE_HUB := preload("res://assets/buildings/pipe-hub.png")
 const DRONE := preload("res://assets/drone/drone.png")
+const GENERATOR := preload("res://assets/buildings/generator.png")
+const POWER_NODE := preload("res://assets/buildings/power-node.png")
+const SPARK_TOWER := preload("res://assets/buildings/spark-tower.png")
+const MENDER := preload("res://assets/buildings/mender.png")
+const C_POWER := Color("f2c14e")   ## 電力：連線、閃電標記
 const Layout = preload("res://scripts/sprite_layout.gd")   ## 火光、水位、水道、旋翼在貼圖上的位置（tools/art_gen.gd 也用）
 const TS := 32.0                 ## 每格像素
 const MAX_STEPS_PER_FRAME := 8   ## 掉幀時最多補幾個模擬步
@@ -773,6 +778,13 @@ func hover_text() -> String:
 				s += "  Water %.1f/%d" % [b.water, int(d.capacity)]
 			"tank":
 				s += "  Water %d/%d" % [int(b.water), int(d.capacity)]
+			"generator":
+				s += "  Coal %d%s" % [b.inv.get("coal", 0), "  Burning" if b.burning else ""]
+			"power_node":
+				s += "  Links %d/%d" % [b.links.size(), int(d.max_links)]
+		if world.is_power(b) and b.grid >= 0 and b.grid < world.grids.size():   # 電網：發電 / 用電（滿足率）
+			var g: Dictionary = world.grids[b.grid]
+			s += "  Power %.1f / %.1f" % [g.prod, g.use] + (" (%d%%)" % roundi(g.sat * 100.0) if g.use > 0.0 else "")
 		if d.has("water_use"):
 			# 有幫浦的關卡一律顯示（沒水時 0.0 最需要看到）；沒有水的關卡不顯示
 			if b.water > 0.0 or b.boost > 0.0 or Defs.buildable_types(defs, world.level).has("pump"):
@@ -819,6 +831,7 @@ func _draw() -> void:
 		if px.intersects(Rect2(Vector2(b.pos) * TS, Vector2(b.size, b.size) * TS)):
 			_draw_building(b)
 			visible.append(b)
+	_draw_power_links(visible)
 	# 貨物最後畫：停在格線上的物品不會被後蓋的鄰格建築蓋住（和建造順序無關）
 	for b in visible:
 		_draw_cargo(b)
@@ -1256,6 +1269,20 @@ func _draw_building(b: World.Building) -> void:
 			_draw_cannon(b, r, c)
 		"wall":
 			draw_texture_rect(WALL_ARMOR, r, false)
+		"generator":
+			draw_texture_rect(GENERATOR, r, false)
+			if b.burning:   # 燒煤時爐口有火光（會閃）
+				var wnd: Rect2 = Layout.GENERATOR_WINDOW
+				var flick := 0.55 + 0.25 * sin(world.time * 13.0 + b.pos.x)
+				draw_rect(Rect2(r.position + wnd.position * r.size, wnd.size * r.size), Color(1.0, 0.5, 0.15, flick))
+		"power_node":
+			draw_texture_rect(POWER_NODE, r, false)
+		"spark_tower":
+			draw_texture_rect(SPARK_TOWER, r, false)
+			if not b.site and b.cooldown <= World.TIME_EPS and world.power_satisfaction(b) > 0.0:   # 充好電：頂端的球發光
+				draw_circle(r.position + Layout.SPARK_TIP * r.size, 4.5, Color(0.75, 0.95, 1.0, 0.55 + 0.3 * sin(world.time * 9.0)))
+		"mender":
+			draw_texture_rect(MENDER, r, false)
 		"core":
 			draw_texture_rect(CORE_FORTRESS, r, false)
 			for corner in [Vector2(1, 1), Vector2(-1, 1), Vector2(1, -1), Vector2(-1, -1)]:
@@ -1277,6 +1304,10 @@ func _draw_building(b: World.Building) -> void:
 		var bar := Rect2(r.position + Vector2(3, r.size.y - 6), Vector2(r.size.x - 6, 3))
 		draw_rect(bar, Color(0, 0, 0, 0.7))
 		draw_rect(Rect2(bar.position, Vector2(bar.size.x * done, bar.size.y)), Color("68d6ff"))
+	if not b.site and defs.buildings[b.type].has("power_use"):   # 電不夠：黃色閃電；沒電：紅色閃電
+		var sat := world.power_satisfaction(b)
+		if sat < 0.999:
+			_draw_bolt(r.position + Vector2(r.size.x - 8, 9), Color(1, 0.3, 0.25) if sat <= 0.0 else C_POWER)
 	if b.hp < b.max_hp and not b.site:
 		var w := r.size.x - 4
 		draw_rect(Rect2(r.position + Vector2(2, -5), Vector2(w, 3)), Color(0, 0, 0, 0.6))
@@ -1386,6 +1417,45 @@ func _draw_flower(p: Vector2, rad: float, heading: float, row: int, frame: int) 
 	draw_set_transform(Vector2.ZERO)
 
 
+## 電力連線：兩棟建築中心之間一條發光的線（每條線只畫一次；有一端在畫面上就畫）。工地的線比較暗。
+func _draw_power_links(visible: Array) -> void:
+	for b in visible:
+		for id in b.links:
+			var o = world.buildings.get(id)
+			if o == null or (id < b.id and visible.has(o)):
+				continue
+			var a: Vector2 = b.center() * TS
+			var z: Vector2 = o.center() * TS
+			var dim := 0.4 if b.site or o.site else 1.0
+			draw_line(a, z, Color(C_POWER, 0.28 * dim), 4.0)
+			draw_line(a, z, Color(1.0, 0.93, 0.7, 0.75 * dim), 1.5)
+			for p: Vector2 in [a, z]:
+				draw_circle(p, 3.0, Color(C_POWER, 0.8 * dim))
+
+
+## 小閃電（電力不足標記）。
+func _draw_bolt(p: Vector2, col: Color) -> void:
+	var pts := PackedVector2Array([p + Vector2(1, -6), p + Vector2(-4, 1), p + Vector2(0, 1), p + Vector2(-2, 7), p + Vector2(4, -1), p + Vector2(0, -1)])
+	draw_colored_polygon(pts, Color(0, 0, 0, 0.6))
+	draw_colored_polygon(PackedVector2Array(Array(pts).map(func(q): return p + (q - p) * 0.8)), col)
+
+
+## 電弧：在每兩個點之間畫一條抖動的折線（每幀換一個形狀），外面一層淡藍的光。
+func _draw_arc_fx(points: Array, alpha: float, seed_value: int) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_value * 7919 + int(world.time * 30.0)
+	for i in points.size() - 1:
+		var a: Vector2 = points[i] * TS
+		var z: Vector2 = points[i + 1] * TS
+		var n := (z - a).orthogonal().normalized()
+		var line := PackedVector2Array([a])
+		for k in range(1, 6):
+			line.append(a.lerp(z, k / 6.0) + n * rng.randf_range(-5.0, 5.0))
+		line.append(z)
+		draw_polyline(line, Color(0.5, 0.85, 1.0, 0.35 * alpha), 5.0)
+		draw_polyline(line, Color(0.9, 0.98, 1.0, alpha), 1.8)
+
+
 func _draw_effects(px: Rect2) -> void:
 	for fx in world.effects:
 		if not px.has_point(fx.a * TS) and not (fx.type == "shot" and px.has_point(fx.b * TS)):
@@ -1403,6 +1473,10 @@ func _draw_effects(px: Rect2) -> void:
 				_draw_flower(fx.a * TS, fx.radius * TS, fx.heading, 2, mini(3, floori((1.0 - a) * 4.0)))
 			"slime_hit", "acid_hit":
 				_draw_slime_impact(fx.a * TS, 1.0 - a, fx.type == "acid_hit")
+			"arc":
+				_draw_arc_fx(fx.points, a, fx.seed)
+			"mend":   # 修理：綠色的圈往外擴散
+				draw_arc(fx.a * TS, fx.r * TS * (1.0 - a * 0.85), 0, TAU, 40, Color(0.5, 1.0, 0.65, a * (0.8 if fx.healed else 0.35)), 2.0, true)
 
 
 func _draw_slime_impact(center: Vector2, progress: float, acid: bool) -> void:

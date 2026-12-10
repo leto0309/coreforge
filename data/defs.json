@@ -32,6 +32,16 @@
 	  "desc": "Carries water in the direction of its arrow." },
 	"tank": { "name": "Water Tank", "category": "liquid", "cost": { "copper": 30 }, "hp": 200, "build_time": 2.0, "capacity": 1000, "rate": 30.0, "level_only": true,
 	  "desc": "Stores up to 1000 water. Fills from pumps and pipes and feeds neighboring pipes, drills and turrets." },
+	"generator": { "name": "Coal Generator", "category": "power", "cost": { "copper": 30 }, "hp": 120, "build_time": 1.5, "time": 2.0, "power": 6.0, "level_only": true,
+	  "desc": "Burns coal from conveyors and makes 6 power/s. Link it to a power node." },
+	"power_node": { "name": "Power Node", "category": "power", "cost": { "copper": 5 }, "hp": 40, "build_time": 0.3, "laser_range": 6.0, "max_links": 8, "level_only": true,
+	  "desc": "Links power buildings within 6 tiles into one grid. Links are made automatically when you build." },
+	"spark_tower": { "name": "Spark Tower", "category": "turret", "cost": { "copper": 35, "ingot": 4 }, "hp": 160, "build_time": 2.0,
+	  "range": 4.5, "reload": 0.6, "damage": 14, "chain": 2, "chain_range": 2.2, "chain_falloff": 0.7, "power_use": 3.0, "level_only": true,
+	  "desc": "Needs no ammo, only power (3/s). Zaps the nearest enemy, and the spark jumps to 2 more." },
+	"mender": { "name": "Repair Beacon", "category": "defense", "cost": { "copper": 25, "ingot": 2 }, "hp": 80, "build_time": 1.5,
+	  "range": 4.0, "reload": 2.0, "heal": 0.12, "power_use": 1.0, "level_only": true,
+	  "desc": "Uses power (1/s). Every 2 s it repairs buildings within 4 tiles by 12% of their HP." },
 	"core": { "name": "Core", "size": 3, "hp": 1500, "buildable": false,
 	  "desc": "Stores all resources. If it is destroyed, you lose." }
   },
@@ -64,8 +74,8 @@
 	  "description": "Hold off the bugs and keep your core alive.",
 	  "buildable": ["conveyor", "drill", "router", "junction", "smelter", "turret", "cannon", "wall"] },
 	{ "id": "level_2", "name": "Level 2", "mode": "defense",
-	  "description": "Stronger waves. Pump water to boost your base.",
-	  "buildable": ["conveyor", "drill", "router", "junction", "smelter", "turret", "cannon", "wall", "pump", "pipe", "tank"],
+	  "description": "Stronger waves. Pump water and burn coal for power.",
+	  "buildable": ["conveyor", "drill", "router", "junction", "smelter", "turret", "cannon", "wall", "pump", "pipe", "tank", "generator", "power_node", "spark_tower", "mender"],
 	  "map_size": [48, 48], "core_pos": [0.42, 0.459], "rock_count": 38,
 	  "ore_layout": {
 		"copper": [[0.543, 0.4, 1.5, 1.5], [0.724, 0.328, 3.7, 2.3], [0.147, 0.549, 3.1, 2.5]],
@@ -96,7 +106,7 @@
 	  ] },
 	{ "id": "level_3", "name": "Level 3", "mode": "assault",
 	  "description": "Assault on the enemy base (coming soon).",
-	  "buildable": ["conveyor", "drill", "router", "junction", "smelter", "turret", "cannon", "wall", "pump", "pipe", "tank"],
+	  "buildable": ["conveyor", "drill", "router", "junction", "smelter", "turret", "cannon", "wall", "pump", "pipe", "tank", "generator", "power_node", "spark_tower", "mender"],
 	  "water": [{ "pos": [0.72, 0.27], "radius": [3.5, 2.5] }, { "pos": [0.72, 0.74], "radius": [3.5, 2.5] }] }
   ]
 }

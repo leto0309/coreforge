@@ -54,6 +54,7 @@ func _run_all() -> void:
 		"test_wheel_zooms_otherwise",
 		"test_camera_height",
 		"test_spawn_zone_hover_and_drag",
+		"test_power_hover_text",
 		"test_offscreen_markers",
 		"test_wheel_rotation_debounce",
 		"test_r_key_still_rotates",
@@ -746,13 +747,13 @@ func test_pipe_keys_per_level() -> void:
 		"Left click: place", "Right click: cancel", "with nothing selected, demolish", "drag for more",
 		"X: demolish tool (click or drag)", "Q / Esc: cancel", "Space / P: pause", "F: 2x speed", "N: next wave",
 		"G: enemy paths", "H / F1", "Survive"]
-	for key in hints + ["wheel with a conveyor or pipe selected", "drag for conveyors, pipes and walls", "Water: pumps and pipes"]:
+	for key in hints + ["wheel with a conveyor or pipe selected", "drag for conveyors, pipes and walls", "Water boosts drills and turrets", "coal generators + nodes power"]:
 		check(help2.contains(key), "第 2 關說明提到「%s」" % key)
 	game.start_level(0)
 	var help1: String = game.hud.help_label.text
 	for key in hints + ["wheel with a conveyor selected", "drag for conveyors and walls"]:
 		check(help1.contains(key), "第 1 關說明提到「%s」" % key)
-	check(not help1.contains("Water") and not help1.contains("pipe"), "第 1 關說明沒有水")
+	check(not help1.contains("Water") and not help1.contains("pipe") and not help1.contains("power"), "第 1 關說明沒有水和電")
 
 
 ## 水管和輸送帶一樣可以拖曳連續放置，並自動轉向。
@@ -799,13 +800,14 @@ func test_pipe_drag() -> void:
 func test_build_menu() -> void:
 	var hud = game.hud
 	game.start_level(1)
-	check(hud.block_grids.keys() == ["transport", "mining", "liquid", "crafting", "turret", "defense"], "第 2 關的分類 %s" % [hud.block_grids.keys()])
+	check(hud.block_grids.keys() == ["transport", "mining", "liquid", "power", "crafting", "turret", "defense"], "第 2 關的分類 %s" % [hud.block_grids.keys()])
 	var expected := {"conveyor": "transport", "router": "transport", "drill": "mining", "pump": "liquid", "pipe": "liquid", "tank": "liquid",
-			"smelter": "crafting", "turret": "turret", "cannon": "turret", "wall": "defense"}
+			"generator": "power", "power_node": "power", "smelter": "crafting", "turret": "turret", "cannon": "turret", "spark_tower": "turret",
+			"wall": "defense", "mender": "defense"}
 	for type in expected:
 		check(hud.tool_buttons[type].get_parent() == hud.block_grids[expected[type]], "%s 在 %s" % [type, expected[type]])
 	check(hud.tool_buttons["demolish"].get_parent() == hud.category_col, "拆除按鈕在分類欄")
-	check(hud.category_buttons.size() == 6, "6 個分類按鈕")
+	check(hud.category_buttons.size() == 7, "7 個分類按鈕（第 2 關多了 Power）")
 	hud.category_buttons["mining"].pressed.emit()
 	hud.update_view()
 	check(hud.open_category == "mining" and hud.block_grids["mining"].visible and not hud.block_grids["transport"].visible, "點分類只顯示該分類")
@@ -1651,4 +1653,41 @@ func test_spawn_zone_hover_and_drag() -> void:
 			check(w.building_at(c) != null and w.building_at(c).type == "wall", "出生區外的牆蓋了 %s" % c)
 	check(game.message == World.MSG_SPAWN, "提示說太靠近出生點：%s" % game.message)
 	game.cancel()
+	game.start_level(0)
+
+
+## 電力（#17）：滑鼠提示顯示電網的發電 / 用電（滿足率）、發電機的煤、節點的連線數。
+func test_power_hover_text() -> void:
+	game.start_level(1)
+	var w = game.world
+	w.has_drone = false
+	w.resources.copper = 100000
+	w.resources.ingot = 1000
+	var base := Vector2i(-1, -1)
+	for y in range(3, w.h - 8):
+		for x in range(3, w.w - 10):
+			var ok := true
+			for dy in 4:
+				for dx in 8:
+					ok = ok and w.can_place("wall", Vector2i(x + dx, y + dy)) == ""
+			if ok and base.x < 0:
+				base = Vector2i(x, y)
+	w.place("generator", base)
+	w.place("power_node", base + Vector2i(2, 0))
+	w.place("spark_tower", base + Vector2i(4, 0))
+	w.place("spark_tower", base + Vector2i(4, 2))
+	w.place("mender", base + Vector2i(2, 2))
+	var g = w.building_at(base)
+	for i in 3:
+		w.offer(g, "coal", base + Vector2i(-1, 0))
+	w.step()
+	game.hover = base + Vector2i(2, 0)
+	var t: String = game.hover_text()
+	check(t.contains("Power Node") and t.contains("Links 4/8") and t.contains("Power 6.0 / 7.0 (86%)"), "節點：%s" % t)
+	game.hover = base
+	t = game.hover_text()
+	check(t.contains("Coal 2") and t.contains("Burning") and t.contains("Power 6.0 / 7.0"), "發電機：%s" % t)
+	game.hover = base + Vector2i(4, 0)
+	check(game.hover_text().contains("Power 6.0 / 7.0 (86%)"), "電弧塔：%s" % game.hover_text())
+	game.hover = Vector2i(-1, -1)
 	game.start_level(0)

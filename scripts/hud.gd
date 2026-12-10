@@ -256,9 +256,8 @@ func _help_text() -> String:
 	var types := Defs.buildable_types(game.defs, game.world.level)
 	var water := types.has("pipe")
 	var lines: Array = [
-		"Controls    G: enemy paths    H / F1: hide this help",
+		"G: enemy paths    H / F1: hide help    Zoom: wheel (Ctrl + wheel always)",   # 縮放併進第一行：第 2 關多了 Power 分類，選單變高
 		("Drone: WASD / arrows; it builds inside its circle, one at a time    Pan: middle drag" if game.world.has_drone else "Move: WASD / arrows / middle drag"),
-		"Zoom: wheel (Ctrl + wheel always)",   # 第 2 關最多 12 行（空行拿掉了），不會壓到建造選單
 		"Build: Tab / Shift+Tab picks a category, 1–9 a building",
 		"Rotate: R / Shift+R, or wheel with a %s selected" % ("conveyor or pipe" if water else "conveyor"),
 		"Left click: place; drag for %s" % ("conveyors, pipes and walls" if water else "conveyors and walls"),
@@ -268,8 +267,12 @@ func _help_text() -> String:
 		"Goal: drills → conveyors → core; turrets need ammo by conveyor",
 		"Survive %d waves to win" % game.world.max_wave,
 	]
-	if types.has("pump"):
+	if types.has("pump") and types.has("generator"):   # 同一行，說明面板不會壓到建造選單
+		lines.insert(lines.size() - 1, "Water boosts drills and turrets; coal generators + nodes power spark towers")
+	elif types.has("pump"):
 		lines.insert(lines.size() - 1, "Water: pumps and pipes speed up drills and turrets")
+	elif types.has("generator"):
+		lines.insert(lines.size() - 1, "Power: coal generators + nodes run spark towers and repair beacons")
 	return "
 ".join(lines)
 

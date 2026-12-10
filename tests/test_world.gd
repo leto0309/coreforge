@@ -27,6 +27,13 @@ func _initialize() -> void:
 		"test_drone_movement",
 		"test_spawn_zone",
 		"test_spawn_zone_drone",
+		"test_generator_fuel",
+		"test_power_auto_links",
+		"test_power_grids_and_satisfaction",
+		"test_power_order_independent",
+		"test_spark_tower",
+		"test_mender",
+		"test_power_level_and_validation",
 		"test_drone_validation",
 		"test_site_builds_in_time",
 		"test_site_queue_and_range",
@@ -2071,3 +2078,288 @@ func test_spawn_zone_drone() -> void:
 	var d0: float = wd.drone_pos.distance_to(s)
 	wd.move_drone(Vector2.RIGHT, 0.5)
 	check(wd.drone_pos.distance_to(s) > d0, "在出生區裡：可以往外飛")
+
+
+# ---------------------------------------------------------------- 電力（#17）
+
+## 空白地圖上放一排電力建築（沒有無人機：立刻蓋好）；回傳 World。
+func _power_world() -> World:
+	var wd := blank_world()
+	wd.resources.copper = 100000
+	wd.resources.ingot = 1000
+	return wd
+
+
+func _feed_coal(wd: World, g, n: int) -> void:
+	for i in n:
+		wd.offer(g, "coal", g.pos + Vector2i(-1, 0))
+
+
+## E1：發電機只收煤（最多 10 個），每 2 秒燒 1 個，燒的時候發電；沒煤就停。
+func test_generator_fuel() -> void:
+	var wd := _power_world()
+	wd.place("generator", Vector2i(4, 4))
+	var g = wd.building_at(Vector2i(4, 4))
+	check(not wd.offer(g, "copper", Vector2i(3, 4)) and wd.offer(g, "coal", Vector2i(3, 4)), "發電機只收煤")
+	_feed_coal(wd, g, 20)
+	check(g.inv.coal == World.BUFFER_CAP, "最多存 %d 個煤 (%d)" % [World.BUFFER_CAP, g.inv.coal])
+	g.inv.coal = 1
+	var t := float(defs.buildings.generator.time)
+	var burned_steps := 0
+	for i in int(round(t / World.TICK)) + 10:
+		wd.step()
+		if g.burning:
+			burned_steps += 1
+	check(burned_steps == int(round(t / World.TICK)), "1 個煤燒 %.1f 秒（%d 步）" % [t, burned_steps])
+	check(not g.burning and g.inv.coal == 0, "沒煤就不發電")
+	# 輸送帶送煤進來
+	wd.place("conveyor", Vector2i(3, 4), 0)
+	var belt = wd.building_at(Vector2i(3, 4))
+	wd.offer(belt, "coal", Vector2i(2, 4))
+	run(wd, 1.0)
+	check(g.burning or g.inv.get("coal", 0) > 0, "輸送帶送來的煤會被燒")
+
+
+## E2：節點自動接線（範圍、上限、近的先、只接還沒接電的建築）；之後放的建築接到最近的節點。
+func test_power_auto_links() -> void:
+	var wd := _power_world()
+	wd.place("generator", Vector2i(2, 5))
+	wd.place("mender", Vector2i(13, 5))   # 離節點 8 格：範圍外
+	wd.place("power_node", Vector2i(5, 5))
+	var node = wd.building_at(Vector2i(5, 5))
+	var gen = wd.building_at(Vector2i(2, 5))
+	var far = wd.building_at(Vector2i(13, 5))
+	check(node.links == [gen.id] and gen.links == [node.id], "節點接到範圍內的發電機（兩邊都記）")
+	check(far.links.is_empty(), "範圍外的不接")
+	wd.place("spark_tower", Vector2i(8, 5))
+	var tower = wd.building_at(Vector2i(8, 5))
+	check(tower.links == [node.id] and node.links.has(tower.id), "後來放的電力建築接到節點")
+	wd.place("power_node", Vector2i(10, 5))
+	var node2 = wd.building_at(Vector2i(10, 5))
+	check(node2.links.has(node.id) and node2.links.has(far.id) and not node2.links.has(tower.id), "第二個節點：接到另一個節點和還沒接電的建築，不重複接已經有電的 (%s)" % [node2.links])
+	# 上限：一圈 10 個修理信標，節點只接最近的 8 個
+	var wb := _power_world()
+	var spots: Array = []
+	for y in range(2, 9):
+		for x in range(2, 9):
+			if Vector2i(x, y) != Vector2i(5, 5) and spots.size() < 10:
+				spots.append(Vector2i(x, y))
+	for c in spots:
+		wb.place("mender", c)
+	wb.place("power_node", Vector2i(5, 5))
+	var n = wb.building_at(Vector2i(5, 5))
+	check(n.links.size() == int(defs.buildings.power_node.max_links), "節點最多 %d 條線 (%d)" % [int(defs.buildings.power_node.max_links), n.links.size()])
+	var linked_far := 0.0
+	var unlinked_near := INF
+	for c in spots:
+		var m = wb.building_at(c)
+		var dist: float = m.center().distance_to(n.center())
+		if m.links.is_empty():
+			unlinked_near = minf(unlinked_near, dist)
+		else:
+			linked_far = maxf(linked_far, dist)
+	check(linked_far <= unlinked_near, "先接近的（接到的最遠 %.2f ≤ 沒接到的最近 %.2f）" % [linked_far, unlinked_near])
+
+
+## E3：電網加總發電和用電；滿足率 = min(1, 發電 ÷ 用電)；不同電網不共用；拆節點會拆開電網；工地不算。
+func test_power_grids_and_satisfaction() -> void:
+	var wd := _power_world()
+	wd.place("generator", Vector2i(2, 3))
+	wd.place("power_node", Vector2i(4, 3))
+	wd.place("spark_tower", Vector2i(6, 3))
+	wd.place("spark_tower", Vector2i(6, 4))
+	var gen = wd.building_at(Vector2i(2, 3))
+	var t1 = wd.building_at(Vector2i(6, 3))
+	_feed_coal(wd, gen, 10)
+	wd.step()
+	check(is_equal_approx(wd.power_satisfaction(t1), 1.0), "發電 6、用電 6：滿足率 1 (%.3f)" % wd.power_satisfaction(t1))
+	wd.place("mender", Vector2i(4, 5))
+	wd.step()
+	check(is_equal_approx(wd.power_satisfaction(t1), 6.0 / 7.0), "再加一個修理信標（用電 7）：滿足率 6/7 (%.3f)" % wd.power_satisfaction(t1))
+	var g: Dictionary = wd.grids[t1.grid]
+	check(is_equal_approx(g.prod, 6.0) and is_equal_approx(g.use, 7.0), "電網記下發電 %.1f、用電 %.1f" % [g.prod, g.use])
+	# 另一個電網：沒有發電機，不會分到電
+	wd.place("power_node", Vector2i(14, 8))
+	wd.place("spark_tower", Vector2i(16, 8))
+	var t3 = wd.building_at(Vector2i(16, 8))
+	wd.step()
+	check(t3.grid != t1.grid and wd.power_satisfaction(t3) == 0.0, "另一個沒有發電機的電網：沒電")
+	# 拆掉節點：塔和發電機分開，塔沒電
+	wd.demolish(Vector2i(4, 3))
+	wd.step()
+	check(wd.power_satisfaction(t1) == 0.0 and gen.grid != t1.grid, "拆掉節點：電網拆開，塔沒電")
+	# 煤燒完：發電 0
+	var w2 := _power_world()
+	w2.place("generator", Vector2i(2, 3))
+	w2.place("power_node", Vector2i(4, 3))
+	w2.place("mender", Vector2i(6, 3))
+	var m = w2.building_at(Vector2i(6, 3))
+	w2.step()
+	check(w2.power_satisfaction(m) == 0.0, "發電機沒煤：滿足率 0")
+	# 工地不算在電網裡，也不導電
+	var w3 := _power_world()
+	w3.has_drone = true
+	w3.drone_pos = Vector2(5, 3)
+	w3.drone_range = 100.0
+	w3.place("generator", Vector2i(2, 3))
+	w3.finish_all_sites()
+	w3.place("power_node", Vector2i(4, 3))   # 工地
+	w3.finish_all_sites()
+	w3.place("mender", Vector2i(6, 3))
+	var site = w3.building_at(Vector2i(6, 3))
+	check(site.site, "前提：修理信標還是工地")
+	w3.step()
+	check(site.grid == -1 and site.links.size() == 1, "工地先接好線，但不算在電網裡")
+	w3.finish_all_sites()
+	_feed_coal(w3, w3.building_at(Vector2i(2, 3)), 5)
+	w3.step()
+	check(site.grid >= 0 and w3.power_satisfaction(site) == 1.0, "完工後加入電網、有電")
+
+
+## E7：同一組建築用不同順序蓋，電網成員和滿足率都一樣。
+func test_power_order_independent() -> void:
+	var layout := [["generator", Vector2i(2, 4)], ["spark_tower", Vector2i(7, 4)], ["mender", Vector2i(5, 7)], ["power_node", Vector2i(5, 4)]]
+	var results: Array = []
+	for order in [[0, 1, 2, 3], [3, 0, 1, 2], [3, 2, 1, 0], [1, 3, 0, 2]]:
+		var wd := _power_world()
+		for i in order:
+			wd.place(layout[i][0], layout[i][1])
+		_feed_coal(wd, wd.building_at(Vector2i(2, 4)), 3)
+		wd.step()
+		var members: Array = []
+		for item in layout:
+			var b = wd.building_at(item[1])
+			members.append(b.grid == wd.building_at(Vector2i(5, 4)).grid)
+		results.append([members, snappedf(wd.power_satisfaction(wd.building_at(Vector2i(7, 4))), 0.0001)])
+	check(results.all(func(r): return r == results[0]), "不同建造順序：電網和滿足率一樣 %s" % [results])
+
+
+## E4：電弧塔只用電：打最近的敵人，再跳到附近 2 個（傷害遞減）；電不夠時變慢，沒電不開火。
+func test_spark_tower() -> void:
+	var d: Dictionary = defs.buildings.spark_tower
+	var wd := _power_world()
+	wd.place("generator", Vector2i(2, 5))
+	wd.place("power_node", Vector2i(4, 5))
+	wd.place("spark_tower", Vector2i(6, 5))
+	wd.place("spark_tower", Vector2i(2, 9))   # 第二座塔（打不到那些敵人）：發電 6 = 用電 6
+	var tower = wd.building_at(Vector2i(6, 5))
+	_feed_coal(wd, wd.building_at(Vector2i(2, 5)), 10)
+	var tc: Vector2 = tower.center()
+	var es: Array = []
+	for off in [Vector2(2.0, 0), Vector2(3.5, 0), Vector2(5.0, 0), Vector2(9.0, 0)]:   # 第 4 隻離第 3 隻 4 格：跳不過去
+		var e = wd.spawn_enemy("brute", tc + off)
+		e.speed = 0.0
+		e.hp = 10000.0
+		e.shot_damage = 0.0   # 不打建築（每發傷害在出生時就算好了）
+		es.append(e)
+	wd.step()
+	var dmg: Array = es.map(func(e): return 10000.0 - e.hp)
+	var d0 := float(d.damage)
+	check(is_equal_approx(dmg[0], d0) and is_equal_approx(dmg[1], d0 * d.chain_falloff) and is_equal_approx(dmg[2], d0 * d.chain_falloff * d.chain_falloff) and dmg[3] == 0.0,
+		"打最近的，再跳兩隻（傷害遞減），太遠的不跳：%s" % [dmg])
+	check(tower.ammo == 0, "不用彈藥")
+	# 射速：滿電每 reload 秒一發；用電加倍（滿足率 0.5）時慢一倍
+	var shots_at := func(world: World, b, seconds: float) -> int:
+		var s0: int = b.shots
+		for i in int(round(seconds / World.TICK)):
+			world.step()
+		return b.shots - s0
+	var full: int = shots_at.call(wd, tower, 6.0)
+	check(full == int(round(6.0 / float(d.reload))), "滿電：6 秒 %d 發" % full)
+	wd.place("spark_tower", Vector2i(3, 1))
+	wd.place("spark_tower", Vector2i(1, 9))   # 用電 12、發電 6：滿足率 0.5（都打不到那些敵人）
+	_feed_coal(wd, wd.building_at(Vector2i(2, 5)), 10)
+	wd.step()
+	check(is_equal_approx(wd.power_satisfaction(tower), 0.5), "前提：滿足率 0.5")
+	var half: int = shots_at.call(wd, tower, 6.0)
+	check(absi(half - full / 2) <= 1, "滿足率 0.5：射速減半（%d 發，滿電 %d）" % [half, full])
+	# 沒電：不開火
+	var wn := _power_world()
+	wn.place("spark_tower", Vector2i(6, 5))
+	var lone = wn.building_at(Vector2i(6, 5))
+	var e2 = wn.spawn_enemy("crawler", lone.center() + Vector2(1.5, 0))
+	e2.speed = 0.0
+	e2.shot_damage = 0.0
+	var hp0: float = e2.hp
+	run(wn, 2.0)
+	check(lone.shots == 0 and e2.hp == hp0, "沒接電：不開火")
+
+
+## E5：修理信標每 2 秒修 4 格內的建築 12%；電不夠時按比例變慢；沒電不修；工地不修。
+func test_mender() -> void:
+	var d: Dictionary = defs.buildings.mender
+	var wd := _power_world()
+	wd.place("generator", Vector2i(2, 5))
+	wd.place("power_node", Vector2i(4, 5))
+	wd.place("mender", Vector2i(6, 5))
+	wd.place("wall", Vector2i(8, 5))
+	wd.place("wall", Vector2i(11, 5))   # 5 格外
+	_feed_coal(wd, wd.building_at(Vector2i(2, 5)), 10)
+	var nearw = wd.building_at(Vector2i(8, 5))
+	var farw = wd.building_at(Vector2i(11, 5))
+	nearw.hp = 10.0
+	farw.hp = 10.0
+	run(wd, float(d.reload) - 0.1)
+	check(nearw.hp == 10.0, "還沒到 %.0f 秒不修" % d.reload)
+	run(wd, 0.2)
+	check(is_equal_approx(nearw.hp, 10.0 + nearw.max_hp * float(d.heal)) and farw.hp == 10.0, "到了：範圍內修 %d%%，範圍外不修（%.1f / %.1f）" % [int(d.heal * 100), nearw.hp, farw.hp])
+	# 滿足率 0.75：發電 6、用電 8（2 座電弧塔 + 2 個信標），要 2 ÷ 0.75 秒才修一次
+	var wh := _power_world()
+	wh.place("generator", Vector2i(2, 5))
+	wh.place("power_node", Vector2i(5, 5))
+	wh.place("spark_tower", Vector2i(3, 3))
+	wh.place("spark_tower", Vector2i(3, 7))
+	var ms: Array = []
+	for c in [Vector2i(5, 3), Vector2i(5, 7)]:
+		wh.place("mender", c)
+		ms.append(wh.building_at(c))
+	_feed_coal(wh, wh.building_at(Vector2i(2, 5)), 10)
+	wh.place("wall", Vector2i(6, 5))
+	var wall = wh.building_at(Vector2i(6, 5))
+	wh.step()
+	var sat: float = wh.power_satisfaction(ms[0])
+	check(is_equal_approx(sat, 6.0 / 8.0), "前提：用電 8、滿足率 0.75 (%.3f)" % sat)
+	wall.hp = 1.0
+	run(wh, float(d.reload) + 0.2)
+	check(wall.hp == 1.0, "滿足率 0.75：%.0f 秒還沒修" % d.reload)
+	run(wh, float(d.reload) / sat - float(d.reload))
+	check(wall.hp > 1.0, "滿足率 0.75：大約 %.1f 秒修好" % (float(d.reload) / sat))
+	# 沒電不修
+	var wn := _power_world()
+	wn.place("mender", Vector2i(6, 5))
+	wn.place("wall", Vector2i(7, 5))
+	var w0 = wn.building_at(Vector2i(7, 5))
+	w0.hp = 5.0
+	run(wn, 5.0)
+	check(w0.hp == 5.0, "沒接電：不修")
+
+
+## E7：第 1 關不能蓋電力建築；第 2 關可以；Defs.validate() 檢查電力數值。
+func test_power_level_and_validation() -> void:
+	var l1 := World.new(defs, World.DEFAULT_W, World.DEFAULT_H, World.DEFAULT_SEED, true, defs.levels[0])
+	var l2 := World.new(defs, World.DEFAULT_W, World.DEFAULT_H, World.DEFAULT_SEED, true, defs.levels[1])
+	for type in ["generator", "power_node", "spark_tower", "mender"]:
+		check(not Defs.allowed_in_level(defs, type, defs.levels[0]), "第 1 關不能蓋 %s" % type)
+		check(Defs.allowed_in_level(defs, type, defs.levels[1]) and Defs.allowed_in_level(defs, type, defs.levels[2]), "第 2、3 關可以蓋 %s" % type)
+		check(l1.can_place(type, Vector2i(20, 20)) == "This cannot be built", "第 1 關放 %s 被拒絕" % type)
+	check(l2.error == "", "第 2 關照常建立")
+	var cases := [
+		["generator", "power", 0.0, "buildings.generator.power must be greater than 0"],
+		["generator", "time", -1.0, "buildings.generator.time must be greater than 0"],
+		["power_node", "max_links", 2.5, "buildings.power_node.max_links must be a whole number of at least 1"],
+		["power_node", "laser_range", 0.0, "buildings.power_node.laser_range must be greater than 0"],
+		["spark_tower", "chain", -1.0, "buildings.spark_tower.chain must be a whole number (0 or more)"],
+		["spark_tower", "chain_falloff", 1.5, "buildings.spark_tower.chain_falloff must be greater than 0 and at most 1"],
+		["spark_tower", "power_use", 0.0, "buildings.spark_tower.power_use must be greater than 0"],
+		["mender", "heal", 0.0, "buildings.mender.heal must be greater than 0 and at most 1"],
+	]
+	for cs in cases:
+		var bad := defs.duplicate(true)
+		bad.buildings[cs[0]][cs[1]] = cs[2]
+		check(Defs.validate(bad) == cs[3], "%s.%s = %s 被拒絕：%s" % [cs[0], cs[1], cs[2], Defs.validate(bad)])
+	var old := defs.duplicate(true)
+	for type in ["generator", "power_node", "spark_tower", "mender"]:
+		old.buildings.erase(type)
+		for lv in old.levels:
+			lv.buildable.erase(type)
+	check(Defs.validate(old) == "", "沒有電力建築的舊資料照樣通過：%s" % Defs.validate(old))

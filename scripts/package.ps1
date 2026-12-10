@@ -129,7 +129,9 @@ Goal: drills mine ore, conveyors carry it to the core, and turrets protect the c
 Cannons need alloy from a smelter (copper + coal) and hit groups of enemies.
 A junction lets two conveyor lines cross. You can't build on a tile an enemy
 stands on, and demolishing refunds half the cost.
-On Level 2, pumps and pipes bring water that speeds up drills and turrets.
+On Level 2, pumps and pipes bring water that speeds up drills and turrets,
+and coal generators linked by power nodes run spark towers (no ammo needed)
+and repair beacons.
 Survive the last wave to win. Level 3 (assault) is not finished yet.
 
 $creditsBlock
