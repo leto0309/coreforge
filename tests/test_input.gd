@@ -1383,14 +1383,16 @@ func test_offscreen_markers() -> void:
 		# 箭頭指向它代表的東西
 		check(m.dir.is_normalized(), "方向是單位向量")
 	check(up_ok, "上方外面的敵人：箭頭貼著資源列下緣、指向上面")
-	# 被選單推開的箭頭：方向從箭頭位置算（第 2 關右下的出生點）
+	# 被選單推開的箭頭：方向從箭頭位置算（第 2 關右下的出生點；選單比第 1 關高，先把版面排好）
 	game.start_level(1)
+	_relayout(game.hud)
 	var w2 = game.world
 	var vp2: Vector2 = game.get_viewport_rect().size
 	var z2: float = game.cam.zoom.x
-	var menu2: Rect2 = game.hud.menu_panel.get_global_rect().grow(game.MARKER_CLEARANCE)
+	var menu2: Rect2 = game.hud.menu_panel.get_global_rect()
+	check(menu2.size.y > menu.size.y, "前提：第 2 關的選單比較高（版面已更新）")
 	for m in game.offscreen_markers():
-		check(not menu2.has_point(m.pos), "第 2 關：箭頭中心離選單夠遠（%s）" % [m.pos])
+		check(not menu2.grow(game.MARKER_CLEARANCE).has_point(m.pos), "第 2 關：箭頭中心離選單夠遠（%s）" % [m.pos])
 	for s in w2.spawns:
 		var sp: Vector2 = ((Vector2(s) + Vector2(0.5, 0.5)) * game.TS - game.cam.position) * z2 + vp2 * 0.5
 		if Rect2(Vector2.ZERO, vp2).has_point(sp):
@@ -1400,9 +1402,55 @@ func test_offscreen_markers() -> void:
 			if m.kind == "spawn" and (best.is_empty() or (sp - m.pos).normalized().dot(m.dir) > (sp - best.pos).normalized().dot(best.dir)):
 				best = m
 		check(not best.is_empty() and (sp - best.pos).normalized().dot(best.dir) > 0.999, "第 2 關出生點 %s：箭頭指向它" % [s])
-	# 標題畫面不畫箭頭；視窗變大後鏡頭拉回最遠限制內
+	# 右下方一圈不同方向的敵人（一次一個）：箭頭指得準、不碰選單、角度慢慢變時位置也慢慢變（不會擠到同一點或跳過選單）
+	w2.spawns.clear()
+	var prev := Vector2(-1, -1)
+	var jumps := 0
+	for deg in range(-30, 121, 2):
+		w2.enemies.clear()
+		var a := deg_to_rad(float(deg))
+		var target: Vector2 = game.cam.position / game.TS + Vector2(cos(a), sin(a)) * 80.0
+		w2.spawn_enemy("crawler", target)
+		var one: Array = game.offscreen_markers()
+		if one.size() != 1:
+			check(false, "%d°：一個敵人一個箭頭（%d）" % [deg, one.size()])
+			continue
+		var m: Dictionary = one[0]
+		var sp: Vector2 = (target * game.TS - game.cam.position) * z2 + vp2 * 0.5
+		check((sp - m.pos).normalized().dot(m.dir) > 0.999, "%d°：箭頭指向敵人" % deg)
+		for tip in [m.pos + m.dir * reach, m.pos - m.dir * reach, m.pos + Vector2(-m.dir.y, m.dir.x) * reach, m.pos - Vector2(-m.dir.y, m.dir.x) * reach]:
+			check(not menu2.has_point(tip) and Rect2(Vector2.ZERO, vp2).has_point(tip), "%d°：箭頭不碰選單、在畫面裡（%s）" % [deg, tip])
+		if prev.x >= 0.0 and prev.distance_to(m.pos) > 120.0:   # 斜斜掃過邊緣時 2° 可以移動 60 多像素；修正前會一次跳 400 多像素
+			jumps += 1
+			print("    跳：%d° %s → %s" % [deg, prev, m.pos])
+		prev = m.pos
+	check(jumps == 0, "角度每次轉 2°，箭頭位置不會突然跳很遠（跳了 %d 次）" % jumps)
+	# 兩個方向差很多、但都被推到選單旁邊的敵人：不合併
+	w2.enemies.clear()
+	var c0: Vector2 = game.cam.position / game.TS
+	w2.spawn_enemy("crawler", c0 + Vector2(cos(deg_to_rad(20.0)), sin(deg_to_rad(20.0))) * 80.0)
+	w2.spawn_enemy("crawler", c0 + Vector2(cos(deg_to_rad(70.0)), sin(deg_to_rad(70.0))) * 80.0)
+	check(game.offscreen_markers().size() == 2, "方向差 50° 的兩個敵人：兩個箭頭")
+	# 視窗改變大小：太遠就拉回 zoom_min（跟隨中保留落後量、不跳動），沒超過就不動
 	game.start_level(0)
+	var zw = game.world
+	game.cam.position += Vector2(37, -21)   # 一點落後量
+	var lag: Vector2 = game.cam.position - game._follow_target()
 	game.cam.zoom = Vector2(0.5, 0.5)
+	lag = game.cam.position - game._follow_target()
 	game.get_viewport().size_changed.emit()
 	check(is_equal_approx(game.cam.zoom.x, game.zoom_min()), "視窗改變大小：鏡頭拉回 zoom_min（%.2f）" % game.cam.zoom.x)
+	check((game.cam.position - game._follow_target()).is_equal_approx(lag) or game.cam.position == game.cam.position.clamp(Vector2.ZERO, Vector2(zw.w, zw.h) * game.TS), "拉回時保留跟隨落後量")
+	var keep := Vector2(game.ZOOM_MAX, game.ZOOM_MAX)
+	game.cam.zoom = keep
+	game.get_viewport().size_changed.emit()
+	check(game.cam.zoom == keep, "沒超過最遠限制：視窗改變大小不動縮放")
 	game.start_level(0)
+
+
+## 立刻排好 HUD 版面（容器平常要等下一幀才排）。
+func _relayout(n: Node) -> void:
+	if n is Container:
+		n.notification(Container.NOTIFICATION_SORT_CHILDREN)
+	for c in n.get_children():
+		_relayout(c)

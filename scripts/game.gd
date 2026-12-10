@@ -251,6 +251,7 @@ func new_game() -> void:
 	following = true
 	if world.core != null:
 		cam.position = world.core.center() * TS - FOLLOW_OFFSET / cam.zoom.x
+		_clamp_camera()
 
 
 func start_game() -> void:
@@ -803,6 +804,9 @@ func offscreen_markers() -> Array:
 	var z := cam.zoom.x
 	var screen := Rect2(Vector2.ZERO, vp)
 	var edge := Rect2(Vector2(MARKER_INSET.x, MARKER_TOP), vp - Vector2(MARKER_INSET.x * 2.0, MARKER_TOP + MARKER_INSET.y))
+	var center := vp * 0.5
+	if not edge.has_point(center):   # 視窗小到放不下箭頭
+		return []
 	var menu := Rect2()
 	if hud != null and hud.menu_panel != null and hud.menu_panel.is_visible_in_tree():
 		menu = hud.menu_panel.get_global_rect().grow(MARKER_CLEARANCE)
@@ -817,16 +821,17 @@ func offscreen_markers() -> Array:
 		var sp: Vector2 = (p[1] - cam.position) * z + vp * 0.5
 		if screen.has_point(sp):
 			continue
-		var m := _edge_point(edge, vp * 0.5, sp)
-		if menu.has_area() and menu.has_point(m):   # 會被建造選單蓋住：移到選單左邊或上面（比較近的那邊）
-			var left := Vector2(menu.position.x - 1.0, m.y)   # 再多 1 像素：落在外面，不是剛好在邊上
-			var top := Vector2(m.x, menu.position.y - 1.0)
-			m = (left if m.distance_to(left) < m.distance_to(top) else top).clamp(edge.position, edge.end)
+		var m := _edge_point(edge, center, sp)
+		if menu.has_area() and menu.has_point(m):   # 會被建造選單蓋住：停在同一條射線碰到選單的地方（不同方向的箭頭不會擠在一起）
+			if menu.has_point(center):   # 選單蓋住畫面中央（極小的視窗）：移到選單上面
+				m = Vector2(m.x, menu.position.y - 1.0).clamp(edge.position, edge.end)
+			else:
+				m = _ray_entry(menu, center, m)
 		var dir := (sp - m).normalized()   # 從箭頭的位置指過去（被選單推開的箭頭也指得準）
 		if p[0] == "spawn":
 			out.append({"pos": m, "dir": dir, "kind": "spawn", "count": 0})
 			continue
-		var key := Vector2i((m / MARKER_BUCKET).round())
+		var key := Vector3i(roundi(m.x / MARKER_BUCKET), roundi(m.y / MARKER_BUCKET), roundi(dir.angle() / (PI / 12.0)) % 24)   # 位置和方向都接近才合併
 		if buckets.has(key):
 			buckets[key].count += 1
 		else:
@@ -848,6 +853,17 @@ func _edge_point(rect: Rect2, center: Vector2, target: Vector2) -> Vector2:
 	elif d.y < 0.0:
 		t = minf(t, (rect.position.y - center.y) / d.y)
 	return center + d * t
+
+
+## 從 from（在 rect 外）往 to（在 rect 內）的線段第一次碰到 rect 的點，再往回退 1 像素（落在 rect 外）。
+func _ray_entry(rect: Rect2, from: Vector2, to: Vector2) -> Vector2:
+	var d := to - from
+	var t := 0.0
+	if d.x != 0.0:
+		t = maxf(t, ((rect.position.x if d.x > 0.0 else rect.end.x) - from.x) / d.x)
+	if d.y != 0.0:
+		t = maxf(t, ((rect.position.y if d.y > 0.0 else rect.end.y) - from.y) / d.y)
+	return from + d * t - d.normalized() * 1.0
 
 
 func _draw_offscreen_markers() -> void:
