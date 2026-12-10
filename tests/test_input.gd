@@ -982,6 +982,44 @@ func test_art_layouts() -> void:
 		check(s.x == s.y and int(s.x) % 2 == 0, "礦物圖集：2×2 正方形 (%s)" % s)
 	for item in ["copper", "coal", "ingot"]:
 		check(game.item_icons.has(item), "%s 有圖示" % item)
+	# 建築貼圖：輸送帶 4 格動畫（每格都不一樣；直的上下接得起來），其他是正方形
+	var L = G.Layout
+	for tex in [G.CONVEYOR, G.CONVEYOR_CORNER]:
+		var cs: Vector2 = tex.get_size()
+		check(cs.x == cs.y * L.BELT_FRAMES, "輸送帶：%d 格橫排 (%s)" % [L.BELT_FRAMES, cs])
+		var strip: Image = tex.get_image()
+		strip.decompress()
+		var ch := int(cs.y)
+		var frames: Array = []
+		for f in L.BELT_FRAMES:
+			frames.append(strip.get_region(Rect2i(f * ch, 0, ch, ch)).get_data())
+		var distinct := true
+		for f in L.BELT_FRAMES:
+			distinct = distinct and frames[f] != frames[(f + 1) % L.BELT_FRAMES]
+		check(distinct, "輸送帶動畫：相鄰兩格不一樣")
+	var belt: Image = G.CONVEYOR.get_image()
+	belt.decompress()
+	var bh := belt.get_height()
+	var bseam := 0.0
+	var binner := 0.0
+	for x in bh:
+		bseam += _cdiff(belt.get_pixel(x, 0), belt.get_pixel(x, bh - 1))
+		binner += _cdiff(belt.get_pixel(x, bh / 2 - 1), belt.get_pixel(x, bh / 2))
+	check(bseam <= binner * 1.5 + 0.01 * bh, "直的輸送帶上下接得起來（接縫 %.3f，中間 %.3f）" % [bseam / bh, binner / bh])
+	for tex in [G.ROUTER, G.JUNCTION, G.SMELTER, G.PUMP_BASE, G.PUMP_ROTOR, G.TANK, G.PIPE_ARM, G.PIPE_HUB, G.DRONE]:
+		check(tex.get_width() == tex.get_height(), "建築貼圖是正方形 (%s %s)" % [tex.resource_path.get_file(), tex.get_size()])
+	# 遊戲畫上去的東西和貼圖對齊：熔爐爐口、水箱觀察窗、水道中間都是暗色（貼圖照 sprite_layout.gd 畫）
+	for probe in [[G.SMELTER, L.SMELTER_WINDOW.get_center(), "熔爐爐口"], [G.TANK, L.TANK_GLASS.get_center(), "水箱觀察窗"],
+			[G.PIPE_ARM, Vector2(0.5, 0.25), "水管水道"], [G.PIPE_HUB, Vector2(0.5, 0.5), "水管接頭水道"]]:
+		var im: Image = probe[0].get_image()
+		im.decompress()
+		var px: Color = im.get_pixelv(Vector2i(probe[1] * Vector2(im.get_size())))
+		check(px.a == 1.0 and px.get_luminance() < 0.2, "%s在 sprite_layout.gd 說的位置（%s）" % [probe[2], px])
+	var tk: Image = G.TANK.get_image()
+	tk.decompress()
+	var glass: Rect2 = L.TANK_GLASS
+	var just_out := Vector2i((glass.position + Vector2(-0.015, glass.size.y * 0.5)) * Vector2(tk.get_size()))
+	check(tk.get_pixelv(just_out).get_luminance() > tk.get_pixelv(Vector2i(glass.get_center() * Vector2(tk.get_size()))).get_luminance() + 0.1, "水箱觀察窗外面是亮的窗框（窗的位置剛好）")
 	# 地形 4×3 格。遊戲裡相鄰兩格一定是不同變化：任兩種變化（含自己）左右、上下接起來，
 	# 接縫都不比格子裡面相鄰像素的差明顯（左右、上下分開算）
 	var ts: Vector2 = G.TERRAIN_ATLAS.get_size()

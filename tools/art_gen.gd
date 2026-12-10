@@ -11,6 +11,10 @@ extends SceneTree
 ##   crawler-walk.png   8 格 × 64×64，朝上（Rect2(frame * 64, 0, 64, 64)）
 ##   brute-flower.png   4×4 格，朝上；列 0 走路、列 1 吐酸（用第 0、3 格）、列 2 死亡、列 3 待機
 ##   ore-veins.png      2×2：欄 = 變化，列 0 銅、列 1 煤
+##   conveyor.png       4 格橫排 × 128，朝上（往上走）；V 形紋每格往上移 1/4 週期
+##   conveyor-corner.png 4 格橫排 × 128，從左邊進、往上出（轉軸在左上角）；右轉時左右翻過來畫
+##   pipe-arm.png       管身從中心往上到邊緣；每個接口轉過去畫一次，pipe-hub.png 蓋在中心
+##   pump-rotor.png、drone.png：葉輪、機身（朝上），位置和大小見 scripts/sprite_layout.gd
 ##   terrain.png        4×3 格 × 128×128：欄 = 變化，列 0 地面、列 1 岩石、列 2 水（每格上下左右無縫相接）
 ##   ore-icons.png      2×2：銅 (0,0)、煤 (1,0)、合金 (0,1)
 ##   miner-drill.png    8 格橫排，轉一圈的三分之一（鑽頭三重對稱，循環無接縫）
@@ -18,6 +22,7 @@ extends SceneTree
 ##   cannon-head.png    朝上，轉軸在 62% 高，砲口在 12% 高
 
 const GameScript = preload("res://scripts/weapon_heads.gd")   ## 砲頭幾何和畫面程式共用（這個檔不載入貼圖，沒有圖也能重建）
+const Layout = preload("res://scripts/sprite_layout.gd")      ## 火光、水位、水道、旋翼的位置，和畫面程式共用
 const SS := 2   ## 超取樣倍數：先畫大兩倍再縮小，邊緣自然平滑
 
 # 調色盤（橄欖灰金屬）
@@ -158,6 +163,270 @@ class Canvas:
 
 
 # ---------------------------------------------------------------- 建築
+
+const BELT := Color("23251f")       ## 輸送帶橡膠
+const TREAD := Color("3b3e34")      ## V 形紋
+const TREAD_HI := Color("5a5e50")
+const WATER_DEEP := Color("1d4560")
+const WATER_HI := Color("6cc6f2")
+const FIRE_DARK := Color("3a1a10")
+const JUNCTION_ACCENT := Color("d8a640")
+
+
+## 護欄：一條直的金屬條（左亮右暗）加鉚釘。
+func _rail(cv: Canvas, x: float, y: float, w: float, h: float, rivets: Array) -> void:
+	cv.rect(x, y, w, h, M_BASE)
+	cv.rect(x, y, 3, h, M_LIGHT)
+	cv.rect(x + w - 3, y, 3, h, M_DARK)
+	for ry: float in rivets:
+		cv.rivet(x + w * 0.5, ry, 2.4)
+
+
+## 輸送帶（直、朝上）：4 格動畫。兩側護欄、中間橡膠帶，V 形紋（尖端朝前）每格往上移 8（週期 32，上下接得起來）。
+func conveyor() -> Image:
+	var strip := Image.create_empty(128 * Layout.BELT_FRAMES, 128, false, Image.FORMAT_RGBA8)
+	for f in Layout.BELT_FRAMES:
+		var cv := Canvas.new(128, 128, SS)
+		cv.rect(16, 0, 96, 128, BELT)
+		var shift := f * 32.0 / Layout.BELT_FRAMES
+		for i in range(-1, 6):
+			var y := i * 32.0 - shift
+			cv.line(Vector2(24, y + 15), Vector2(64, y), 7, TREAD)
+			cv.line(Vector2(64, y), Vector2(104, y + 15), 7, TREAD)
+			cv.line(Vector2(26, y + 12.5), Vector2(64, y - 2.0), 2, TREAD_HI)
+			cv.line(Vector2(64, y - 2.0), Vector2(102, y + 12.5), 2, TREAD_HI)
+		cv.rect(16, 0, 4, 128, M_SHADOW)
+		cv.rect(108, 0, 4, 128, M_SHADOW)
+		_rail(cv, 0, 0, 16, 128, [20.0, 64.0, 108.0])
+		_rail(cv, 112, 0, 16, 128, [20.0, 64.0, 108.0])
+		strip.blit_rect(cv.finish(), Rect2i(0, 0, 128, 128), Vector2i(f * 128, 0))
+	return strip
+
+
+## 輸送帶轉角（從左邊進、往上出，轉軸在左上角）：四分之一圓的帶子（半徑 0.12～0.88 格），
+## 內外兩圈護欄，右下角是底板。4 格動畫：橫紋沿弧線往出口（角度變小）移。
+func conveyor_corner() -> Image:
+	var strip := Image.create_empty(128 * Layout.BELT_FRAMES, 128, false, Image.FORMAT_RGBA8)
+	var r_in := 128.0 * 0.12
+	var r_out := 128.0 * 0.88
+	for f in Layout.BELT_FRAMES:
+		var cv := Canvas.new(128, 128, SS)
+		cv.bevel(0, 0, 128, 128, 6, M_BASE, M_LIGHT, M_DARK)   # 底板（帶子外面露出來的角）
+		cv.rivet(112, 112, 3.0)
+		cv.ring(0, 0, r_out, r_out + 16, M_MID)
+		cv.ring(0, 0, r_out + 13, r_out + 16, M_DARK)
+		cv.ring(0, 0, r_in, r_out, BELT)
+		var period := (PI * 0.5) / 3.0   # 一個轉角 3 條紋；每格往出口（角度變小）移 1/4 週期
+		for i in range(-1, 5):
+			var th := i * period - f * period / Layout.BELT_FRAMES
+			var d := Vector2.from_angle(th)
+			cv.line(d * (r_in + 6.0), d * (r_out - 6.0), 7, TREAD)
+			var dh := Vector2.from_angle(th - 0.035)
+			cv.line(dh * (r_in + 8.0), dh * (r_out - 8.0), 2, TREAD_HI)
+		cv.ring(0, 0, r_in, r_in + 4, M_SHADOW)
+		cv.ring(0, 0, r_out - 4, r_out, M_SHADOW)
+		cv.circle(0, 0, r_in, M_BASE)
+		cv.ring(0, 0, r_in - 3, r_in, M_LIGHT)
+		strip.blit_rect(cv.finish(), Rect2i(0, 0, 128, 128), Vector2i(f * 128, 0))
+	return strip
+
+
+## 分流器：方形底板，中間一個圓形轉盤，四邊各一個出口（銅色箭頭朝外）。
+func router() -> Image:
+	var cv := Canvas.new(128, 128, SS)
+	cv.chamfer(2, 2, 124, 124, 14, M_SHADOW)
+	cv.bevel(5, 5, 118, 118, 6, M_BASE, M_LIGHT, M_DARK)
+	for a in 4:
+		var d := Vector2.from_angle(a * PI * 0.5)
+		var n := Vector2(-d.y, d.x)
+		var port := Vector2(64, 64) + d * 46.0
+		cv.poly(PackedVector2Array([port - n * 15 - d * 10, port + n * 15 - d * 10, port + n * 15 + d * 12, port - n * 15 + d * 12]), M_SHADOW)
+		var tip := Vector2(64, 64) + d * 56.0
+		cv.poly(PackedVector2Array([tip, tip - d * 14 + n * 11, tip - d * 14 - n * 11]), COPPER_ACCENT)
+		cv.poly(PackedVector2Array([tip - d * 3, tip - d * 12 + n * 6, tip - d * 12 - n * 6]), COPPER_ACCENT.lightened(0.25))
+	cv.circle(64, 64, 32, M_SHADOW)
+	cv.shaded_circle(64, 64, 29, M_MID)
+	cv.ring(64, 64, 25, 29, M_LIGHT)
+	cv.circle(64, 64, 18, Color("1f221c"))
+	for i in 6:
+		var a := TAU * i / 6.0
+		cv.rivet(64 + cos(a) * 26.5, 64 + sin(a) * 26.5, 1.8)
+	_rivets_square(cv, 14, 128, 2.6)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 110
+	cv.grime(rng, 0.05)
+	return cv.finish()
+
+
+## 交叉器：下層一條橫的輸送帶，上層一座直的天橋（有影子、兩側護欄），四角琥珀色角框。
+func junction() -> Image:
+	var cv := Canvas.new(128, 128, SS)
+	cv.chamfer(1, 1, 126, 126, 8, M_SHADOW)
+	cv.rect(0, 36, 128, 56, BELT)
+	cv.rect(0, 36, 128, 4, M_DARK)
+	cv.rect(0, 88, 128, 4, M_DARK)
+	for x: float in [8.0, 18.0, 102.0, 112.0]:
+		cv.rect(x, 44, 4, 40, TREAD)
+	cv.rect(40, 0, 56, 128, Color(0, 0, 0, 0.4))   # 天橋的影子（往右下偏）
+	cv.rect(32, 0, 64, 128, M_MID)
+	cv.rect(38, 0, 52, 128, Color("3f443a"))
+	for y: float in [8.0, 18.0, 102.0, 112.0]:
+		cv.rect(44, y, 40, 4, M_LIGHT.darkened(0.2))
+	_rail(cv, 30, 0, 9, 128, [])
+	_rail(cv, 89, 0, 9, 128, [])
+	cv.rect(30, 58, 68, 12, M_SHADOW)
+	cv.hazard(32, 60, 64, 8, 6.0)
+	for corner: Vector2 in [Vector2(0, 0), Vector2(1, 0), Vector2(0, 1), Vector2(1, 1)]:
+		var p := Vector2(6 + corner.x * 116, 6 + corner.y * 116)
+		var sx := 1.0 if corner.x == 0.0 else -1.0
+		var sy := 1.0 if corner.y == 0.0 else -1.0
+		cv.line(p, p + Vector2(22 * sx, 0), 6, JUNCTION_ACCENT)
+		cv.line(p, p + Vector2(0, 22 * sy), 6, JUNCTION_ACCENT)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 111
+	cv.grime(rng, 0.04)
+	return cv.finish()
+
+
+## 熔爐：厚重的爐身，中間是爐口（遊戲依進度在上面畫火光），右上煙囪，下面一條警示帶。
+func smelter() -> Image:
+	var cv := Canvas.new(128, 128, SS)
+	cv.chamfer(2, 2, 124, 124, 12, M_SHADOW)
+	cv.bevel(5, 5, 118, 118, 7, Color("4d4639"), Color("6e6552"), Color("2f2a22"))
+	var w: Rect2 = Layout.SMELTER_WINDOW
+	var win := Rect2(w.position * 128.0, w.size * 128.0)
+	cv.chamfer(win.position.x - 7, win.position.y - 7, win.size.x + 14, win.size.y + 14, 6, M_SHADOW)
+	cv.chamfer(win.position.x - 4, win.position.y - 4, win.size.x + 8, win.size.y + 8, 5, Color("8c4a3f"))
+	cv.rect(win.position.x, win.position.y, win.size.x, win.size.y, FIRE_DARK)
+	cv.circle(100, 24, 13, M_SHADOW)   # 煙囪
+	cv.ring(100, 24, 9, 13, M_LIGHT)
+	cv.circle(100, 24, 8, Color("151612"))
+	cv.circle(28, 24, 9, M_DARK)       # 進料口
+	cv.ring(28, 24, 6, 9, COPPER_ACCENT.darkened(0.2))
+	cv.rect(12, 100, 104, 14, M_SHADOW)
+	cv.hazard(14, 102, 100, 10, 7.0)
+	for x: float in [14.0, 114.0]:
+		cv.rivet(x, 64, 3.0)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 112
+	cv.grime(rng, 0.05)
+	return cv.finish()
+
+
+## 幫浦底座：方形機座，中間一口圓井（看得到水），兩側油壓缸。葉輪另外一張，遊戲轉著畫。
+func pump_base() -> Image:
+	var cv := Canvas.new(128, 128, SS)
+	cv.chamfer(3, 3, 122, 122, 16, M_SHADOW)
+	cv.bevel(6, 6, 116, 116, 6, M_BASE, M_LIGHT, M_DARK)
+	for x: float in [14.0, 98.0]:
+		cv.chamfer(x, 22, 16, 84, 4, M_DARK)
+		cv.rect(x + 5, 26, 6, 76, M_HI)
+		cv.rect(x + 5, 26, 2, 76, Color.WHITE.lerp(M_HI, 0.5))
+	cv.circle(64, 64, 38, M_SHADOW)
+	cv.ring(64, 64, 33, 38, Color("5d7890"))
+	cv.circle(64, 64, 33, WATER_DEEP)
+	cv.ring(64, 64, 26, 30, Color(WATER_HI, 0.25))
+	_rivets_square(cv, 14, 128, 2.6)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 113
+	cv.grime(rng, 0.04)
+	return cv.finish()
+
+
+## 幫浦葉輪：三片彎曲的葉片加中心軸。
+func pump_rotor() -> Image:
+	var cv := Canvas.new(64, 64, SS)
+	for i in 3:
+		var a := TAU * i / 3.0
+		var tip := Vector2(32, 32) + Vector2.from_angle(a) * 28.0
+		var bend := Vector2(32, 32) + Vector2.from_angle(a + 0.5) * 16.0
+		cv.line(Vector2(32, 32), bend, 9, M_LIGHT)
+		cv.line(bend, tip, 7, M_LIGHT)
+		cv.line(bend, tip, 2.5, M_HI)
+	cv.circle(32, 32, 10, M_SHADOW)
+	cv.shaded_circle(32, 32, 8, M_MID)
+	cv.circle(32, 32, 3, WATER_HI)
+	return cv.finish()
+
+
+## 水箱：鐵桶加箍，中間一扇直的觀察窗（遊戲在裡面畫水位）。
+func tank() -> Image:
+	var cv := Canvas.new(128, 128, SS)
+	cv.chamfer(2, 2, 124, 124, 22, M_SHADOW)
+	cv.chamfer(5, 5, 118, 118, 20, Color("4a5560"))
+	cv.chamfer(5, 5, 118, 10, 6, Color("6c7a88"))
+	for y: float in [26.0, 64.0, 102.0]:   # 箍
+		cv.rect(8, y - 5, 112, 10, Color("323b44"))
+		cv.rect(8, y - 5, 112, 3, Color("6c7a88"))
+	var g: Rect2 = Layout.TANK_GLASS
+	var glass := Rect2(g.position * 128.0, g.size * 128.0)
+	cv.rect(glass.position.x - 6, glass.position.y - 6, glass.size.x + 12, glass.size.y + 12, M_SHADOW)
+	cv.rect(glass.position.x - 3, glass.position.y - 3, glass.size.x + 6, glass.size.y + 6, Color("8fa2b3"))
+	cv.rect(glass.position.x, glass.position.y, glass.size.x, glass.size.y, Color("161d24"))
+	for y in 5:   # 刻度
+		var ty := glass.position.y + glass.size.y * (y + 1) / 6.0
+		cv.rect(glass.end.x + 4, ty - 1, 7, 2, Color("c9d4de"))
+	for p: Vector2 in [Vector2(18, 64), Vector2(110, 64), Vector2(64, 12), Vector2(64, 116)]:
+		cv.rivet(p.x, p.y, 3.0)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 114
+	cv.grime(rng, 0.04)
+	return cv.finish()
+
+
+## 水管的一段（從中心往上到邊緣）：圓管的明暗、靠邊的法蘭；中間是水道（有水時遊戲畫成藍色）。
+func pipe_arm() -> Image:
+	var cv := Canvas.new(128, 128, SS)
+	var half := 24.0
+	for i in int(half * 2):
+		var t := (i + 0.5) / (half * 2.0)
+		var col := Color("8a949f").lerp(Color("3c434c"), t) if t > 0.3 else Color("a9b2bc").lerp(Color("8a949f"), t / 0.3)
+		cv.rect(64 - half + i, 0, 1, 64, col)
+	cv.rect(64 - half - 6, 0, half * 2 + 12, 10, Color("4c545e"))   # 法蘭
+	cv.rect(64 - half - 6, 0, half * 2 + 12, 3, Color("aab3bd"))
+	cv.rect(64 - half - 6, 8, half * 2 + 12, 2, M_SHADOW)
+	var core := 128.0 * Layout.PIPE_CORE
+	cv.rect(64 - core * 0.5 - 2, 0, core + 4, 64, Color("1c2026"))
+	cv.rect(64 - core * 0.5, 0, core, 64, Color("2a2e36"))
+	return cv.finish()
+
+
+## 水管中心的接頭：圓形法蘭和螺栓，中間水道。
+func pipe_hub() -> Image:
+	var cv := Canvas.new(128, 128, SS)
+	cv.circle(64, 64, 31, M_SHADOW)
+	cv.shaded_circle(64, 64, 29, Color("78828f"))
+	for i in 6:
+		var a := TAU * i / 6.0 + PI / 6.0
+		cv.circle(64 + cos(a) * 22, 64 + sin(a) * 22, 3.2, Color("3c434c"))
+		cv.circle(64 + cos(a) * 22 - 1, 64 + sin(a) * 22 - 1, 1.6, Color("c3cbd3"))
+	var core := 128.0 * Layout.PIPE_CORE
+	cv.circle(64, 64, core * 0.5 + 3, Color("1c2026"))
+	cv.circle(64, 64, core * 0.5 + 1, Color("2a2e36"))
+	return cv.finish()
+
+
+## 建造無人機（俯視、朝上）：X 形機臂、四個旋翼護圈、中間機身和發光核心。旋翼由遊戲轉著畫。
+func drone() -> Image:
+	var cv := Canvas.new(64, 64, SS)
+	var off := 64.0 * Layout.DRONE_ROTOR
+	for corner: Vector2 in [Vector2(-1, -1), Vector2(1, -1), Vector2(-1, 1), Vector2(1, 1)]:
+		var hub := Vector2(32, 32) + corner * off
+		cv.line(Vector2(32, 32), hub, 7, M_SHADOW)
+		cv.line(Vector2(32, 32), hub, 4, M_MID)
+		cv.ring(hub.x, hub.y, 9.5, 12.5, M_SHADOW)
+		cv.ring(hub.x, hub.y, 10, 12, M_LIGHT)
+		cv.circle(hub.x, hub.y, 9.5, Color(0.1, 0.12, 0.1, 0.45))
+		cv.circle(hub.x, hub.y, 2.6, M_HI)
+	cv.chamfer(20, 20, 24, 24, 6, M_SHADOW)
+	cv.chamfer(21.5, 21.5, 21, 21, 5, M_BASE)
+	cv.chamfer(21.5, 21.5, 21, 5, 3, M_LIGHT)
+	cv.rect(24, 40, 16, 3, HAZARD_Y)
+	cv.circle(32, 32, 7, Color("1d4a5c"))
+	cv.circle(32, 32, 5.5, CORE_GLOW)
+	cv.circle(31, 31, 2.5, Color("e9fbff"))
+	return cv.finish()
+
 
 func _rivets_square(cv: Canvas, inset: float, size: float, r: float) -> void:
 	for p: Vector2 in [Vector2(inset, inset), Vector2(size - inset, inset), Vector2(inset, size - inset), Vector2(size - inset, size - inset)]:
@@ -840,6 +1109,17 @@ func outputs() -> Dictionary:
 		"res://assets/resources/ore-veins.png": ore_veins(),
 		"res://assets/resources/ore-icons.png": ore_icons(),
 		"res://assets/terrain/terrain.png": terrain(),
+		"res://assets/buildings/conveyor.png": conveyor(),
+		"res://assets/buildings/conveyor-corner.png": conveyor_corner(),
+		"res://assets/buildings/router.png": router(),
+		"res://assets/buildings/junction.png": junction(),
+		"res://assets/buildings/smelter.png": smelter(),
+		"res://assets/buildings/pump-base.png": pump_base(),
+		"res://assets/buildings/pump-rotor.png": pump_rotor(),
+		"res://assets/buildings/tank.png": tank(),
+		"res://assets/buildings/pipe-arm.png": pipe_arm(),
+		"res://assets/buildings/pipe-hub.png": pipe_hub(),
+		"res://assets/drone/drone.png": drone(),
 	}
 
 

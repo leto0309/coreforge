@@ -23,6 +23,18 @@ const CANNON_BASE := preload("res://assets/buildings/cannon-base.png")
 const CANNON_HEAD := preload("res://assets/buildings/cannon-head.png")
 const MINER_BASE := preload("res://assets/buildings/miner-base.png")
 const MINER_DRILL := preload("res://assets/buildings/miner-drill.png")
+const CONVEYOR := preload("res://assets/buildings/conveyor.png")
+const CONVEYOR_CORNER := preload("res://assets/buildings/conveyor-corner.png")
+const ROUTER := preload("res://assets/buildings/router.png")
+const JUNCTION := preload("res://assets/buildings/junction.png")
+const SMELTER := preload("res://assets/buildings/smelter.png")
+const PUMP_BASE := preload("res://assets/buildings/pump-base.png")
+const PUMP_ROTOR := preload("res://assets/buildings/pump-rotor.png")
+const TANK := preload("res://assets/buildings/tank.png")
+const PIPE_ARM := preload("res://assets/buildings/pipe-arm.png")
+const PIPE_HUB := preload("res://assets/buildings/pipe-hub.png")
+const DRONE := preload("res://assets/drone/drone.png")
+const Layout = preload("res://scripts/sprite_layout.gd")   ## 火光、水位、水道、旋翼在貼圖上的位置（tools/art_gen.gd 也用）
 const TS := 32.0                 ## 每格像素
 const MAX_STEPS_PER_FRAME := 8   ## 掉幀時最多補幾個模擬步
 const PAN_SPEED := 700.0
@@ -960,36 +972,20 @@ func _draw_arrow(center: Vector2, dir: Vector2, size: float, color: Color, width
 	]), color, width)
 
 
-const C_BELT := Color("353a43")
-const C_RAIL := Color("4b515c")
-const C_BELT_ARROW := Color(0.6, 0.65, 0.72, 0.55)
 const FIRE_FLASH_TIME := 0.12   ## 開火閃光／後座力持續秒數
 
 
 ## 輸送帶：直的或轉角（轉角畫成四分之一圓，物品沿弧線移動）。只影響畫面。
-func _draw_conveyor(b: World.Building, r: Rect2, c: Vector2) -> void:
-	draw_rect(r.grow(-1.5), C_BELT)
+## 貼圖朝上畫；轉角貼圖是「從左邊進、往上出」，右轉時左右翻過來。紋路照 Layout.BELT_FPS 動。
+func _draw_conveyor(b: World.Building, _r: Rect2, c: Vector2) -> void:
 	var dir := Vector2(World.DIRS[b.rot])
 	var shape := world.conveyor_shape(b)
-	var phase := fmod(world.time * 1.6, 1.0)
-	if shape == "straight":
-		var perp := Vector2(-dir.y, dir.x)
-		draw_line(c - dir * TS * 0.5 + perp * TS * 0.38, c + dir * TS * 0.5 + perp * TS * 0.38, C_RAIL, 2.0)
-		draw_line(c - dir * TS * 0.5 - perp * TS * 0.38, c + dir * TS * 0.5 - perp * TS * 0.38, C_RAIL, 2.0)
-		for k in 2:
-			var t := fmod(phase + k * 0.5, 1.0) - 0.5
-			_draw_arrow(c + dir * t * TS * 0.7, dir, 8.0, C_BELT_ARROW)
-		return
-	var arc := _corner_arc(shape, c, dir)
-	var corner: Vector2 = arc[0]
-	var a0: float = arc[1]
-	var sweep: float = arc[2]
-	for radius in [TS * 0.12, TS * 0.88]:
-		draw_arc(corner, radius, a0, a0 + sweep, 12, C_RAIL, 2.0)
-	for k in 2:
-		var u := 0.15 + 0.7 * fmod(phase + k * 0.5, 1.0)
-		var ang := a0 + sweep * u
-		_draw_arrow(corner + Vector2.from_angle(ang) * TS * 0.5, Vector2.from_angle(ang + signf(sweep) * PI * 0.5), 8.0, C_BELT_ARROW)
+	var frame := int(world.time * Layout.BELT_FPS) % Layout.BELT_FRAMES
+	var tex: Texture2D = CONVEYOR if shape == "straight" else CONVEYOR_CORNER
+	var cell := tex.get_height()
+	draw_set_transform(c, Vector2.UP.angle_to(dir), Vector2(-1.0 if shape == "right" else 1.0, 1.0))
+	draw_texture_rect_region(tex, Rect2(-TS * 0.5, -TS * 0.5, TS, TS), Rect2(frame * cell, 0, cell, cell).grow(-0.5))
+	draw_set_transform(Vector2.ZERO)
 
 
 ## 輸送帶和交叉器上的貨物（在所有建築之後畫）。
@@ -1015,13 +1011,6 @@ func _draw_cargo(b: World.Building) -> void:
 ## 幾何在 World.item_offset()（單位：格）。
 static func item_point(belt_rot: int, it: Dictionary, c: Vector2) -> Vector2:
 	return c + World.item_offset(belt_rot, it) * TS
-
-
-## 轉角弧線：[圓心（輸入邊與輸出邊交會的格子角落）, 起始角（輸入邊中點）, 掃過角度（±90°）]。
-static func _corner_arc(shape: String, c: Vector2, dir: Vector2) -> Array:
-	var side := Vector2(dir.y, -dir.x) if shape == "left" else Vector2(-dir.y, dir.x)   # 指向輸入那一側
-	var a0 := (-dir).angle()
-	return [c + (side + dir) * TS * 0.5, a0, wrapf((-side).angle() - a0, -PI, PI)]
 
 
 ## 輸送帶上進度 p（0 = 進入，1 = 離開）的物品位置。直的從後方邊中點走到前方邊中點；
@@ -1166,23 +1155,23 @@ func _draw_cannon(b: World.Building, r: Rect2, c: Vector2) -> void:
 
 
 func _draw_pump(r: Rect2, c: Vector2) -> void:
-	draw_rect(r.grow(-3), Color("3d4b57"))
-	draw_rect(r.grow(-3), C_WATER_LIGHT, false, 2.0)
-	draw_circle(c, 8.0, C_WATER)
-	for k in 3:
-		var v := Vector2.from_angle(world.time * 5.0 + k * TAU / 3.0) * 8.0
-		draw_line(c, c + v, C_WATER_LIGHT, 2.5)
+	draw_texture_rect(PUMP_BASE, r, false)
+	var size := TS * Layout.PUMP_ROTOR
+	draw_set_transform(c, world.time * 5.0)
+	draw_texture_rect(PUMP_ROTOR, Rect2(-size * 0.5, -size * 0.5, size, size), false)
+	draw_set_transform(Vector2.ZERO)
 
 
-## 儲水槽：方形槽身，裡面的水位依儲水量升降。
+## 儲水槽：貼圖中間的觀察窗裡，水位依儲水量升降。
 func _draw_tank(b: World.Building, r: Rect2) -> void:
-	draw_rect(r.grow(-2), Color("3d4b57"))
-	draw_rect(r.grow(-2), C_WATER_LIGHT, false, 2.0)
-	var inner := r.grow(-6)
+	draw_texture_rect(TANK, r, false)
+	var g: Rect2 = Layout.TANK_GLASS
+	var inner := Rect2(r.position + g.position * r.size, g.size * r.size)
 	var frac := clampf(b.water / float(defs.buildings.tank.capacity), 0.0, 1.0)
-	draw_rect(inner, Color("1d2733"))
 	if frac > 0.0:
-		draw_rect(Rect2(inner.position + Vector2(0, inner.size.y * (1.0 - frac)), Vector2(inner.size.x, inner.size.y * frac)), C_WATER_LIGHT)
+		var water := Rect2(inner.position + Vector2(0, inner.size.y * (1.0 - frac)), Vector2(inner.size.x, inner.size.y * frac))
+		draw_rect(water, Color(C_WATER_LIGHT, 0.85))
+		draw_rect(Rect2(water.position, Vector2(water.size.x, minf(1.5, water.size.y))), Color(1, 1, 1, 0.6))   # 水面
 
 
 ## 水管：往出口的管身，加上有水管或幫浦接進來的支管；有水時管芯是藍色。
@@ -1195,13 +1184,17 @@ func _draw_pipe(b: World.Building, c: Vector2) -> void:
 			ends.append(dir)
 	if ends.size() == 1:
 		ends.append(-forward)
-	var core_col := C_WATER_LIGHT if b.water > 0.0 else Color("2a2e36")
-	for dir in ends:
-		draw_line(c, c + Vector2(dir) * TS * 0.5, Color("78828f"), 14.0)
-	draw_circle(c, 7.0, Color("78828f"))
-	for dir in ends:
-		draw_line(c, c + Vector2(dir) * TS * 0.5, core_col, 7.0)
-	draw_circle(c, 3.5, core_col)
+	for dir in ends:   # 每個接口一段管身（貼圖朝上 = 從中心往上到邊緣）
+		draw_set_transform(c, Vector2.UP.angle_to(Vector2(dir)))
+		draw_texture_rect(PIPE_ARM, Rect2(-TS * 0.5, -TS * 0.5, TS, TS), false)
+	draw_set_transform(Vector2.ZERO)
+	draw_texture_rect(PIPE_HUB, Rect2(c - Vector2(TS, TS) * 0.5, Vector2(TS, TS)), false)
+	if b.water > 0.0:   # 有水：水道是藍色
+		var core := TS * Layout.PIPE_CORE
+		var flow := Color(C_WATER_LIGHT, 0.75)
+		for dir in ends:
+			draw_line(c, c + Vector2(dir) * TS * 0.5, flow, core)
+		draw_circle(c, core * 0.5, flow)
 	_draw_arrow(c + Vector2(forward) * 5.0, Vector2(forward), 7.0, Color.WHITE, 2.0)
 
 
@@ -1232,10 +1225,10 @@ func _draw_building(b: World.Building) -> void:
 		"router":
 			_draw_router(b, r, c)
 		"smelter":
-			draw_rect(r.grow(-1), Color("5a2d2a"))
+			draw_texture_rect(SMELTER, r, false)
 			var glow := 0.35 + (0.65 * b.progress / float(defs.buildings.smelter.time))
-			draw_rect(r.grow(-8), Color(1.0, 0.45, 0.15, glow))
-			draw_rect(r.grow(-1), Color("8c4a3f"), false, 2.0)
+			var wnd: Rect2 = Layout.SMELTER_WINDOW
+			draw_rect(Rect2(r.position + wnd.position * r.size, wnd.size * r.size), Color(1.0, 0.45, 0.15, glow))
 			if not b.out.is_empty():
 				_draw_item(r.position + Vector2(TS - 7, 7), b.out[0], 12.0)
 		"turret":
@@ -1285,45 +1278,14 @@ func _draw_dashed_rect(r: Rect2, color: Color, width: float) -> void:
 
 ## 分流器：中間一個圓形轉盤，四個箭頭從轉盤往外指（把貨輪流分到其他方向）；轉盤中央是待送的物品。
 func _draw_router(b: World.Building, r: Rect2, c: Vector2) -> void:
-	draw_rect(r.grow(-2), Color("4c5563"))
-	draw_rect(r.grow(-2), Color("68717f"), false, 1.5)
-	for dir in World.DIRS:
-		_draw_arrow(c + Vector2(dir) * 11.0, Vector2(dir), 5.0, Color("c9d1dc"), 2.0)
-	draw_circle(c, 8.5, Color("232830"))
-	draw_arc(c, 8.5, 0.0, TAU, 20, Color("a9b3c1"), 2.0, true)
+	draw_texture_rect(ROUTER, r, false)
 	if not b.out.is_empty():
 		_draw_item(c, b.out[0], 11.0)
 
 
-## 交叉器：直的輸送帶像天橋一樣架在橫的上面（有陰影），兩條都畫橫紋、不畫箭頭（兩個方向都能走），
-## 四角是琥珀色的角框。通道裡的物品在 _draw_cargo() 畫。
-func _draw_junction(_b: World.Building, r: Rect2, c: Vector2) -> void:
-	var accent := Color("d8a640")
-	draw_rect(r.grow(-1), Color("262a31"))
-	var w := TS * 0.44   # 通道寬
-	# 下層：橫的輸送帶
-	var h := Rect2(Vector2(r.position.x, c.y - w * 0.5), Vector2(TS, w))
-	draw_rect(h, C_BELT)
-	for k in [-1.0, 1.0]:
-		draw_line(Vector2(h.position.x, c.y + k * w * 0.5), Vector2(h.end.x, c.y + k * w * 0.5), C_RAIL, 2.0)
-	for x in [r.position.x + 3.0, r.position.x + 6.0, r.end.x - 6.0, r.end.x - 3.0]:
-		draw_line(Vector2(x, c.y - w * 0.35), Vector2(x, c.y + w * 0.35), Color("4b515c"), 1.0)
-	# 上層：直的輸送帶，先畫陰影，再畫比較亮的橋面
-	var v := Rect2(Vector2(c.x - w * 0.5, r.position.y), Vector2(w, TS))
-	draw_rect(Rect2(v.position + Vector2(2, 0), v.size), Color(0, 0, 0, 0.35))
-	draw_rect(v, Color("444b57"))
-	for k in [-1.0, 1.0]:
-		draw_line(Vector2(c.x + k * w * 0.5, v.position.y), Vector2(c.x + k * w * 0.5, v.end.y), Color("8a93a3"), 2.0)
-	for y in [r.position.y + 3.0, r.position.y + 6.0, r.end.y - 6.0, r.end.y - 3.0]:
-		draw_line(Vector2(c.x - w * 0.35, y), Vector2(c.x + w * 0.35, y), Color("5c6470"), 1.0)
-	# 琥珀色角框
-	var a := 6.0
-	for corner in [Vector2(0, 0), Vector2(1, 0), Vector2(0, 1), Vector2(1, 1)]:
-		var p: Vector2 = r.position + corner * TS + Vector2(1.5 - 3.0 * corner.x, 1.5 - 3.0 * corner.y)
-		var sx := 1.0 if corner.x == 0.0 else -1.0
-		var sy := 1.0 if corner.y == 0.0 else -1.0
-		draw_line(p, p + Vector2(a * sx, 0), accent, 2.0)
-		draw_line(p, p + Vector2(0, a * sy), accent, 2.0)
+## 交叉器：直的輸送帶像天橋一樣架在橫的上面，四角是琥珀色的角框（貼圖）。通道裡的物品在 _draw_cargo() 畫。
+func _draw_junction(_b: World.Building, r: Rect2, _c: Vector2) -> void:
+	draw_texture_rect(JUNCTION, r, false)
 
 
 ## 建造無人機：機身、四個旋翼；選了建築或拆除工具時畫出建造範圍。
@@ -1341,16 +1303,14 @@ func _draw_drone() -> void:
 		draw_circle(p, world.drone_range * TS, Color(0.41, 0.84, 1.0, 0.05))
 	var bob := sin(world.time * 3.0) * 1.5
 	p += Vector2(0, bob)
-	draw_circle(p + Vector2(3, 6 - bob), 9.0, Color(0, 0, 0, 0.25))   # 影子
-	for corner: Vector2 in [Vector2(-1, -1), Vector2(1, -1), Vector2(-1, 1), Vector2(1, 1)]:
-		var arm: Vector2 = p + corner * 8.0
-		draw_line(p, arm, Color("2b3139"), 3.0)
-		draw_circle(arm, 4.5, Color("1d2129"))
+	var size := Layout.DRONE_SIZE
+	draw_circle(p + Vector2(3, 6 - bob), size * 0.32, Color(0, 0, 0, 0.25))   # 影子
+	draw_texture_rect(DRONE, Rect2(p - Vector2(size, size) * 0.5, Vector2(size, size)), false)
+	for corner: Vector2 in [Vector2(-1, -1), Vector2(1, -1), Vector2(-1, 1), Vector2(1, 1)]:   # 旋翼（在貼圖的護圈裡轉）
+		var hub: Vector2 = p + corner * size * Layout.DRONE_ROTOR
 		var spin := world.time * 30.0 + corner.x * 1.3 + corner.y * 0.7
-		draw_line(arm - Vector2.from_angle(spin) * 5.0, arm + Vector2.from_angle(spin) * 5.0, Color(0.85, 0.9, 1.0, 0.8), 1.5)
-	draw_circle(p, 6.0, Color("68d6ff"))
-	draw_circle(p, 3.5, Color("e9fbff"))
-	draw_arc(p, 6.0, 0.0, TAU, 16, Color("1d4a5c"), 1.5, true)
+		var blade := Vector2.from_angle(spin) * size * 0.15
+		draw_line(hub - blade, hub + blade, Color(0.85, 0.9, 1.0, 0.75), 1.5)
 
 
 func _draw_enemy(e: World.Enemy) -> void:

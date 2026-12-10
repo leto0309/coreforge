@@ -57,6 +57,7 @@ New-Item -ItemType Directory -Path (Join-Path $fresh 'scripts'), (Join-Path $fre
 try {
     Copy-Item -LiteralPath (Join-Path $project 'project.godot') -Destination $fresh
     Copy-Item -LiteralPath (Join-Path $project 'scripts/weapon_heads.gd') -Destination (Join-Path $fresh 'scripts')
+    Copy-Item -LiteralPath (Join-Path $project 'scripts/sprite_layout.gd') -Destination (Join-Path $fresh 'scripts')
     Copy-Item -LiteralPath (Join-Path $project 'tools/art_gen.gd') -Destination (Join-Path $fresh 'tools')
     Invoke-GodotStep 'art rebuilds in a fresh copy' @('--headless', '--path', $fresh, '-s', 'res://tools/art_gen.gd', '--', '--write')
     foreach ($png in Get-ChildItem -LiteralPath (Join-Path $project 'assets') -Recurse -File -Filter '*.png') {
