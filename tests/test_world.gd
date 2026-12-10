@@ -31,6 +31,8 @@ func _initialize() -> void:
 		"test_site_does_nothing",
 		"test_site_cancel_swap_destroy",
 		"test_site_instant_without_drone",
+		"test_building_site_cleared",
+		"test_site_keeps_damage",
 		"test_junction_chain_mirror",
 		"test_junction_direct_feeds",
 		"test_junction_to_router_mirror",
@@ -1794,3 +1796,45 @@ func test_site_instant_without_drone() -> void:
 	var bad := defs.duplicate(true)
 	bad.buildings.wall.build_time = -1.0
 	check(Defs.validate(bad) == "buildings.wall.build_time must be a number of seconds (0 or more)", "負的 build_time 被拒絕：%s" % Defs.validate(bad))
+
+
+## 「正在蓋的工地」在完工、被拆、被換掉、被打爆、無人機飛離範圍時都會清掉（光束和提示不會指錯）。
+func test_building_site_cleared() -> void:
+	for how in ["finish", "demolish", "swap", "destroy", "fly"]:
+		var wd := _drone_world()
+		var c: Vector2i = _ground_row_near_core(wd, 1)[0]
+		wd.place("conveyor", c, 0)
+		wd.step()
+		var b := wd.building_at(c)
+		check(wd.building_site == b, "%s：先在蓋" % how)
+		match how:
+			"finish":
+				while b.site:
+					wd.step()
+			"demolish":
+				wd.demolish(c)
+			"swap":
+				wd.place("router", c)
+			"destroy":
+				wd.damage_building(b, b.hp + 1.0)
+			"fly":
+				wd.move_drone(Vector2.LEFT, 100.0)
+		check(wd.building_site == null, "%s 之後：沒有正在蓋的工地" % how)
+
+
+## 施工中途受的傷會留著：完工時耐久 = 滿血 − 受的傷（不管 build_time 是不是步長的整數倍）。
+func test_site_keeps_damage() -> void:
+	for t in [float(defs.buildings.wall.build_time), 0.25]:
+		var d := defs.duplicate(true)
+		d.buildings.wall.build_time = t
+		var wd := World.new(d)
+		wd.resources.copper = 1000
+		wd.wave_timer = 1.0e6
+		var c: Vector2i = _ground_row_near_core(wd, 1)[0]
+		wd.place("wall", c)
+		var b := wd.building_at(c)
+		wd.step()
+		wd.damage_building(b, 10.0)
+		while b.site:
+			wd.step()
+		check(is_equal_approx(b.hp, b.max_hp - 10.0), "build_time %.2f：完工耐久 %.3f = 滿血 − 10" % [t, b.hp])

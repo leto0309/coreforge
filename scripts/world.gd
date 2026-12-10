@@ -75,10 +75,10 @@ class Building:
 	var boost := 0.0                   ## 耗水建築：加速標記剩餘秒數
 	var water := 0.0                   ## 水管內的水量，或耗水建築水槽裡的水量
 	var lanes: Array = [[], [], [], []] ## 交叉器：每個出口方向（DIRS 索引）一條通道，元素 {item, tick}（進入的 tick）
-	var lane_sent := [-1, -1, -1, -1]
+	var lane_sent := [-1, -1, -1, -1]   ## 交叉器：每條通道上一次送出物品的 tick（那個空位下一步才能用）
 	var site := false                  ## 施工中（#16）：佔住格子、會被打，但完工前完全不運作
 	var build_total := 0.0             ## 施工中：總共要幾秒
-	var build_left := 0.0              ## 施工中：還要幾秒   ## 交叉器：每條通道上一次送出物品的 tick（那個空位下一步才能用）
+	var build_left := 0.0              ## 施工中：還要幾秒
 
 	func center() -> Vector2:
 		return Vector2(pos) + Vector2(size, size) * 0.5
@@ -578,6 +578,8 @@ func move_drone(dir: Vector2, dt: float) -> void:
 	if not has_drone or state != "playing" or dir == Vector2.ZERO:   # 遊戲結束後不再飛
 		return
 	drone_pos = (drone_pos + dir.normalized() * drone_speed * dt).clamp(Vector2.ZERO, Vector2(w, h))
+	if building_site != null and not in_build_range(building_site.pos):   # 飛離正在蓋的工地（例如暫停時）
+		building_site = null
 
 
 ## existing 是否可以被新建築 type 直接取代（輸送帶 <-> 分流器）。
@@ -642,12 +644,14 @@ func _update_construction(dt: float) -> void:
 	if building_site == null:
 		return
 	var b := building_site
+	var work := minf(dt, b.build_left)   # 最後一步只算剩下的工作量，耐久剛好長到「滿血 − 中途受的傷」
 	b.build_left -= dt
-	b.hp = minf(b.max_hp, b.hp + b.max_hp * (1.0 - SITE_START_HP) * dt / b.build_total)
+	b.hp = minf(b.max_hp, b.hp + b.max_hp * (1.0 - SITE_START_HP) * work / b.build_total)
 	if b.build_left <= TIME_EPS:
 		b.site = false
 		b.build_left = 0.0
 		sites.erase(b)
+		building_site = null
 		_order_dirty = true   # 開始運作：加進更新清單
 
 
@@ -712,6 +716,8 @@ func _add_building(type: String, pos: Vector2i, size: int, rot: int) -> Building
 func _remove_building(b: Building) -> void:
 	buildings.erase(b.id)
 	sites.erase(b)   # 工地被拆或被打爆：從施工佇列拿掉
+	if building_site == b:
+		building_site = null
 	_order_dirty = true
 	for y in b.size:
 		for x in b.size:

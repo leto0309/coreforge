@@ -308,7 +308,7 @@ func _process(delta: float) -> void:
 func move_view(delta: float, dir: Vector2) -> void:
 	if world.has_drone:
 		# 有無人機：方向鍵移動無人機，鏡頭跟著它（玩家操作，暫停時也能飛）
-		if dir != Vector2.ZERO:
+		if dir != Vector2.ZERO and world.state == "playing":   # 遊戲結束後方向鍵不再有作用
 			world.move_drone(dir, delta)
 			following = true
 		if following:
@@ -684,7 +684,7 @@ func hover_text() -> String:
 		var d: Dictionary = defs.buildings[b.type]
 		if b.site:   # 施工中：只顯示進度和耐久
 			var pct := roundi(100.0 * (1.0 - b.build_left / b.build_total))
-			var wait := "" if b == world.building_site else ("  (fly the drone closer)" if not world.in_build_range(b.pos) else "  (queued)")
+			var wait := "  (fly the drone closer)" if not world.in_build_range(b.pos) else ("" if b == world.building_site else "  (queued)")
 			return "%s  Under construction %d%%%s  HP %d/%d" % [d.name, pct, wait, ceili(b.hp), int(b.max_hp)]
 		var s := "%s  HP %d/%d" % [d.name, ceili(b.hp), int(b.max_hp)]
 		match b.type:
@@ -913,6 +913,8 @@ func _fire_amount(b: World.Building) -> float:
 
 ## 彈藥條用該砲塔彈藥的顏色；沒彈藥時紅框閃爍。
 func _draw_ammo(b: World.Building, r: Rect2) -> void:
+	if b.site:   # 工地還不能裝彈：不畫彈藥槽和沒彈的紅框
+		return
 	var ammo_def: Dictionary = defs.buildings[b.type].ammo
 	var full := Rect2(r.position + Vector2(3, TS - 5), Vector2(TS - 6, 3))
 	draw_rect(full, Color(0, 0, 0, 0.45))

@@ -387,6 +387,7 @@ func _ore_stats(w: World) -> Dictionary:
 func _run(defs: Dictionary, k: int) -> Dictionary:
 	var w := _world(defs)   # the real game map, default seed
 	w.resources["copper"] = 1000000
+	w.has_drone = false   # the sim places a fixed defense: no build range and no construction
 	w.resources["ingot"] = 1000000
 	var cc := w.core.center()
 	var cells: Array = []

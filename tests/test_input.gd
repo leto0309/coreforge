@@ -1294,7 +1294,9 @@ func test_site_hover_text() -> void:
 	game.hover = cells[1]
 	check(game.hover_text().contains("(queued)"), "排隊中的：%s" % game.hover_text())
 	w.drone_pos = Vector2(0, 0)
-	if not w.in_build_range(cells[1]):
-		check(game.hover_text().contains("fly the drone closer"), "範圍外的：%s" % game.hover_text())
+	check(not w.in_build_range(cells[1]), "前提：無人機飛到地圖角落，工地在範圍外")
+	check(game.hover_text().contains("fly the drone closer"), "範圍外的：%s" % game.hover_text())
+	game.hover = cells[0]
+	check(game.hover_text().contains("fly the drone closer"), "飛離正在蓋的工地：也說要飛近一點（%s）" % game.hover_text())
 	game.hover = Vector2i(-1, -1)
 	game.start_level(0)
