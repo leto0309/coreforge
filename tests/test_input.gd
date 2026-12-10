@@ -72,6 +72,8 @@ func _run_all() -> void:
 		"test_demolish_label_shows_refund",
 		"test_drag_into_junction",
 		"test_junction_on_every_level",
+		"test_drone_keys_and_camera",
+		"test_drag_across_build_range",
 	]
 	for t in tests:
 		_fresh_world()
@@ -1068,3 +1070,64 @@ func test_junction_on_every_level() -> void:
 					placed = w.place("junction", Vector2i(x, y))
 		check(placed, "第 %d 關可以放交叉器" % (i + 1))
 	game.start_level(0)
+
+
+## #16：方向鍵移動無人機，鏡頭跟著它；中鍵拖曳平移時暫停跟隨，再移動無人機又跟回去。
+func test_drone_keys_and_camera() -> void:
+	game.start_level(0)
+	var w = game.world
+	check(w.has_drone, "正式關卡有無人機")
+	var start: Vector2 = w.drone_pos
+	game.move_view(0.5, Vector2.LEFT)
+	check(w.drone_pos.is_equal_approx(start + Vector2.LEFT * w.drone_speed * 0.5), "方向鍵移動無人機 %s" % w.drone_pos)
+	for i in 120:
+		game.move_view(1.0 / 60.0, Vector2.ZERO)
+	var target: Vector2 = w.drone_pos * game.TS - game.FOLLOW_OFFSET / game.cam.zoom.x
+	check(game.cam.position.distance_to(target) < 2.0, "鏡頭跟到無人機 (差 %.1f)" % game.cam.position.distance_to(target))
+	game.panning = true
+	game.pan_moved(Vector2(-200, 0), MOUSE_BUTTON_MASK_MIDDLE)
+	game.panning = false
+	var panned: Vector2 = game.cam.position
+	check(not game.following, "中鍵平移後不再跟隨")
+	for i in 30:
+		game.move_view(1.0 / 60.0, Vector2.ZERO)
+	check(game.cam.position == panned, "沒動無人機時鏡頭停在平移的位置")
+	game.move_view(1.0 / 60.0, Vector2.UP)
+	check(game.following, "再移動無人機就恢復跟隨")
+	check(game.hud.help_label.text.contains("Drone: WASD"), "說明寫著用方向鍵移動無人機")
+	game.start_level(0)
+
+
+## 拖曳經過無人機範圍的邊界：範圍內照放，範圍外跳過；拖曳拆除也一樣；按在範圍外會顯示原因。
+func test_drag_across_build_range() -> void:
+	var w = game.world
+	w.has_drone = true
+	w.drone_pos = Vector2(5.5, 5.5)
+	w.drone_range = 3.0   # x 從 3 到 8 在範圍內（第 5 列）
+	game.select("conveyor")
+	game.rot = 0
+	game.press_left(Vector2i(3, 5))
+	game.pointer_moved(Vector2i(12, 5), L)
+	var row := []
+	for x in range(3, 13):
+		row.append(w.building_at(Vector2i(x, 5)) != null)
+	check(row == [true, true, true, true, true, true, false, false, false, false], "範圍內放、範圍外跳過 %s" % [row])
+	check(game.message == World.MSG_RANGE, "顯示原因：%s" % game.message)
+	game.pointer_moved(Vector2i(12, 5), 0)
+	game.press_left(Vector2i(11, 7))
+	check(w.building_at(Vector2i(11, 7)) == null and game.message == World.MSG_RANGE, "按在範圍外：不蓋，顯示原因")
+	game.pointer_moved(Vector2i(11, 7), 0)
+	game.cancel()
+	# 拖曳拆除：先在範圍外也放好（暫時放寬範圍），再從範圍內往外拖
+	w.drone_range = 100.0
+	for x in range(9, 13):
+		w.place("conveyor", Vector2i(x, 5), 0)
+	w.drone_range = 3.0
+	game.press_right(Vector2i(4, 5))
+	game.pointer_moved(Vector2i(12, 5), R)
+	var left := []
+	for x in range(3, 13):
+		left.append(w.building_at(Vector2i(x, 5)) != null)
+	check(left == [true, false, false, false, false, false, true, true, true, true], "拖曳拆除只拆範圍內 %s" % [left])
+	check(game.message == World.MSG_RANGE, "拆不到的顯示原因")
+	game.pointer_moved(Vector2i(12, 5), 0)

@@ -22,6 +22,10 @@ func _initialize() -> void:
 		"test_junction_chain",
 		"test_junction_build_order",
 		"test_junction_validation",
+		"test_drone_build_range",
+		"test_drone_blocks_rotate_swap_demolish",
+		"test_drone_movement",
+		"test_drone_validation",
 		"test_junction_chain_mirror",
 		"test_junction_direct_feeds",
 		"test_junction_to_router_mirror",
@@ -1527,3 +1531,102 @@ func test_junction_to_router_mirror() -> void:
 	check(same, "交叉器 → 分流器 → 核心：往東和往西每一步收到一樣多 %s" % [log])
 	var cap := int(defs.buildings.junction.capacity)
 	check(e.resources.copper - e0 == cap and w.resources.copper - w0 == cap, "核心收到全部 %d 個銅 (%d, %d)" % [cap, e.resources.copper - e0, w.resources.copper - w0])
+
+
+## #16 建造無人機：正式地圖（generate）且 rules.drone 有寫時才有，從核心出發；空白測試地圖沒有，到處都能蓋。
+func _drone_world() -> World:
+	var wd := World.new(defs)   # 正式的第 1 關地圖
+	wd.resources.copper = 10000
+	wd.wave_timer = 1.0e6
+	return wd
+
+
+## 從 (x0, y) 往左找第一格空地（給範圍測試找可以蓋的地方）。
+func _ground_left_of(wd: World, x0: int, y: int) -> Vector2i:
+	for x in range(x0, -1, -1):
+		var c := Vector2i(x, y)
+		if wd.get_terrain(c) == World.T_GROUND and wd.building_at(c) == null:
+			return c
+	return Vector2i(-1, -1)
+
+
+func test_drone_build_range() -> void:
+	var wd := _drone_world()
+	check(wd.has_drone and wd.drone_pos == wd.core.center(), "正式地圖有無人機，從核心出發 %s" % wd.drone_pos)
+	check(wd.drone_range == float(defs.rules.drone.range) and wd.drone_speed == float(defs.rules.drone.speed), "範圍和速度來自資料")
+	var blank := blank_world()
+	check(not blank.has_drone and blank.in_build_range(Vector2i(0, 0)), "空白測試地圖沒有無人機，到處都在範圍內")
+	var cy := int(wd.core.center().y)
+	var near := _ground_left_of(wd, int(wd.core.center().x) - 4, cy)
+	var far := _ground_left_of(wd, int(wd.core.center().x - wd.drone_range) - 3, cy)
+	check(near.x >= 0 and far.x >= 0, "找到範圍內外的空地 %s %s" % [near, far])
+	check(wd.in_build_range(near) and wd.can_place("wall", near) == "", "範圍內可以蓋")
+	check(not wd.in_build_range(far) and wd.can_place("wall", far) == World.MSG_RANGE, "範圍外不能蓋：%s" % wd.can_place("wall", far))
+	check(not wd.place("wall", far) and wd.building_at(far) == null, "place() 也拒絕")
+	# 範圍外但有別的原因：照舊回報那個原因（範圍只在是唯一阻礙時才回報）
+	var rock := Vector2i(-1, -1)
+	for y in wd.h:
+		for x in wd.w:
+			var c := Vector2i(x, y)
+			if rock.x < 0 and wd.get_terrain(c) == World.T_ROCK and not wd.in_build_range(c):
+				rock = c
+	check(rock.x >= 0 and wd.can_place("wall", rock) == "Cannot build on rock", "範圍外的岩石：回報岩石")
+	wd.drone_pos = Vector2(far) + Vector2(0.5, 0.5)
+	check(wd.can_place("wall", far) == "" and wd.place("wall", far), "無人機飛過去之後就能蓋")
+	# 剛好在範圍邊上也算
+	wd.drone_pos = Vector2(far) + Vector2(0.5, 0.5) + Vector2(wd.drone_range, 0)
+	check(wd.in_build_range(far), "距離剛好等於範圍也算在內")
+
+
+func test_drone_blocks_rotate_swap_demolish() -> void:
+	var wd := _drone_world()
+	var cy := int(wd.core.center().y)
+	var c := _ground_left_of(wd, int(wd.core.center().x) - 4, cy)
+	check(wd.place("conveyor", c, 0), "範圍內放輸送帶")
+	var cu: int = wd.resources.copper
+	wd.drone_pos = Vector2(c) + Vector2(0.5, 0.5) + Vector2(wd.drone_range + 2.0, 0)   # 飛遠
+	wd.drone_pos = wd.drone_pos.clamp(Vector2.ZERO, Vector2(wd.w, wd.h))
+	if wd.in_build_range(c):   # 地圖右邊太窄就往左飛
+		wd.drone_pos = Vector2(c) + Vector2(0.5, 0.5) - Vector2(wd.drone_range + 2.0, 0)
+	check(not wd.in_build_range(c), "輸送帶在範圍外了")
+	check(not wd.place("conveyor", c, 1) and wd.building_at(c).rot == 0, "範圍外不能改方向")
+	check(not wd.place("router", c) and wd.building_at(c).type == "conveyor", "範圍外不能互換")
+	check(not wd.demolish(c) and wd.building_at(c) != null, "範圍外不能拆")
+	check(wd.resources.copper == cu, "資源沒變")
+	wd.drone_pos = Vector2(c) + Vector2(0.5, 0.5)
+	check(wd.place("conveyor", c, 1) and wd.building_at(c).rot == 1, "飛回來就能改方向")
+	check(wd.demolish(c), "飛回來就能拆")
+
+
+func test_drone_movement() -> void:
+	var wd := _drone_world()
+	var start := wd.drone_pos
+	wd.move_drone(Vector2.LEFT, 0.5)
+	check(wd.drone_pos.is_equal_approx(start + Vector2.LEFT * wd.drone_speed * 0.5), "往左飛 速度 × 時間 %s" % wd.drone_pos)
+	var p := wd.drone_pos
+	wd.move_drone(Vector2(1, 1), 0.25)
+	check(is_equal_approx(wd.drone_pos.distance_to(p), wd.drone_speed * 0.25), "斜飛也是同樣的速度（方向正規化）")
+	wd.move_drone(Vector2.LEFT, 100.0)
+	check(wd.drone_pos.x == 0.0, "不會飛出地圖左邊 %s" % wd.drone_pos)
+	wd.move_drone(Vector2(1, 1), 100.0)
+	check(wd.drone_pos == Vector2(wd.w, wd.h), "不會飛出地圖右下 %s" % wd.drone_pos)
+	var blank := blank_world()
+	blank.move_drone(Vector2.LEFT, 1.0)
+	check(blank.drone_pos == Vector2.ZERO and not blank.has_drone, "沒有無人機時移動沒有作用")
+
+
+func test_drone_validation() -> void:
+	var none := defs.duplicate(true)
+	none.rules.erase("drone")
+	check(Defs.validate(none) == "", "沒寫 drone 的舊資料照樣通過")
+	check(not World.new(none).has_drone, "沒寫 drone：沒有無人機")
+	for bad in [["speed", 0.0], ["range", -1.0]]:
+		var d := defs.duplicate(true)
+		d.rules.drone[bad[0]] = bad[1]
+		check(Defs.validate(d) == "rules.drone.speed and range must be greater than 0", "%s = %.1f 被拒絕：%s" % [bad[0], bad[1], Defs.validate(d)])
+	var missing := defs.duplicate(true)
+	missing.rules.drone.erase("range")
+	check(Defs.validate(missing).contains("rules.drone.range"), "缺少 range 會回報：%s" % Defs.validate(missing))
+	var wrong := defs.duplicate(true)
+	wrong.rules.drone = 5.0
+	check(Defs.validate(wrong) == "rules.drone must be an object", "drone 不是物件被拒絕")

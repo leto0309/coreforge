@@ -122,6 +122,15 @@ static func _rules(defs: Dictionary, rules: Dictionary, path: String) -> String:
 		return err
 	if float(rules.max_wave) < 1 or float(rules.max_wave) != floorf(rules.max_wave):
 		return "%s.max_wave must be a positive integer" % path
+	if rules.has("drone"):   # 建造無人機（#16）：沒寫就沒有無人機，到處都能蓋（舊資料）
+		var dr = rules.drone
+		if typeof(dr) != TYPE_DICTIONARY:
+			return "%s.drone must be an object" % path
+		var derr := _need(dr, "%s.drone" % path, {"speed": TYPE_FLOAT, "range": TYPE_FLOAT})
+		if derr != "":
+			return derr
+		if dr.speed <= 0.0 or dr.range <= 0.0:
+			return "%s.drone.speed and range must be greater than 0" % path
 	if rules.has("refund_ratio"):
 		var r = rules.refund_ratio
 		if typeof(r) != TYPE_FLOAT or r < 0.0 or r > 1.0:

@@ -257,7 +257,8 @@ func _help_text() -> String:
 	var water := types.has("pipe")
 	var lines: Array = [
 		"Controls    G: enemy paths    H / F1: hide this help",
-		"Move: WASD / arrows / middle drag    Zoom: wheel (Ctrl + wheel always)",
+		("Drone: WASD / arrows; build only inside its circle    Pan: middle drag" if game.world.has_drone else "Move: WASD / arrows / middle drag"),
+		"Zoom: wheel (Ctrl + wheel always)",
 		"Build: Tab / Shift+Tab picks a category, 1–9 a building",
 		"Rotate: R / Shift+R, or wheel with a %s selected" % ("conveyor or pipe" if water else "conveyor"),
 		"Left click: place; drag for %s" % ("conveyors, pipes and walls" if water else "conveyors and walls"),

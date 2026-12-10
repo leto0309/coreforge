@@ -62,6 +62,9 @@ var last_wheel_rotate_ms := -100000   ## 上一次用滾輪旋轉的時間（毫
 var last_wheel_ms := -100000          ## 上一個滾輪事件的時間（毫秒）
 var wheel_accum := 0.0                ## 累計的捲動量：正 = 往下（順時針），每滿 1 格旋轉 90°
 var panning := false
+var following := true   ## 鏡頭跟著無人機；中鍵拖曳平移時暫停跟隨，再移動無人機就恢復
+const FOLLOW_OFFSET := Vector2(260, 0)   ## 鏡頭停在無人機右邊一點（螢幕像素），左邊（敵人來的方向）看得比較多
+const FOLLOW_RATE := 10.0                ## 鏡頭追上無人機的速度（越大越快）
 var last_cell := Vector2i.ZERO
 var last_pos := Vector2.ZERO   ## 拖曳手勢上一個滑鼠位置（單位是格，帶小數）
 var message := ""
@@ -234,8 +237,9 @@ func new_game() -> void:
 	if terrain_layer != null:   # 新地圖：地形重畫一次
 		terrain_layer.queue_redraw()
 		wave_layer.queue_redraw()
+	following = true
 	if world.core != null:
-		cam.position = world.core.center() * TS - Vector2(260, 0)
+		cam.position = world.core.center() * TS - FOLLOW_OFFSET
 
 
 func start_game() -> void:
@@ -277,7 +281,7 @@ func level_select() -> void:
 
 func _process(delta: float) -> void:
 	if started:
-		_pan_with_keys(delta)
+		move_view(delta, key_direction())
 		hover = mouse_cell()
 		if not paused and world.state == "playing":
 			accum += delta * speed_mult
@@ -300,7 +304,25 @@ func _process(delta: float) -> void:
 		hud.update_view()
 
 
-func _pan_with_keys(delta: float) -> void:
+## 方向鍵：有無人機時移動無人機（鏡頭跟隨），沒有時直接平移鏡頭。dir 是 key_direction() 的結果。
+func move_view(delta: float, dir: Vector2) -> void:
+	if world.has_drone:
+		# 有無人機：方向鍵移動無人機，鏡頭跟著它（玩家操作，暫停時也能飛）
+		if dir != Vector2.ZERO:
+			world.move_drone(dir, delta)
+			following = true
+		if following:
+			var target := world.drone_pos * TS - FOLLOW_OFFSET / cam.zoom.x
+			cam.position = cam.position.lerp(target, 1.0 - exp(-FOLLOW_RATE * delta))
+		_clamp_camera()
+		return
+	if dir != Vector2.ZERO:
+		cam.position += dir.normalized() * PAN_SPEED * delta / cam.zoom.x
+	_clamp_camera()
+
+
+## 目前按住的方向鍵（WASD 或方向鍵），沒按是零向量。
+func key_direction() -> Vector2:
 	var dir := Vector2.ZERO
 	if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
 		dir.x -= 1
@@ -310,9 +332,7 @@ func _pan_with_keys(delta: float) -> void:
 		dir.y -= 1
 	if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):
 		dir.y += 1
-	if dir != Vector2.ZERO:
-		cam.position += dir.normalized() * PAN_SPEED * delta / cam.zoom.x
-	_clamp_camera()
+	return dir
 
 
 func _clamp_camera() -> void:
@@ -354,6 +374,9 @@ func flash(text: String) -> void:
 
 
 func try_place(c: Vector2i) -> bool:
+	if not world.in_build_range(c):
+		flash(World.MSG_RANGE)
+		return false
 	var existing := world.building_at(c)
 	if ROTATABLE_TYPES.has(selected) and existing != null and existing.type == selected:
 		return world.place(selected, c, rot)
@@ -414,8 +437,13 @@ func _drag_to(pos: Vector2) -> void:
 				_rotate_placed(last_cell, step_rot)
 			end_gesture()
 			return
-		if existing == null and world.can_place(selected, nxt) == World.MSG_ENEMIES:   # 只有被敵人擋住才跳格；岩石、水照舊停下
-			flash(World.MSG_ENEMIES)
+		var skip := ""   # 只有被敵人擋住，或在無人機範圍外，才跳格；岩石、水照舊停下
+		if existing == null and world.can_place(selected, nxt) in [World.MSG_ENEMIES, World.MSG_RANGE]:
+			skip = world.can_place(selected, nxt)
+		elif existing != null and existing.type == selected and not world.in_build_range(nxt):
+			skip = World.MSG_RANGE   # 範圍外的同種輸送帶：不改方向，跳過
+		if skip != "":
+			flash(skip)
 			if directional:
 				_rotate_placed(last_cell, step_rot)   # 前一段轉向缺口，敵人走後補上就接得起來
 				rot = step_rot
@@ -444,10 +472,19 @@ func _rotate_placed(c: Vector2i, r: int) -> void:
 		world.place(selected, c, r)
 
 
+## 拆除一格；建築在無人機範圍外時拆不了，顯示原因。
+func _demolish_cell(c: Vector2i) -> void:
+	var b := world.building_at(c)
+	if b != null and b != world.core and not world.in_build_range(c):
+		flash(World.MSG_RANGE)
+		return
+	world.demolish(c)
+
+
 ## 拖曳拆除：逐格拆除上一格到目前格之間的建築，不會漏格。
 func _demolish_to(pos: Vector2) -> void:
 	for cell in line_cells_f(last_pos, pos).slice(1):
-		world.demolish(cell)
+		_demolish_cell(cell)
 	last_pos = pos
 	last_cell = Vector2i(floori(pos.x), floori(pos.y))
 
@@ -462,9 +499,9 @@ func press_left(c: Vector2i, pos: Vector2 = Vector2(c) + Vector2(0.5, 0.5)) -> v
 	if selected == "demolish":
 		removing = true
 		gesture_mask = MOUSE_BUTTON_MASK_LEFT
-		world.demolish(c)
+		_demolish_cell(c)
 	elif selected != "":
-		var blocked := world.building_at(c) == null and world.can_place(selected, c) == World.MSG_ENEMIES   # 按在敵人身上：這格不蓋，但可以開始拖
+		var blocked := world.building_at(c) == null and world.can_place(selected, c) in [World.MSG_ENEMIES, World.MSG_RANGE]   # 按在敵人身上或範圍外：這格不蓋，但可以開始拖
 		if (try_place(c) or blocked) and DRAG_TYPES.has(selected):
 			placing = true
 			gesture_mask = MOUSE_BUTTON_MASK_LEFT
@@ -479,7 +516,7 @@ func press_right(c: Vector2i, pos: Vector2 = Vector2(c) + Vector2(0.5, 0.5)) -> 
 	last_pos = pos
 	removing = true
 	gesture_mask = MOUSE_BUTTON_MASK_RIGHT
-	world.demolish(c)
+	_demolish_cell(c)
 
 
 ## buttons：目前按住的滑鼠鍵（MouseButtonMask）。啟動手勢的鍵放開了就結束手勢。
@@ -498,6 +535,7 @@ func pan_moved(relative: Vector2, buttons: int) -> void:
 	if panning and (buttons & MOUSE_BUTTON_MASK_MIDDLE) == 0:
 		panning = false
 	if panning:
+		following = false   # 自由看地圖；再移動無人機時鏡頭會跟回去
 		cam.position -= relative / cam.zoom
 		_clamp_camera()
 
@@ -701,6 +739,7 @@ func _draw() -> void:
 	_draw_projectile(px)
 	_draw_effects(px)
 	_draw_ghost()
+	_draw_drone()
 	draw_rect(Rect2(Vector2.ZERO, Vector2(world.w, world.h) * TS), Color(1, 1, 1, 0.25), false, 2.0)
 
 
@@ -1081,6 +1120,28 @@ func _draw_junction(_b: World.Building, r: Rect2, c: Vector2) -> void:
 		var sy := 1.0 if corner.y == 0.0 else -1.0
 		draw_line(p, p + Vector2(a * sx, 0), accent, 2.0)
 		draw_line(p, p + Vector2(0, a * sy), accent, 2.0)
+
+
+## 建造無人機：機身、四個旋翼；選了建築或拆除工具時畫出建造範圍。
+func _draw_drone() -> void:
+	if not world.has_drone or not started:
+		return
+	var p := world.drone_pos * TS
+	if selected != "":
+		draw_arc(p, world.drone_range * TS, 0.0, TAU, 96, Color(0.41, 0.84, 1.0, 0.55), 2.0, true)
+		draw_circle(p, world.drone_range * TS, Color(0.41, 0.84, 1.0, 0.05))
+	var bob := sin(world.time * 3.0) * 1.5
+	p += Vector2(0, bob)
+	draw_circle(p + Vector2(3, 6 - bob), 9.0, Color(0, 0, 0, 0.25))   # 影子
+	for corner: Vector2 in [Vector2(-1, -1), Vector2(1, -1), Vector2(-1, 1), Vector2(1, 1)]:
+		var arm: Vector2 = p + corner * 8.0
+		draw_line(p, arm, Color("2b3139"), 3.0)
+		draw_circle(arm, 4.5, Color("1d2129"))
+		var spin := world.time * 30.0 + corner.x * 1.3 + corner.y * 0.7
+		draw_line(arm - Vector2.from_angle(spin) * 5.0, arm + Vector2.from_angle(spin) * 5.0, Color(0.85, 0.9, 1.0, 0.8), 1.5)
+	draw_circle(p, 6.0, Color("68d6ff"))
+	draw_circle(p, 3.5, Color("e9fbff"))
+	draw_arc(p, 6.0, 0.0, TAU, 16, Color("1d4a5c"), 1.5, true)
 
 
 func _draw_enemy(e: World.Enemy) -> void:

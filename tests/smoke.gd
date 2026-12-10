@@ -166,6 +166,8 @@ func _level_texts() -> Array:
 	var defs: Dictionary = game.defs
 	var level: Dictionary = defs.levels[lvl_i]
 	var texts: Array = [level.name, level.description]
+	var had_drone: bool = w.has_drone   # placing one of each anywhere: lift the drone's build range meanwhile
+	w.has_drone = false
 	for type in Defs.buildable_types(defs, level):
 		for item in defs.buildings[type].cost:
 			w.resources[item] = maxi(w.resources.get(item, 0), int(defs.buildings[type].cost[item]) * 100)
@@ -176,6 +178,7 @@ func _level_texts() -> Array:
 					placed = w.place(type, Vector2i(x, y))
 		if not placed:
 			assertion_errors.append("level %d: could not place %s" % [lvl_i + 1, type])
+	w.has_drone = had_drone
 	for b in w.buildings.values():
 		if defs.buildings[b.type].has("water_use"):
 			b.water = 1.0   # 讓「Boosted (water)」的提示也出現
@@ -331,7 +334,10 @@ func _non_english_ui_texts() -> Array:
 	if bad_world.error == "":
 		assertion_errors.append("oversized core did not produce a map error")
 	texts.append(game.map_error_text(bad_world.error))
-	# one building of every type, so type-specific hover info is covered
+	# one building of every type, so type-specific hover info is covered (anywhere on the map: the drone's
+	# build range is not what this checks, so it is lifted while placing)
+	var had_drone: bool = w.has_drone
+	w.has_drone = false
 	for type in Defs.buildable_types(defs):
 		for item in defs.buildings[type].cost:   # enough of every resource this building needs
 			w.resources[item] = maxi(w.resources.get(item, 0), int(defs.buildings[type].cost[item]) * 100)
@@ -342,6 +348,7 @@ func _non_english_ui_texts() -> Array:
 					placed = w.place(type, Vector2i(x, y))
 		if not placed:
 			assertion_errors.append("could not place " + type)
+	w.has_drone = had_drone
 	for b in w.buildings.values():
 		game.hover = b.pos
 		texts.append(game.hover_text())
@@ -432,6 +439,9 @@ func _build_demo() -> bool:
 				if d < best_d:
 					best_d = d
 					best = c
+	# 建造無人機只能在範圍內蓋：像玩家一樣先飛過去，拖曳時跟著飛
+	if w.has_drone:
+		w.drone_pos = Vector2(best) + Vector2(0.5, 0.5)
 	game.select("drill")
 	game.press_left(best)
 	var path := _bfs_path(w, best)
@@ -442,11 +452,15 @@ func _build_demo() -> bool:
 	game.select("conveyor")
 	game.press_left(path[0])
 	for i in range(1, path.size()):
+		if not w.in_build_range(path[i]):
+			w.drone_pos = Vector2(path[i]) + Vector2(0.5, 0.5)
 		game.pointer_moved(path[i], MOUSE_BUTTON_MASK_LEFT)
 	var last = w.building_at(path[path.size() - 2])
 	if last == null or last.type != "conveyor" or w.building_at(last.pos + World.DIRS[last.rot]) != w.core:
 		_fail("dragged conveyor line does not end at the core")
 		return false
+	if w.has_drone:
+		w.drone_pos = w.core.center()
 	game.select("turret")
 	for c in [core_pos + Vector2i(-2, -2), core_pos + Vector2i(-2, 4)]:
 		if w.can_place("turret", c) == "":
@@ -455,12 +469,18 @@ func _build_demo() -> bool:
 	return true
 
 
+## 這格能鋪輸送帶嗎（無人機範圍外也算：拖曳時會飛過去）。
+func _can_lay(w, c: Vector2i) -> bool:
+	var reason: String = w.can_place("conveyor", c)
+	return reason == "" or reason == World.MSG_RANGE
+
+
 func _bfs_path(w, from: Vector2i) -> Array:
 	var prev := {}
 	var queue: Array = []
 	for d in World.DIRS:
 		var s: Vector2i = from + d
-		if w.can_place("conveyor", s) == "":
+		if _can_lay(w, s):
 			queue.append(s)
 			prev[s] = s
 	while not queue.is_empty():
@@ -473,7 +493,7 @@ func _bfs_path(w, from: Vector2i) -> Array:
 					path.push_front(prev[path[0]])
 				path.append(n)   # 最後一步拖向核心，讓最後一格接上核心
 				return path
-			if not prev.has(n) and w.can_place("conveyor", n) == "":
+			if not prev.has(n) and _can_lay(w, n):
 				prev[n] = c
 				queue.append(n)
 	return []

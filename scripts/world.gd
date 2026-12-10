@@ -134,6 +134,10 @@ var route_cost: Dictionary = {}   ## 路線點 -> 和 flow 同樣成本的成本
 var wave := 0
 var max_wave := 10
 var refund_ratio := 1.0   ## 拆除（和輸送帶／分流器互換）退回成本的比例，無條件捨去；rules.refund_ratio，沒寫是 1
+var has_drone := false      ## 有沒有建造無人機（正式地圖且 rules.drone 有寫才有；測試用的空白地圖沒有）
+var drone_pos := Vector2.ZERO   ## 無人機位置（格，連續座標）
+var drone_speed := 0.0      ## 格／秒
+var drone_range := INF      ## 建造範圍（格）；沒有無人機時是無限大
 var refund_percent := 100 ## 同一個比例的整數百分比（驗證保證 refund_ratio 是 0.01 的倍數），退費用整數計算
 var wave_timer := 0.0
 var spawn_queue: Array = []
@@ -175,6 +179,12 @@ func _init(p_defs: Dictionary, width: int = DEFAULT_W, height: int = DEFAULT_H, 
 	rng.seed = map_seed
 	if generate:
 		error = generate_map()
+		if error == "" and rules.has("drone") and core != null:
+			# 建造無人機（像 Mindustry 的核心單位）：從核心出發，只能在它周圍 range 格內建造或拆除
+			has_drone = true
+			drone_pos = core.center()
+			drone_speed = float(rules.drone.speed)
+			drone_range = float(rules.drone.range)
 
 
 # ---------------------------------------------------------------- 地圖
@@ -522,7 +532,9 @@ func can_place(type: String, c: Vector2i) -> String:
 		return "Drills must be placed on ore"
 	if not can_afford(defs.buildings[type].cost):
 		return "Not enough resources"
-	# 最後才檢查：回傳 MSG_ENEMIES 代表敵人是唯一的阻礙（拖曳靠這點決定要不要跳格）。
+	# 最後才檢查範圍和敵人：回傳 MSG_RANGE / MSG_ENEMIES 代表那是唯一的阻礙（拖曳靠這點決定要不要跳格）。
+	if not in_build_range(c):
+		return MSG_RANGE
 	# 蓋在敵人身上會讓牠停下來打腳下的建築，等於把牠定住（#19）
 	if enemy_blocks(c):
 		return MSG_ENEMIES
@@ -530,6 +542,7 @@ func can_place(type: String, c: Vector2i) -> String:
 
 
 const MSG_ENEMIES := "Enemies are in the way"
+const MSG_RANGE := "Out of build range"
 const TOUCH_EPS := 1.0e-4   ## 身體剛好碰到格線（含座標的浮點誤差）不算蓋到
 
 
@@ -547,6 +560,18 @@ func enemy_blocks(c: Vector2i) -> bool:
 	return false
 
 
+## 格子 c 的中心在無人機的建造範圍內嗎（沒有無人機時一律是）。
+func in_build_range(c: Vector2i) -> bool:
+	return not has_drone or (Vector2(c) + Vector2(0.5, 0.5)).distance_to(drone_pos) <= drone_range + 1.0e-6
+
+
+## 依方向 dir 移動無人機 dt 秒（玩家操作，不屬於模擬步，所以暫停時也能飛）；不會飛出地圖。
+func move_drone(dir: Vector2, dt: float) -> void:
+	if not has_drone or dir == Vector2.ZERO:
+		return
+	drone_pos = (drone_pos + dir.normalized() * drone_speed * dt).clamp(Vector2.ZERO, Vector2(w, h))
+
+
 ## existing 是否可以被新建築 type 直接取代（輸送帶 <-> 分流器）。
 func is_swap(existing: Building, type: String) -> bool:
 	if existing == null:
@@ -558,7 +583,7 @@ func is_swap(existing: Building, type: String) -> bool:
 ## 輸送帶與分流器互相取代時：先付新建築的成本，再依 refund_ratio 退回舊建築的成本；
 ## 舊建築上的物品會消失。
 func place(type: String, c: Vector2i, rot: int = 0) -> bool:
-	if state != "playing":
+	if state != "playing" or not in_build_range(c):   # 改方向、互換、新建都要在無人機範圍內
 		return false
 	var existing := building_at(c)
 	if (type == "conveyor" or type == "pipe") and existing != null and existing.type == type:
@@ -585,7 +610,7 @@ func place(type: String, c: Vector2i, rot: int = 0) -> bool:
 ## 拆除並依 refund_ratio 退費（像 Mindustry，只退一部分）。核心不可拆。
 func demolish(c: Vector2i) -> bool:
 	var b := building_at(c)
-	if b == null or b == core or state != "playing":
+	if b == null or b == core or state != "playing" or not in_build_range(c):
 		return false
 	_refund(defs.buildings[b.type].cost)
 	_remove_building(b)

@@ -57,7 +57,8 @@ To check a release by hand: unzip the zip from `dist/`, open PowerShell in the u
 
 | Key | Action |
 |---|---|
-| WASD / arrow keys / middle-mouse drag | Move the camera |
+| WASD / arrow keys | Move the builder drone (the camera follows it) |
+| Middle-mouse drag | Pan the camera freely (it follows the drone again once the drone moves) |
 | Mouse wheel | Zoom. With a conveyor or pipe selected it rotates it instead (wheel down = clockwise, like R; wheel up = counter-clockwise, like Shift+R) |
 | Ctrl + mouse wheel | Always zoom, even while placing conveyors |
 | Build menu (bottom right) | Pick a category (Transport, Mining, Liquid, Crafting, Turrets, Defense), then click a building |
@@ -78,6 +79,7 @@ To check a release by hand: unzip the zip from `dist/`, open PowerShell in the u
 - **Resources**: a drill placed on copper or coal ore produces ore and pushes it into neighboring buildings. Items that reach the core become usable resources.
 - **Conveyors**: move items in the direction of the arrow, hold at most 3 items per tile, and never accept items from the tile in front of them.
 - **Router**: sends the items it receives to the other three directions in turn.
+- **Builder drone**: starts at the core; you can only build, demolish or swap within 10 tiles of it (the range circle shows while a building is selected), otherwise the message is "Out of build range", and a drag skips out-of-range tiles. It can fly while the game is paused. Speed and range are in `rules.drone`.
 - **Junction**: lets two belt lines cross. An item leaves from the side opposite the one it came in (after 0.2 s), never turning or mixing lines; each direction buffers 3 items, so a blocked exit only blocks that direction.
 - **Smelter**: 1 copper + 1 coal → 1 alloy. Cannons need alloy to build.
 - **Turrets**: the machine-gun turret uses copper as ammo (1 copper = 3 shots); the cannon uses alloy (1 alloy = 4 shots, splash damage). A turret with no ammo flashes a red outline.
