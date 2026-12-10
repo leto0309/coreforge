@@ -1009,11 +1009,7 @@ func _draw_building(b: World.Building) -> void:
 		"junction":
 			_draw_junction(b, r, c)
 		"router":
-			draw_rect(r.grow(-2), Color("4c5563"))
-			for dir in World.DIRS:
-				_draw_arrow(c + Vector2(dir) * 8.0, Vector2(dir), 6.0, Color("c9d1dc"), 2.0)
-			if not b.out.is_empty():
-				_draw_item(c, b.out[0], 12.0)
+			_draw_router(b, r, c)
 		"smelter":
 			draw_rect(r.grow(-1), Color("5a2d2a"))
 			var glow := 0.35 + (0.65 * b.progress / float(defs.buildings.smelter.time))
@@ -1044,14 +1040,47 @@ func _draw_building(b: World.Building) -> void:
 		draw_rect(Rect2(r.position + Vector2(2, -5), Vector2(w * b.hp / b.max_hp, 3)), Color("6bff8a"))
 
 
-## 交叉器：一橫一豎兩條通道，箭頭指向兩個軸向；通道裡的物品在 _draw_cargo() 畫。
-func _draw_junction(b: World.Building, r: Rect2, c: Vector2) -> void:
-	draw_rect(r.grow(-1), Color("3b4250"))
-	draw_rect(Rect2(r.position + Vector2(0, TS * 0.3), Vector2(TS, TS * 0.4)), C_BELT)
-	draw_rect(Rect2(r.position + Vector2(TS * 0.3, 0), Vector2(TS * 0.4, TS)), C_BELT)
-	draw_rect(r.grow(-1), Color("8a93a3"), false, 1.5)
+## 分流器：中間一個圓形轉盤，四個箭頭從轉盤往外指（把貨輪流分到其他方向）；轉盤中央是待送的物品。
+func _draw_router(b: World.Building, r: Rect2, c: Vector2) -> void:
+	draw_rect(r.grow(-2), Color("4c5563"))
+	draw_rect(r.grow(-2), Color("68717f"), false, 1.5)
 	for dir in World.DIRS:
-		_draw_arrow(c + Vector2(dir) * 10.0, Vector2(dir), 5.0, Color("c9d1dc"), 2.0)
+		_draw_arrow(c + Vector2(dir) * 11.0, Vector2(dir), 5.0, Color("c9d1dc"), 2.0)
+	draw_circle(c, 8.5, Color("232830"))
+	draw_arc(c, 8.5, 0.0, TAU, 20, Color("a9b3c1"), 2.0, true)
+	if not b.out.is_empty():
+		_draw_item(c, b.out[0], 11.0)
+
+
+## 交叉器：直的輸送帶像天橋一樣架在橫的上面（有陰影），兩條都畫橫紋、不畫箭頭（兩個方向都能走），
+## 四角是琥珀色的角框。通道裡的物品在 _draw_cargo() 畫。
+func _draw_junction(_b: World.Building, r: Rect2, c: Vector2) -> void:
+	var accent := Color("d8a640")
+	draw_rect(r.grow(-1), Color("262a31"))
+	var w := TS * 0.44   # 通道寬
+	# 下層：橫的輸送帶
+	var h := Rect2(Vector2(r.position.x, c.y - w * 0.5), Vector2(TS, w))
+	draw_rect(h, C_BELT)
+	for k in [-1.0, 1.0]:
+		draw_line(Vector2(h.position.x, c.y + k * w * 0.5), Vector2(h.end.x, c.y + k * w * 0.5), C_RAIL, 2.0)
+	for x in [r.position.x + 3.0, r.position.x + 6.0, r.end.x - 6.0, r.end.x - 3.0]:
+		draw_line(Vector2(x, c.y - w * 0.35), Vector2(x, c.y + w * 0.35), Color("4b515c"), 1.0)
+	# 上層：直的輸送帶，先畫陰影，再畫比較亮的橋面
+	var v := Rect2(Vector2(c.x - w * 0.5, r.position.y), Vector2(w, TS))
+	draw_rect(Rect2(v.position + Vector2(2, 0), v.size), Color(0, 0, 0, 0.35))
+	draw_rect(v, Color("444b57"))
+	for k in [-1.0, 1.0]:
+		draw_line(Vector2(c.x + k * w * 0.5, v.position.y), Vector2(c.x + k * w * 0.5, v.end.y), Color("8a93a3"), 2.0)
+	for y in [r.position.y + 3.0, r.position.y + 6.0, r.end.y - 6.0, r.end.y - 3.0]:
+		draw_line(Vector2(c.x - w * 0.35, y), Vector2(c.x + w * 0.35, y), Color("5c6470"), 1.0)
+	# 琥珀色角框
+	var a := 6.0
+	for corner in [Vector2(0, 0), Vector2(1, 0), Vector2(0, 1), Vector2(1, 1)]:
+		var p: Vector2 = r.position + corner * TS + Vector2(1.5 - 3.0 * corner.x, 1.5 - 3.0 * corner.y)
+		var sx := 1.0 if corner.x == 0.0 else -1.0
+		var sy := 1.0 if corner.y == 0.0 else -1.0
+		draw_line(p, p + Vector2(a * sx, 0), accent, 2.0)
+		draw_line(p, p + Vector2(0, a * sy), accent, 2.0)
 
 
 func _draw_enemy(e: World.Enemy) -> void:
