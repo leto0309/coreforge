@@ -55,6 +55,7 @@ func _process(_delta: float) -> bool:
 		game.start_game()
 		if not _build_demo():
 			return true
+		w.finish_all_sites()   # the demo line is built at once here; construction itself is covered by tests/test_world.gd
 		copper_after_build = w.resources.copper
 	if frame == 5:
 		# 快轉至少 20 秒；鑽頭很慢時拉長到「輸送帶路程 + 1 秒 + 2 個鑽取週期」，所以至少要送到 2 個

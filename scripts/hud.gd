@@ -257,7 +257,7 @@ func _help_text() -> String:
 	var water := types.has("pipe")
 	var lines: Array = [
 		"Controls    G: enemy paths    H / F1: hide this help",
-		("Drone: WASD / arrows; build only inside its circle    Pan: middle drag" if game.world.has_drone else "Move: WASD / arrows / middle drag"),
+		("Drone: WASD / arrows; it builds inside its circle, one at a time    Pan: middle drag" if game.world.has_drone else "Move: WASD / arrows / middle drag"),
 		"Zoom: wheel (Ctrl + wheel always)",   # 第 2 關最多 12 行（空行拿掉了），不會壓到建造選單
 		"Build: Tab / Shift+Tab picks a category, 1–9 a building",
 		"Rotate: R / Shift+R, or wheel with a %s selected" % ("conveyor or pipe" if water else "conveyor"),

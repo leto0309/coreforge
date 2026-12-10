@@ -75,7 +75,10 @@ class Building:
 	var boost := 0.0                   ## 耗水建築：加速標記剩餘秒數
 	var water := 0.0                   ## 水管內的水量，或耗水建築水槽裡的水量
 	var lanes: Array = [[], [], [], []] ## 交叉器：每個出口方向（DIRS 索引）一條通道，元素 {item, tick}（進入的 tick）
-	var lane_sent := [-1, -1, -1, -1]   ## 交叉器：每條通道上一次送出物品的 tick（那個空位下一步才能用）
+	var lane_sent := [-1, -1, -1, -1]
+	var site := false                  ## 施工中（#16）：佔住格子、會被打，但完工前完全不運作
+	var build_total := 0.0             ## 施工中：總共要幾秒
+	var build_left := 0.0              ## 施工中：還要幾秒   ## 交叉器：每條通道上一次送出物品的 tick（那個空位下一步才能用）
 
 	func center() -> Vector2:
 		return Vector2(pos) + Vector2(size, size) * 0.5
@@ -134,6 +137,8 @@ var route_cost: Dictionary = {}   ## 路線點 -> 和 flow 同樣成本的成本
 var wave := 0
 var max_wave := 10
 var refund_ratio := 1.0   ## 拆除（和輸送帶／分流器互換）退回成本的比例，無條件捨去；rules.refund_ratio，沒寫是 1
+var sites: Array = []      ## 施工中的建築，依放下的順序（無人機照這個順序一次蓋一個）
+var building_site: Building = null   ## 無人機這一步正在蓋的工地（畫面用）
 var has_drone := false      ## 有沒有建造無人機（正式地圖且 rules.drone 有寫才有；測試用的空白地圖沒有）
 var drone_pos := Vector2.ZERO   ## 無人機位置（格，連續座標）
 var drone_speed := 0.0      ## 格／秒
@@ -545,6 +550,7 @@ func can_place(type: String, c: Vector2i) -> String:
 
 const MSG_ENEMIES := "Enemies are in the way"
 const MSG_RANGE := "Out of build range"
+const SITE_START_HP := 0.1   ## 工地剛放下時的耐久比例，蓋好時長到 100%（中途受的傷會留著）
 const TOUCH_EPS := 1.0e-4   ## 身體剛好碰到格線（含座標的浮點誤差）不算蓋到
 
 
@@ -603,10 +609,57 @@ func place(type: String, c: Vector2i, rot: int = 0) -> bool:
 	for item in cost:
 		resources[item] -= int(cost[item])
 	if existing != null:
-		_refund(defs.buildings[existing.type].cost)
+		if existing.site:   # 還沒蓋好的工地被換掉：全額退費
+			_refund_full(defs.buildings[existing.type].cost)
+		else:
+			_refund(defs.buildings[existing.type].cost)
 		_remove_building(existing)
-	_add_building(type, c, 1, posmod(rot, 4))
+	var b := _add_building(type, c, 1, posmod(rot, 4))
+	var t := build_time(type)
+	if t > 0.0:   # 有無人機時要施工：先放工地，無人機依序蓋好才開始運作
+		b.site = true
+		b.build_total = t
+		b.build_left = t
+		b.hp = b.max_hp * SITE_START_HP
+		sites.append(b)
 	return true
+
+
+## 蓋 type 要幾秒：沒有無人機（測試地圖、舊資料）或沒寫 build_time 就是 0（立刻蓋好）。
+func build_time(type: String) -> float:
+	if not has_drone:
+		return 0.0
+	return maxf(float(defs.buildings[type].get("build_time", 0.0)), 0.0)
+
+
+## 無人機蓋工地：照放下的順序，蓋第一個在範圍內的（範圍外的先等著）；一次只蓋一個。
+func _update_construction(dt: float) -> void:
+	building_site = null
+	for s in sites:
+		if in_build_range(s.pos):
+			building_site = s
+			break
+	if building_site == null:
+		return
+	var b := building_site
+	b.build_left -= dt
+	b.hp = minf(b.max_hp, b.hp + b.max_hp * (1.0 - SITE_START_HP) * dt / b.build_total)
+	if b.build_left <= TIME_EPS:
+		b.site = false
+		b.build_left = 0.0
+		sites.erase(b)
+		_order_dirty = true   # 開始運作：加進更新清單
+
+
+## 所有工地立刻完工（平衡模擬與煙霧測試用，不是遊戲操作）。
+func finish_all_sites() -> void:
+	for s in sites:
+		s.site = false
+		s.build_left = 0.0
+		s.hp = s.max_hp
+	sites.clear()
+	building_site = null
+	_order_dirty = true
 
 
 ## 拆除並依 refund_ratio 退費（像 Mindustry，只退一部分）。核心不可拆。
@@ -614,9 +667,17 @@ func demolish(c: Vector2i) -> bool:
 	var b := building_at(c)
 	if b == null or b == core or state != "playing" or not in_build_range(c):
 		return false
-	_refund(defs.buildings[b.type].cost)
+	if b.site:   # 取消還沒蓋好的工地：什麼都還沒蓋，全額退費
+		_refund_full(defs.buildings[b.type].cost)
+	else:
+		_refund(defs.buildings[b.type].cost)
 	_remove_building(b)
 	return true
+
+
+func _refund_full(cost: Dictionary) -> void:
+	for item in cost:
+		resources[item] = resources.get(item, 0) + int(cost[item])
 
 
 ## 退回 cost × refund_ratio（每種資源各自無條件捨去）。
@@ -650,6 +711,7 @@ func _add_building(type: String, pos: Vector2i, size: int, rot: int) -> Building
 
 func _remove_building(b: Building) -> void:
 	buildings.erase(b.id)
+	sites.erase(b)   # 工地被拆或被打爆：從施工佇列拿掉
 	_order_dirty = true
 	for y in b.size:
 		for x in b.size:
@@ -672,6 +734,8 @@ func damage_building(b: Building, amount: float) -> void:
 
 ## 嘗試把物品交給建築 b；from_cell 是物品來源格。成功回傳 true。
 func offer(b: Building, item: String, from_cell: Vector2i) -> bool:
+	if b.site:   # 還在施工：不收任何東西
+		return false
 	match b.type:
 		"conveyor":
 			if from_cell == b.pos + DIRS[b.rot]:
@@ -902,6 +966,8 @@ func _update_smelter(b: Building, dt: float) -> void:
 
 ## b 還能從 from_cell 收多少水。只有水管和有水槽的建築收水；水管不從出口倒灌。
 func water_room(b: Building, from_cell: Vector2i) -> float:
+	if b.site:   # 還在施工：不收水
+		return 0.0
 	var d: Dictionary = defs.buildings[b.type]
 	if b.type == "pipe" and from_cell == b.pos + DIRS[b.rot]:
 		return 0.0
@@ -1404,7 +1470,7 @@ func _update_waves(dt: float) -> void:
 
 func ordered_buildings() -> Array:
 	if _order_dirty:
-		_ordered = buildings.values()
+		_ordered = buildings.values().filter(func(b): return not b.site)   # 工地完工前不運作
 		_ordered.sort_custom(func(a, b): return a.pos.y < b.pos.y or (a.pos.y == b.pos.y and a.pos.x < b.pos.x))
 		_by_type.clear()
 		for b in _ordered:   # 依類型分組（保持位置順序），每個 tick 就不用掃全部建築好幾遍
@@ -1430,6 +1496,7 @@ func step(dt: float = TICK) -> void:
 	tick_no += 1
 	if flow_dirty:
 		recompute_flow()
+	_update_construction(dt)   # 先施工：這一步完工的建築這一步就開始運作
 	ordered_buildings()
 	if not _boosted.is_empty():   # 只處理有加速標記的建築
 		for b in _boosted:

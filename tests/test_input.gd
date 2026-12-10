@@ -75,6 +75,7 @@ func _run_all() -> void:
 		"test_drone_keys_and_camera",
 		"test_drag_across_build_range",
 		"test_drone_more_cases",
+		"test_site_hover_text",
 	]
 	for t in tests:
 		_fresh_world()
@@ -1270,4 +1271,30 @@ func test_drone_more_cases() -> void:
 	check(absf(game.cam.position.x) < 0.01, "地圖左邊：鏡頭停在 x = 0 (%.4f)" % game.cam.position.x)
 	game.handle_wheel(true, true, Vector2(640, 360), 12000)
 	check(absf(game.cam.position.x) < 0.01, "地圖左邊放大：不往右跳 (%.4f)" % game.cam.position.x)   # 修正前會跳 60 多像素
+	game.start_level(0)
+
+
+## 施工中的建築：滑鼠移上去顯示進度；正在蓋、排隊、範圍外各有說明。
+func test_site_hover_text() -> void:
+	game.start_level(0)
+	var w = game.world
+	w.resources.copper = 1000
+	var cc: Vector2 = w.core.center()
+	var cells: Array = []
+	for dy in range(-6, 7):
+		for dx in range(-8, -2):
+			var c := Vector2i(int(cc.x) + dx, int(cc.y) + dy)
+			if cells.size() < 2 and w.can_place("wall", c) == "":
+				cells.append(c)
+	w.place("wall", cells[0])
+	w.place("wall", cells[1])
+	w.step()
+	game.hover = cells[0]
+	check(game.hover_text().contains("Under construction") and not game.hover_text().contains("(queued)"), "正在蓋的：%s" % game.hover_text())
+	game.hover = cells[1]
+	check(game.hover_text().contains("(queued)"), "排隊中的：%s" % game.hover_text())
+	w.drone_pos = Vector2(0, 0)
+	if not w.in_build_range(cells[1]):
+		check(game.hover_text().contains("fly the drone closer"), "範圍外的：%s" % game.hover_text())
+	game.hover = Vector2i(-1, -1)
 	game.start_level(0)

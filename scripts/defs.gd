@@ -69,6 +69,8 @@ static func validate(defs: Dictionary, strict: bool = true) -> String:
 			return err
 		if float(d.hp) <= 0.0:
 			return "%s.hp must be greater than 0" % path
+		if d.has("build_time") and (typeof(d.build_time) != TYPE_FLOAT or d.build_time < 0.0):
+			return "%s.build_time must be a number of seconds (0 or more)" % path
 		if (type == "drill" or type == "smelter" or type == "junction") and float(d.time) <= 0.0:   # 動畫以它當除數
 			return "%s.time must be greater than 0" % path
 		if type == "junction" and (d.capacity != floorf(d.capacity) or d.capacity < 1 or d.capacity > 10):

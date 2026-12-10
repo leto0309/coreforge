@@ -423,6 +423,7 @@ func _run(defs: Dictionary, k: int) -> Dictionary:
 				ok = false
 		if ok and w.place("turret", c):
 			turrets.append(w.building_at(c))
+	w.finish_all_sites()   # the sim compares firepower: the defense starts built (build time is not part of it)
 	if guns.size() < cannons or turrets.size() < k:
 		return {"state": "short", "placed_cannons": guns.size(), "placed_turrets": turrets.size()}
 	w.resources["copper"] = int(Defs.level_rules(defs, _level(defs)).start_resources.get("copper", 0))   # so kill rewards can be measured

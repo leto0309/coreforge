@@ -26,6 +26,11 @@ func _initialize() -> void:
 		"test_drone_blocks_rotate_swap_demolish",
 		"test_drone_movement",
 		"test_drone_validation",
+		"test_site_builds_in_time",
+		"test_site_queue_and_range",
+		"test_site_does_nothing",
+		"test_site_cancel_swap_destroy",
+		"test_site_instant_without_drone",
 		"test_junction_chain_mirror",
 		"test_junction_direct_feeds",
 		"test_junction_to_router_mirror",
@@ -1631,3 +1636,161 @@ func test_drone_validation() -> void:
 	var wrong := defs.duplicate(true)
 	wrong.rules.drone = 5.0
 	check(Defs.validate(wrong) == "rules.drone must be an object", "drone 不是物件被拒絕")
+
+
+## #16 第 2 部分：建造時間。在核心附近找幾格連續的空地（給工地測試用）。
+func _ground_row_near_core(wd: World, n: int) -> Array:
+	var cc := wd.core.center()
+	for dy in range(-6, 7):
+		for dx in range(-9, -2):
+			var start := Vector2i(int(cc.x) + dx, int(cc.y) + dy)
+			var ok := true
+			for i in n:
+				var c := start + Vector2i(i, 0)
+				ok = ok and wd.in_bounds(c) and wd.get_terrain(c) == World.T_GROUND and wd.building_at(c) == null and wd.in_build_range(c)
+			if ok:
+				var cells: Array = []
+				for i in n:
+					cells.append(start + Vector2i(i, 0))
+				return cells
+	return []
+
+
+## 放下後先是工地；依資料的時間完工（整數步），耐久從 10% 長到滿。
+func test_site_builds_in_time() -> void:
+	var wd := _drone_world()
+	var c: Vector2i = _ground_row_near_core(wd, 1)[0]
+	check(wd.place("wall", c), "放牆")
+	var b := wd.building_at(c)
+	check(b.site and wd.sites == [b], "先是工地，排進施工佇列")
+	check(is_equal_approx(b.hp, b.max_hp * World.SITE_START_HP), "工地耐久從 10%% 開始 (%.1f)" % b.hp)
+	check(not wd.buildings_of("wall").has(b), "工地不在運作中的建築清單")
+	check(wd.can_place("wall", c) == "This tile is already occupied", "工地佔住格子")
+	var ticks := ceili(float(defs.buildings.wall.build_time) / World.TICK - 1.0e-6)
+	for i in ticks - 1:
+		wd.step()
+	check(b.site, "第 %d 步還沒蓋好" % (ticks - 1))
+	wd.step()
+	check(not b.site and wd.sites.is_empty() and b.hp == b.max_hp, "第 %d 步蓋好，耐久滿 (%.1f)" % [ticks, b.hp])
+	check(wd.buildings_of("wall").has(b), "蓋好後加進運作清單")
+
+
+## 一次蓋一個，照放下的順序；範圍外的工地先等，無人機飛過去才蓋。
+func test_site_queue_and_range() -> void:
+	var wd := _drone_world()
+	var cells := _ground_row_near_core(wd, 3)
+	for c in cells:
+		check(wd.place("conveyor", c, 0), "放輸送帶 %s" % c)
+	var a := wd.building_at(cells[0])
+	var b := wd.building_at(cells[1])
+	var c3 := wd.building_at(cells[2])
+	wd.step()
+	check(wd.building_site == a and b.build_left == b.build_total, "先蓋第一個放的，其他等著")
+	while a.site:
+		wd.step()
+	check(b.site and c3.site, "第一個蓋好時，後面兩個還沒蓋")
+	# 無人機飛走：第二個在範圍外就先跳過，蓋範圍內的
+	wd.drone_pos = Vector2(cells[2]) + Vector2(0.5, 0.5) + Vector2(wd.drone_range - 0.6, 0)
+	if wd.in_build_range(cells[1]):
+		wd.drone_pos = Vector2(cells[2]) + Vector2(0.5, 0.5) + Vector2(0, wd.drone_range - 0.6)
+	var second_in: bool = wd.in_build_range(cells[1])
+	var third_in: bool = wd.in_build_range(cells[2])
+	check(not second_in and third_in, "前提：第二個在範圍外、第三個在範圍內")
+	wd.step()
+	check(wd.building_site == c3 and b.build_left == b.build_total, "第二個在範圍外：先蓋第三個")
+	wd.drone_pos = wd.core.center()
+	wd.drone_pos = Vector2(cells[1]) + Vector2(0.5, 0.5)
+	for i in 200:
+		wd.step()
+	check(not b.site and not c3.site, "飛回來之後全部蓋好")
+	# 範圍外完全沒有工地可蓋：什麼都不做
+	var far := _drone_world()
+	var fc: Vector2i = _ground_row_near_core(far, 1)[0]
+	far.place("wall", fc)
+	far.drone_pos = Vector2(fc) + Vector2(0.5, 0.5) + Vector2(far.drone_range + 2.0, 0)
+	far.drone_pos = far.drone_pos.clamp(Vector2.ZERO, Vector2(far.w, far.h))
+	if far.in_build_range(fc):
+		far.drone_pos = Vector2(fc) + Vector2(0.5, 0.5) - Vector2(far.drone_range + 2.0, 0)
+	var left := far.building_at(fc).build_left
+	for i in 60:
+		far.step()
+	check(far.building_site == null and far.building_at(fc).build_left == left, "範圍外的工地不會進展")
+
+
+## 完工前完全不運作：不收貨、不收水、不開火、不挖礦。
+func test_site_does_nothing() -> void:
+	var wd := _drone_world()
+	var cells := _ground_row_near_core(wd, 2)
+	wd.place("conveyor", cells[0], 0)
+	var belt := wd.building_at(cells[0])
+	check(not wd.offer(belt, "copper", cells[0] - Vector2i(1, 0)), "輸送帶工地不收貨")
+	wd.place("turret", cells[1])
+	var t := wd.building_at(cells[1])
+	t.ammo = 30
+	var e := wd.spawn_enemy("crawler", Vector2(cells[1]) + Vector2(2.5, 0.5))
+	e.speed = 0.0
+	wd.step()
+	check(t.shots == 0 and e.hp == e.max_hp, "砲塔工地不開火")
+	# 鑽頭工地：放在礦上、不挖
+	var ore := Vector2i(-1, -1)
+	for y in wd.h:
+		for x in wd.w:
+			if ore.x < 0 and wd.get_terrain(Vector2i(x, y)) == World.T_COPPER:
+				ore = Vector2i(x, y)
+	wd.drone_pos = Vector2(ore) + Vector2(0.5, 0.5)
+	wd.place("drill", ore)
+	var d := wd.building_at(ore)
+	d.build_left = 1.0e9   # 一直是工地
+	d.build_total = 1.0e9
+	for i in 200:
+		wd.step()
+	check(d.site and d.out.is_empty() and d.progress == 0.0, "鑽頭工地不挖礦")
+	# 第 2 關：水管工地不收水
+	var l2 := World.new(defs, World.DEFAULT_W, World.DEFAULT_H, World.DEFAULT_SEED, true, defs.levels[1])
+	l2.resources.copper = 1000
+	var pc: Vector2i = _ground_row_near_core(l2, 1)[0]
+	check(l2.place("pipe", pc, 0), "第 2 關放水管")
+	check(l2.water_room(l2.building_at(pc), pc - Vector2i(1, 0)) == 0.0, "水管工地不收水")
+
+
+## 取消工地全額退費；換掉工地也全額退；被敵人打爆就從佇列拿掉。
+func test_site_cancel_swap_destroy() -> void:
+	var wd := _drone_world()
+	var cells := _ground_row_near_core(wd, 3)
+	var cu: int = wd.resources.copper
+	wd.place("wall", cells[0])
+	check(wd.demolish(cells[0]) and wd.resources.copper == cu and wd.sites.is_empty(), "取消牆的工地：全額退費 (%d → %d)" % [cu, wd.resources.copper])
+	wd.place("wall", cells[0])
+	wd.finish_all_sites()
+	cu = wd.resources.copper
+	wd.demolish(cells[0])
+	check(wd.resources.copper == cu + wd.refund_amount(int(defs.buildings.wall.cost.copper)), "蓋好的牆照舊退一半")
+	wd.place("conveyor", cells[1], 0)
+	cu = wd.resources.copper
+	check(wd.place("router", cells[1]), "把輸送帶工地換成分流器")
+	var r := wd.building_at(cells[1])
+	check(r.type == "router" and r.site and wd.sites == [r], "換上去的分流器也是工地")
+	check(wd.resources.copper == cu - int(defs.buildings.router.cost.copper) + int(defs.buildings.conveyor.cost.copper), "被換掉的輸送帶工地全額退費")
+	wd.place("wall", cells[2])
+	var w2 := wd.building_at(cells[2])
+	wd.damage_building(w2, w2.hp + 1.0)
+	check(wd.building_at(cells[2]) == null and not wd.sites.has(w2), "工地被打爆：消失、從佇列拿掉")
+
+
+## 沒有無人機（測試地圖）或資料沒寫 build_time：立刻蓋好；build_time 不能是負的。
+func test_site_instant_without_drone() -> void:
+	var wd := blank_world()
+	wd.place("wall", Vector2i(3, 3))
+	check(not wd.building_at(Vector2i(3, 3)).site and wd.sites.is_empty(), "沒有無人機：立刻蓋好")
+	var old := defs.duplicate(true)
+	for type in old.buildings:
+		old.buildings[type].erase("build_time")
+	check(Defs.validate(old) == "", "沒寫 build_time 的舊資料照樣通過")
+	var ow := World.new(old)
+	ow.resources.copper = 1000
+	var c: Vector2i = _ground_row_near_core(ow, 1)[0]
+	ow.place("wall", c)
+	check(ow.has_drone and not ow.building_at(c).site, "有無人機但沒寫 build_time：立刻蓋好")
+	var bad := defs.duplicate(true)
+	bad.buildings.wall.build_time = -1.0
+	check(Defs.validate(bad) == "buildings.wall.build_time must be a number of seconds (0 or more)", "負的 build_time 被拒絕：%s" % Defs.validate(bad))

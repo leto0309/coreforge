@@ -682,6 +682,10 @@ func hover_text() -> String:
 	var b := world.building_at(hover)
 	if b != null:
 		var d: Dictionary = defs.buildings[b.type]
+		if b.site:   # 施工中：只顯示進度和耐久
+			var pct := roundi(100.0 * (1.0 - b.build_left / b.build_total))
+			var wait := "" if b == world.building_site else ("  (fly the drone closer)" if not world.in_build_range(b.pos) else "  (queued)")
+			return "%s  Under construction %d%%%s  HP %d/%d" % [d.name, pct, wait, ceili(b.hp), int(b.max_hp)]
 		var s := "%s  HP %d/%d" % [d.name, ceili(b.hp), int(b.max_hp)]
 		match b.type:
 			"turret", "cannon":
@@ -1087,10 +1091,32 @@ func _draw_building(b: World.Building) -> void:
 		var drop := r.position + Vector2(7, 8)
 		draw_colored_polygon(PackedVector2Array([drop + Vector2(0, -6), drop + Vector2(3.5, 0), drop + Vector2(-3.5, 0)]), C_WATER_LIGHT)
 		draw_circle(drop + Vector2(0, 1), 3.8, C_WATER_LIGHT)
-	if b.hp < b.max_hp:
+	if b.site:
+		# 施工中：蓋上一層暗色、虛線外框，底下一條施工進度；無人機正在蓋的那個外框比較亮
+		draw_rect(r, Color(0.04, 0.07, 0.11, 0.6))
+		var active := b == world.building_site
+		var edge := Color(0.41, 0.84, 1.0, 0.95 if active else 0.45)
+		_draw_dashed_rect(r.grow(-1.5), edge, 1.5)
+		var done := 1.0 - b.build_left / b.build_total
+		var bar := Rect2(r.position + Vector2(3, r.size.y - 6), Vector2(r.size.x - 6, 3))
+		draw_rect(bar, Color(0, 0, 0, 0.7))
+		draw_rect(Rect2(bar.position, Vector2(bar.size.x * done, bar.size.y)), Color("68d6ff"))
+	if b.hp < b.max_hp and not b.site:
 		var w := r.size.x - 4
 		draw_rect(Rect2(r.position + Vector2(2, -5), Vector2(w, 3)), Color(0, 0, 0, 0.6))
 		draw_rect(Rect2(r.position + Vector2(2, -5), Vector2(w * b.hp / b.max_hp, 3)), Color("6bff8a"))
+
+
+## 虛線方框（施工中的建築）。
+func _draw_dashed_rect(r: Rect2, color: Color, width: float) -> void:
+	var corners := [r.position, Vector2(r.end.x, r.position.y), r.end, Vector2(r.position.x, r.end.y)]
+	for i in 4:
+		var a: Vector2 = corners[i]
+		var b: Vector2 = corners[(i + 1) % 4]
+		var n := 6
+		for k in n:
+			if k % 2 == 0:
+				draw_line(a.lerp(b, float(k) / n), a.lerp(b, float(k + 1) / n), color, width)
 
 
 ## 分流器：中間一個圓形轉盤，四個箭頭從轉盤往外指（把貨輪流分到其他方向）；轉盤中央是待送的物品。
@@ -1141,6 +1167,11 @@ func _draw_drone() -> void:
 	if not world.has_drone or not started:
 		return
 	var p := world.drone_pos * TS
+	if world.building_site != null:   # 施工光束：無人機 → 正在蓋的工地
+		var target := world.building_site.center() * TS
+		var flicker := 0.55 + 0.25 * sin(world.time * 20.0)
+		draw_line(p, target, Color(0.41, 0.84, 1.0, flicker), 2.0, true)
+		draw_circle(target, 3.0, Color(0.85, 0.97, 1.0, flicker))
 	if selected != "":
 		draw_arc(p, world.drone_range * TS, 0.0, TAU, 96, Color(0.41, 0.84, 1.0, 0.55), 2.0, true)
 		draw_circle(p, world.drone_range * TS, Color(0.41, 0.84, 1.0, 0.05))
