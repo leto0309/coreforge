@@ -982,30 +982,41 @@ func test_art_layouts() -> void:
 		check(s.x == s.y and int(s.x) % 2 == 0, "礦物圖集：2×2 正方形 (%s)" % s)
 	for item in ["copper", "coal", "ingot"]:
 		check(game.item_icons.has(item), "%s 有圖示" % item)
-	# 地形 4×3 格；每格無縫：左右兩邊、上下兩邊的像素差不多（不會一格一格看到明顯的接縫）
+	# 地形 4×3 格。遊戲裡相鄰兩格一定是不同變化：任兩種變化（含自己）左右、上下接起來，
+	# 接縫都不比格子裡面相鄰像素的差明顯（左右、上下分開算）
 	var ts: Vector2 = G.TERRAIN_ATLAS.get_size()
 	check(ts.x / 4.0 == ts.y / 3.0, "地形圖集：4×3 個正方形格 (%s)" % ts)
 	var timg: Image = G.TERRAIN_ATLAS.get_image()
 	timg.decompress()
 	var tc := int(ts.x / 4.0)
 	for row in 3:
+		var inner := 0.0
+		var pairs := 0
 		for col in 4:
 			var o := Vector2i(col * tc, row * tc)
 			check(timg.get_pixelv(o + Vector2i(tc / 2, tc / 2)).a == 1.0, "地形 (%d,%d)：不透明" % [col, row])
-			# 接縫（最右一欄接回最左一欄、最下一列接回最上一列）不比格子裡面相鄰像素的差明顯
-			var seam := 0.0
-			var inner := 0.0
-			var pairs := 0
 			for k in tc:
-				seam += _cdiff(timg.get_pixelv(o + Vector2i(0, k)), timg.get_pixelv(o + Vector2i(tc - 1, k)))
-				seam += _cdiff(timg.get_pixelv(o + Vector2i(k, 0)), timg.get_pixelv(o + Vector2i(k, tc - 1)))
-				for j in range(4, tc - 4, 4):   # 原圖每 4 像素一格：只比較跨格的相鄰像素
+				for j in range(4, tc, 4):   # 原圖每 4 像素一格：只比較跨格的相鄰像素
 					inner += _cdiff(timg.get_pixelv(o + Vector2i(j - 1, k)), timg.get_pixelv(o + Vector2i(j, k)))
 					inner += _cdiff(timg.get_pixelv(o + Vector2i(k, j - 1)), timg.get_pixelv(o + Vector2i(k, j)))
 					pairs += 2
-			seam /= tc * 2.0
-			inner /= pairs
-			check(seam <= inner * 1.5 + 0.005, "地形 (%d,%d)：接縫不明顯（接縫 %.3f，裡面 %.3f）" % [col, row, seam, inner])
+		inner /= pairs
+		var worst := 0.0
+		var worst_at := ""
+		for a in 4:
+			for b in 4:
+				var oa := Vector2i(a * tc, row * tc)
+				var ob := Vector2i(b * tc, row * tc)
+				var h := 0.0
+				var v := 0.0
+				for k in tc:
+					h += _cdiff(timg.get_pixelv(oa + Vector2i(tc - 1, k)), timg.get_pixelv(ob + Vector2i(0, k)))   # a 在左、b 在右
+					v += _cdiff(timg.get_pixelv(oa + Vector2i(k, tc - 1)), timg.get_pixelv(ob + Vector2i(k, 0)))   # a 在上、b 在下
+				for pair in [[h / tc, "%d|%d" % [a, b]], [v / tc, "%d/%d" % [a, b]]]:
+					if pair[0] > worst:
+						worst = pair[0]
+						worst_at = pair[1]
+		check(worst <= inner * 1.5 + 0.005, "地形列 %d：任兩種變化接起來都沒有明顯接縫（最差 %s：%.3f，裡面 %.3f）" % [row, worst_at, worst, inner])
 	# 甲蟲死亡列（第 2 列）：可見面積逐格縮小
 	var fimg: Image = G.BRUTE_FLOWER.get_image()
 	var cell := int(flower.x) / 4

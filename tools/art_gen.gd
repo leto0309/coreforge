@@ -582,7 +582,9 @@ func ore_veins() -> Image:
 
 
 ## 地形 4×3（每格 32 像素放大 4 倍 = 128）：列 0 地面、列 1 岩石、列 2 水；欄 = 4 種變化。
-## 和礦脈同樣的像素風；雜訊和石塊都環繞取樣，所以每格上下左右接起來沒有接縫。
+## 和礦脈同樣的像素風。遊戲裡相鄰兩格一定是不同變化，所以 4 種變化共用同樣的邊界（Wang tile 的做法）：
+## 雜訊在邊界上的網格點、跨邊界的石塊都用同一個種子；各變化自己的石子、裂縫、波光只畫在格子裡面、不碰邊界。
+## 任兩種變化上下左右接起來都沒有接縫。
 func terrain() -> Image:
 	var atlas := Image.create_empty(512, 384, false, Image.FORMAT_RGBA8)
 	for variant in 4:
@@ -592,11 +594,15 @@ func terrain() -> Image:
 	return atlas
 
 
-## 32×32 的平滑雜訊（0..1），cells 必須整除 32；邊緣環繞，可以無縫拼接。
-func _noise32(rng: RandomNumberGenerator, cells: int) -> PackedFloat32Array:
+## 32×32 的平滑雜訊（0..1），cells 必須整除 32，邊緣環繞。第 0 列、第 0 欄的網格點用 edge_seed（所有變化相同），
+## 其餘用 rng：格子邊上的值只由共用的網格點決定，不同變化接起來也連續。
+func _noise32(rng: RandomNumberGenerator, cells: int, edge_seed: int) -> PackedFloat32Array:
+	var shared := RandomNumberGenerator.new()
+	shared.seed = edge_seed
 	var g := PackedFloat32Array()
-	for i in cells * cells:
-		g.append(rng.randf())
+	for gy in cells:
+		for gx in cells:
+			g.append(shared.randf() if gy == 0 or gx == 0 else rng.randf())
 	var out := PackedFloat32Array()
 	out.resize(32 * 32)
 	for y in 32:
@@ -626,8 +632,8 @@ func _ground_tile(variant: int) -> Image:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 300 + variant
 	var im := _pixel_canvas(32)
-	var big := _noise32(rng, 4)
-	var small := _noise32(rng, 8)
+	var big := _noise32(rng, 4, 310)
+	var small := _noise32(rng, 8, 320)
 	var dark := Color("1f2329")
 	var light := Color("2f343c")
 	for y in 32:
@@ -640,93 +646,105 @@ func _ground_tile(variant: int) -> Image:
 			elif j < 0.13:
 				col = col.lightened(0.05)
 			im.set_pixel(x, y, col)
-	for i in 3 + variant % 3:   # 小石子
-		var px := rng.randi_range(0, 31)
-		var py := rng.randi_range(0, 31)
+	for i in 3 + variant % 3:   # 小石子（亮面 + 右下影子），不碰邊界
+		var px := rng.randi_range(2, 27)
+		var py := rng.randi_range(2, 28)
 		var two := rng.randf() < 0.5
-		_wrap_set(im, px, py, Color("3b4049"))
+		im.set_pixel(px, py, Color("3b4049"))
 		if two:
-			_wrap_set(im, px + 1, py, Color("343842"))
-		_wrap_set(im, px + (2 if two else 1), py + 1, Color("191c21"))
-		_wrap_set(im, px + 1, py + 1, Color("1d2025"))
-	if variant % 2 == 1:   # 裂縫：隨機走幾步
-		var cx := rng.randi_range(0, 31)
-		var cy := rng.randi_range(0, 31)
+			im.set_pixel(px + 1, py, Color("343842"))
+			im.set_pixel(px + 2, py + 1, Color("191c21"))
+		im.set_pixel(px + 1, py + 1, Color("1d2025"))
+		im.set_pixel(px, py + 1, Color("23272d"))
+	if variant % 2 == 1:   # 裂縫：隨機走幾步，不碰邊界
+		var cx := rng.randi_range(3, 16)
+		var cy := rng.randi_range(4, 27)
 		for i in rng.randi_range(6, 10):
-			_wrap_set(im, cx, cy, Color("1a1d22"))
-			_wrap_set(im, cx, cy + 1, Color("2f333b"))
+			im.set_pixel(cx, cy, Color("1a1d22"))
+			im.set_pixel(cx, cy + 1, Color("2f333b"))
 			cx += 1
-			cy += rng.randi_range(-1, 1)
+			cy = clampi(cy + rng.randi_range(-1, 1), 3, 27)
 	return im
 
 
-## 岩石：擠在一起的圓石塊（左上亮、右下暗、深色外框），石塊之間是暗色碎石。石塊環繞畫，相鄰岩石格連成一片。
+## 一顆圓石（左上亮、右下暗、深色外框），中心 (cx, cy)，超出格子的部分環繞到對邊。
+func _stone(im: Image, rng: RandomNumberGenerator, cx: float, cy: float, rx: float, ry: float) -> void:
+	var shade := rng.randf_range(-0.05, 0.05)
+	for y in range(int(floor(cy - ry)) - 1, int(cy + ry) + 2):
+		for x in range(int(floor(cx - rx)) - 1, int(cx + rx) + 2):
+			var u := (x + 0.5 - cx) / rx
+			var v := (y + 0.5 - cy) / ry
+			var d := u * u + v * v
+			if d > 1.0:
+				continue
+			var col: Color
+			if d > 0.78 and (u + v) > -0.2:
+				col = Color("2a2d33")   # 右下外框（陰影側）
+			elif d > 0.84:
+				col = Color("363a42")   # 左上外框
+			else:
+				var lit := clampf(0.55 - (u + v) * 0.45, 0.0, 1.0)
+				col = Color("454a53").lerp(Color("6b717c"), lit)
+				if u + v < -0.75 and d < 0.5:
+					col = Color("7d8490")   # 亮點
+				col = col.lightened(shade) if shade > 0.0 else col.darkened(-shade)
+				if rng.randf() < 0.08:
+					col = col.darkened(0.08)
+			_wrap_set(im, x, y, col)
+
+
+## 岩石：擠在一起的圓石塊，石塊之間是暗色碎石。
+## 先畫這個變化自己的石塊（只在格子裡面），再蓋上所有變化共用的「邊界石」（中心在格線上，環繞到對邊），
+## 所以任兩種變化接起來，跨過格線的石塊都是完整的一顆。
 func _rock_tile(variant: int) -> Image:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 400 + variant
 	var im := _pixel_canvas(32)
-	var n := _noise32(rng, 8)
+	var n := _noise32(rng, 8, 410)
 	for y in 32:
 		for x in 32:
 			im.set_pixel(x, y, Color("30343b").lerp(Color("3a3e46"), n[y * 32 + x]))
-	var spots: Array = []   # 3×3 的格子各放一顆（位置抖動），整格都蓋滿；畫的順序打亂，石塊互相疊
-	for gy in 3:
-		for gx in 3:
-			spots.append(Vector2((gx + rng.randf_range(0.15, 0.85)) * 32.0 / 3.0, (gy + rng.randf_range(0.15, 0.85)) * 32.0 / 3.0))
+	var spots: Array = []   # 內部：2×2 的格子各一顆（位置抖動），畫的順序打亂
+	for gy in 2:
+		for gx in 2:
+			spots.append(Vector2(10.0 + gx * 12.0 + rng.randf_range(-2.0, 2.0), 10.0 + gy * 12.0 + rng.randf_range(-2.0, 2.0)))
 	for i in range(spots.size() - 1, 0, -1):
 		var k := rng.randi_range(0, i)
 		var t: Vector2 = spots[i]
 		spots[i] = spots[k]
 		spots[k] = t
 	for spot: Vector2 in spots:
-		var cx := spot.x
-		var cy := spot.y
-		var rx := rng.randf_range(5.5, 7.5)
-		var ry := rng.randf_range(4.5, 6.5)
-		var shade := rng.randf_range(-0.05, 0.05)
-		for y in range(int(cy - ry) - 1, int(cy + ry) + 2):
-			for x in range(int(cx - rx) - 1, int(cx + rx) + 2):
-				var u := (x + 0.5 - cx) / rx
-				var v := (y + 0.5 - cy) / ry
-				var d := u * u + v * v
-				if d > 1.0:
-					continue
-				var col: Color
-				if d > 0.78 and (u + v) > -0.2:
-					col = Color("2a2d33")   # 右下外框（陰影側）
-				elif d > 0.84:
-					col = Color("363a42")   # 左上外框
-				else:
-					var lit := clampf(0.55 - (u + v) * 0.45, 0.0, 1.0)
-					col = Color("454a53").lerp(Color("6b717c"), lit)
-					if u + v < -0.75 and d < 0.5:
-						col = Color("7d8490")   # 亮點
-					col = col.lightened(shade) if shade > 0.0 else col.darkened(-shade)
-					if rng.randf() < 0.08:
-						col = col.darkened(0.08)
-				_wrap_set(im, x, y, col)
+		# 半徑不超過離邊界的距離：內部石塊碰不到格子最外一圈
+		var room := minf(minf(spot.x, 32.0 - spot.x), minf(spot.y, 32.0 - spot.y)) - 1.5
+		_stone(im, rng, spot.x, spot.y, minf(rng.randf_range(5.5, 7.5), room), minf(rng.randf_range(4.5, 6.5), room))
+	var edge := RandomNumberGenerator.new()   # 邊界石：所有變化同一個種子
+	edge.seed = 420
+	_stone(im, edge, 0.0, 0.0, 5.5, 4.5)   # 四個角
+	for k in 2:   # 左右邊界上兩顆、上下邊界上兩顆
+		_stone(im, edge, 0.0, 9.0 + k * 13.0 + edge.randf_range(-1.5, 1.5), edge.randf_range(4.0, 5.0), edge.randf_range(4.0, 5.5))
+		_stone(im, edge, 9.0 + k * 13.0 + edge.randf_range(-1.5, 1.5), 0.0, edge.randf_range(4.0, 5.5), edge.randf_range(3.5, 4.5))
 	return im
 
 
-## 水：深淺不一的藍，幾道像素波光（左邊一點最亮）。
+## 水：深淺不一的藍，幾道像素波光（左邊一點最亮），波光不碰邊界。
 func _water_tile(variant: int) -> Image:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 500 + variant
 	var im := _pixel_canvas(32)
-	var big := _noise32(rng, 4)
-	var small := _noise32(rng, 8)
+	var big := _noise32(rng, 4, 510)
+	var small := _noise32(rng, 8, 520)
 	for y in 32:
 		for x in 32:
 			var v := big[y * 32 + x] * 0.7 + small[y * 32 + x] * 0.3
 			im.set_pixel(x, y, Color("1e4a68").lerp(Color("2a668b"), clampf((v - 0.2) * 1.5, 0.0, 1.0)))
 	for i in 4 + variant % 2:
-		var px := rng.randi_range(0, 31)
-		var py := rng.randi_range(0, 31)
 		var length := rng.randi_range(3, 6)
+		var px := rng.randi_range(2, 29 - length)
+		var py := rng.randi_range(2, 28)
 		for k in length:
-			_wrap_set(im, px + k, py, Color("3a7fa8"))
-		_wrap_set(im, px, py, Color("5ea6cf"))
-		_wrap_set(im, px + 1, py + 1, Color("1b4560"))
+			im.set_pixel(px + k, py, Color("3a7fa8"))
+		im.set_pixel(px, py, Color("5ea6cf"))
+		im.set_pixel(px + 1, py + 1, Color("1b4560"))
 	return im
 
 
