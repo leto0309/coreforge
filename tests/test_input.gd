@@ -1298,5 +1298,19 @@ func test_site_hover_text() -> void:
 	check(game.hover_text().contains("fly the drone closer"), "範圍外的：%s" % game.hover_text())
 	game.hover = cells[0]
 	check(game.hover_text().contains("fly the drone closer"), "飛離正在蓋的工地：也說要飛近一點（%s）" % game.hover_text())
+	# 暫停中放下：還沒走過任何一步，也不能說它在排隊
+	game.start_level(0)
+	w = game.world
+	w.resources.copper = 1000
+	game.paused = true
+	w.place("wall", cells[0])
+	game.hover = cells[0]
+	check(not game.hover_text().contains("(queued)") and game.hover_text().contains("Under construction"), "暫停中放下的第一個：不是排隊（%s）" % game.hover_text())
+	var start: Vector2 = w.drone_pos
+	w.move_drone(Vector2.LEFT, 100.0)
+	check(game.hover_text().contains("fly the drone closer"), "暫停中飛走：%s" % game.hover_text())
+	w.drone_pos = start
+	check(not game.hover_text().contains("(queued)") and not game.hover_text().contains("closer"), "暫停中飛回來：不是排隊（%s）" % game.hover_text())
+	game.paused = false
 	game.hover = Vector2i(-1, -1)
 	game.start_level(0)

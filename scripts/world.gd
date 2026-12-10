@@ -138,7 +138,16 @@ var wave := 0
 var max_wave := 10
 var refund_ratio := 1.0   ## 拆除（和輸送帶／分流器互換）退回成本的比例，無條件捨去；rules.refund_ratio，沒寫是 1
 var sites: Array = []      ## 施工中的建築，依放下的順序（無人機照這個順序一次蓋一個）
-var building_site: Building = null   ## 無人機這一步正在蓋的工地（畫面用）
+## 無人機正在蓋（或下一步要蓋）的工地：放下順序中第一個在範圍內的；遊戲結束就沒有。
+## 每次現算，所以完工、拆掉、飛走、暫停中放下都不會留下過時的值。
+var building_site: Building:
+	get:
+		if state != "playing":
+			return null
+		for s in sites:
+			if in_build_range(s.pos):
+				return s
+		return null
 var has_drone := false      ## 有沒有建造無人機（正式地圖且 rules.drone 有寫才有；測試用的空白地圖沒有）
 var drone_pos := Vector2.ZERO   ## 無人機位置（格，連續座標）
 var drone_speed := 0.0      ## 格／秒
@@ -551,6 +560,7 @@ func can_place(type: String, c: Vector2i) -> String:
 const MSG_ENEMIES := "Enemies are in the way"
 const MSG_RANGE := "Out of build range"
 const SITE_START_HP := 0.1   ## 工地剛放下時的耐久比例，蓋好時長到 100%（中途受的傷會留著）
+const HP_SNAP := 1.0e-6   ## 完工時離滿血不到這麼多就算滿血（遠小於任何傷害）
 const TOUCH_EPS := 1.0e-4   ## 身體剛好碰到格線（含座標的浮點誤差）不算蓋到
 
 
@@ -578,8 +588,6 @@ func move_drone(dir: Vector2, dt: float) -> void:
 	if not has_drone or state != "playing" or dir == Vector2.ZERO:   # 遊戲結束後不再飛
 		return
 	drone_pos = (drone_pos + dir.normalized() * drone_speed * dt).clamp(Vector2.ZERO, Vector2(w, h))
-	if building_site != null and not in_build_range(building_site.pos):   # 飛離正在蓋的工地（例如暫停時）
-		building_site = null
 
 
 ## existing 是否可以被新建築 type 直接取代（輸送帶 <-> 分流器）。
@@ -636,22 +644,18 @@ func build_time(type: String) -> float:
 
 ## 無人機蓋工地：照放下的順序，蓋第一個在範圍內的（範圍外的先等著）；一次只蓋一個。
 func _update_construction(dt: float) -> void:
-	building_site = null
-	for s in sites:
-		if in_build_range(s.pos):
-			building_site = s
-			break
-	if building_site == null:
-		return
 	var b := building_site
-	var work := minf(dt, b.build_left)   # 最後一步只算剩下的工作量，耐久剛好長到「滿血 − 中途受的傷」
-	b.build_left -= dt
+	if b == null:
+		return
+	var new_left := 0.0 if b.build_left - dt <= TIME_EPS else b.build_left - dt
+	var work := b.build_left - new_left   # 最後一步只算剩下的工作量，耐久剛好長到「滿血 − 中途受的傷」
+	b.build_left = new_left
 	b.hp = minf(b.max_hp, b.hp + b.max_hp * (1.0 - SITE_START_HP) * work / b.build_total)
-	if b.build_left <= TIME_EPS:
+	if new_left == 0.0:
 		b.site = false
-		b.build_left = 0.0
+		if b.max_hp - b.hp <= HP_SNAP:   # 浮點累加的誤差：沒受傷的建築完工就是滿血
+			b.hp = b.max_hp
 		sites.erase(b)
-		building_site = null
 		_order_dirty = true   # 開始運作：加進更新清單
 
 
@@ -662,7 +666,6 @@ func finish_all_sites() -> void:
 		s.build_left = 0.0
 		s.hp = s.max_hp
 	sites.clear()
-	building_site = null
 	_order_dirty = true
 
 
@@ -716,8 +719,6 @@ func _add_building(type: String, pos: Vector2i, size: int, rot: int) -> Building
 func _remove_building(b: Building) -> void:
 	buildings.erase(b.id)
 	sites.erase(b)   # 工地被拆或被打爆：從施工佇列拿掉
-	if building_site == b:
-		building_site = null
 	_order_dirty = true
 	for y in b.size:
 		for x in b.size:

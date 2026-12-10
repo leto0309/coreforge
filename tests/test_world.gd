@@ -1798,9 +1798,9 @@ func test_site_instant_without_drone() -> void:
 	check(Defs.validate(bad) == "buildings.wall.build_time must be a number of seconds (0 or more)", "負的 build_time 被拒絕：%s" % Defs.validate(bad))
 
 
-## 「正在蓋的工地」在完工、被拆、被換掉、被打爆、無人機飛離範圍時都會清掉（光束和提示不會指錯）。
+## 「正在蓋的工地」在完工、被拆、被換掉、被打爆、無人機飛離範圍、遊戲結束時都不會留著舊的（光束和提示不會指錯）。
 func test_building_site_cleared() -> void:
-	for how in ["finish", "demolish", "swap", "destroy", "fly"]:
+	for how in ["finish", "demolish", "swap", "destroy", "fly", "lost", "won"]:
 		var wd := _drone_world()
 		var c: Vector2i = _ground_row_near_core(wd, 1)[0]
 		wd.place("conveyor", c, 0)
@@ -1819,7 +1819,32 @@ func test_building_site_cleared() -> void:
 				wd.damage_building(b, b.hp + 1.0)
 			"fly":
 				wd.move_drone(Vector2.LEFT, 100.0)
-		check(wd.building_site == null, "%s 之後：沒有正在蓋的工地" % how)
+			"lost":
+				wd.damage_building(wd.core, wd.core.hp + 1.0)
+			"won":
+				wd.state = "won"
+		if how == "swap":   # 換成的新工地接著蓋，不是舊的那個
+			check(wd.building_site != b and wd.building_site == wd.building_at(c) and wd.building_at(c).type == "router", "swap 之後：正在蓋的是新的 router 工地")
+		else:
+			check(wd.building_site == null, "%s 之後：沒有正在蓋的工地" % how)
+	# 飛走再飛回來：又是它（不用等下一步）
+	var w2 := _drone_world()
+	var c2: Vector2i = _ground_row_near_core(w2, 1)[0]
+	w2.place("wall", c2)
+	var start := w2.drone_pos
+	w2.move_drone(Vector2.LEFT, 100.0)
+	check(w2.building_site == null, "飛走：沒有正在蓋的")
+	w2.drone_pos = start
+	check(w2.building_site == w2.building_at(c2), "飛回來（還沒走下一步）：馬上又是它")
+	# 連續兩個工地：第一個完工的那一步，第二個馬上接上（光束不會斷一下）
+	var w3 := _drone_world()
+	var row: Array = _ground_row_near_core(w3, 2)
+	w3.place("conveyor", row[0], 0)
+	w3.place("conveyor", row[1], 0)
+	var first := w3.building_at(row[0])
+	while first.site:
+		w3.step()
+	check(w3.building_site == w3.building_at(row[1]), "第一個完工的同一步：正在蓋的就是第二個")
 
 
 ## 施工中途受的傷會留著：完工時耐久 = 滿血 − 受的傷（不管 build_time 是不是步長的整數倍）。
@@ -1838,3 +1863,17 @@ func test_site_keeps_damage() -> void:
 		while b.site:
 			wd.step()
 		check(is_equal_approx(b.hp, b.max_hp - 10.0), "build_time %.2f：完工耐久 %.3f = 滿血 − 10" % [t, b.hp])
+	# 沒受傷的就剛好滿血（1.1 秒、250 耐久每步的增量會往下捨入，以前差一點點，血條就一直顯示）
+	for t in [1.1, 2.2, float(defs.buildings.wall.build_time)]:
+		var d := defs.duplicate(true)
+		d.buildings.wall.build_time = t
+		d.buildings.wall.hp = 250
+		var wd := World.new(d)
+		wd.resources.copper = 1000
+		wd.wave_timer = 1.0e6
+		var c: Vector2i = _ground_row_near_core(wd, 1)[0]
+		wd.place("wall", c)
+		var b := wd.building_at(c)
+		while b.site:
+			wd.step()
+		check(b.hp == b.max_hp, "build_time %.1f：沒受傷完工就是滿血（差 %s）" % [t, str(b.max_hp - b.hp)])
