@@ -639,25 +639,33 @@ func move_drone(dir: Vector2, dt: float) -> void:
 				hit_t = t
 				hit_n = inward
 				hit_circle = Vector2.INF
-		if hit_t > 1.0:   # 這段沒撞到東西
-			p += rest
+		if hit_t > 1.0:   # 這段沒撞到東西（Vector2 是 32 位元浮點：擦邊的大步加完可能差一點點進去，就往回退一點點）
+			p = _safe_point(p, rest, 1.0, bounds)
 			break
 		var q := p + rest * hit_t
-		var next := q
+		var next := q.clamp(Vector2.ZERO, bounds)   # 地圖邊：停在邊上
 		if hit_circle != Vector2.INF:
 			hit_n = (q - hit_circle).normalized()
 			next = hit_circle + hit_n * (spawn_radius + SPAWN_EDGE)   # 沿法線推到圓外一點點
-			if in_spawn_zone(next) or next != next.clamp(Vector2.ZERO, bounds):
-				# 兩個出生區的尖角（或貼著地圖邊）：改成沿原路往回退一點點，那一段一定在所有障礙外面
-				next = p + rest * maxf(hit_t - SPAWN_EDGE / rest.length(), 0.0)
-		else:
-			next = q.clamp(Vector2.ZERO, bounds)   # 停在地圖邊上
 		if in_spawn_zone(next) or next != next.clamp(Vector2.ZERO, bounds):
-			break   # 浮點誤差：留在上一個確定合法的位置
+			# 兩個出生區的尖角、圓和地圖邊的交點、浮點誤差：改成沿原路走到撞上之前一點點（那一段在所有障礙外面）
+			next = _safe_point(p, rest, hit_t, bounds)
 		p = next
 		var left := rest * (1.0 - hit_t)
 		rest = left - hit_n * left.dot(hit_n)   # 剩下的順著撞到的東西滑
-	drone_pos = p
+	if not in_spawn_zone(p):   # 最後一道防線：從出生區外出發，絕不會停在出生區裡
+		drone_pos = p
+
+
+## 從 p 沿 d 走到 t（0..1）之前、確定在地圖內也在所有出生區外的點：先試 t，不行就往回退 SPAWN_EDGE，再不行就留在 p。
+func _safe_point(p: Vector2, d: Vector2, t: float, bounds: Vector2) -> Vector2:
+	var len := d.length()
+	for back in [0.0, SPAWN_EDGE, SPAWN_EDGE * 10.0]:
+		var u := maxf(t - back / len, 0.0) if len > 0.0 else 0.0
+		var q := (p + d * u).clamp(Vector2.ZERO, bounds)
+		if not in_spawn_zone(q):
+			return q
+	return p
 
 
 const SPAWN_EDGE := 1.0e-4   ## 無人機停在出生區邊外這麼遠（格），浮點誤差不會讓它算成在裡面
@@ -667,10 +675,14 @@ const SPAWN_EDGE := 1.0e-4   ## 無人機停在出生區邊外這麼遠（格）
 static func _segment_enters_circle(p: Vector2, d: Vector2, c: Vector2, r: float) -> float:
 	if r <= 0.0:
 		return INF
-	var f := p - c
-	var a := d.dot(d)
-	var b := 2.0 * f.dot(d)
-	var k := f.dot(f) - r * r
+	# Vector2 是 32 位元浮點：拆成 64 位元的 float 再算，離出生點很遠、步子很大時也不會把擦到的那一點點捨掉
+	var fx := float(p.x) - float(c.x)
+	var fy := float(p.y) - float(c.y)
+	var dx := float(d.x)
+	var dy := float(d.y)
+	var a := dx * dx + dy * dy
+	var b := 2.0 * (fx * dx + fy * dy)
+	var k := fx * fx + fy * fy - r * r
 	if a <= 0.0 or b >= 0.0:   # 沒動，或往外／沿切線走
 		return INF
 	var disc := b * b - 4.0 * a * k
