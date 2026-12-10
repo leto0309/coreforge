@@ -1038,6 +1038,7 @@ func test_art_layouts() -> void:
 		check(tex.get_width() == tex.get_height(), "建築貼圖是正方形 (%s %s)" % [tex.resource_path.get_file(), tex.get_size()])
 	# 遊戲畫上去的東西和貼圖對齊：熔爐爐口、水箱觀察窗、水道中間都是暗色（貼圖照 sprite_layout.gd 畫）
 	for probe in [[G.SMELTER, L.SMELTER_WINDOW.get_center(), "熔爐爐口"], [G.TANK, L.TANK_GLASS.get_center(), "水箱觀察窗"],
+			[G.GENERATOR, L.GENERATOR_WINDOW.get_center() + Vector2(0.02, 0.0), "發電機爐口"],
 			[G.PIPE_ARM, Vector2(0.5, 0.25), "水管水道"], [G.PIPE_HUB, Vector2(0.5, 0.5), "水管接頭水道"]]:
 		var im: Image = probe[0].get_image()
 		im.decompress()
@@ -1489,6 +1490,7 @@ func test_offscreen_markers() -> void:
 	w.spawn_enemy("crawler", far)
 	# 畫面正上方外面的敵人：箭頭在資源列下面、指向上面
 	w.spawn_enemy("crawler", game.cam.position / game.TS - Vector2(0, vp.y / (game.TS * z) * 0.5 + 3.0))
+	_relayout(game.hud)   # 之前的測試可能換過關卡：先把第 1 關的選單排好再量
 	var menu: Rect2 = game.hud.menu_panel.get_global_rect()
 	var reach := 22.0   # 箭頭從中心往外最遠畫到這裡（最大的敵人箭頭尖端 + 描邊）
 	var up_ok := false
@@ -1684,6 +1686,13 @@ func test_power_hover_text() -> void:
 	game.hover = base + Vector2i(2, 0)
 	var t: String = game.hover_text()
 	check(t.contains("Power Node") and t.contains("Links 4/8") and t.contains("Power 6.0 / 7.0 (86%)"), "節點：%s" % t)
+	var tip: Image = game.get_script().SPARK_TOWER.get_image()
+	tip.decompress()
+	check(tip.get_pixelv(Vector2i(game.Layout.SPARK_TIP * Vector2(tip.get_size()))).get_luminance() > 0.5, "電弧塔頂端的球在 SPARK_TIP（亮的）")
+	# 第 2 關多了 Power 分類，選單變高：說明面板還是不能蓋到它
+	_relayout(game.hud)
+	check(game.hud.help_panel.visible and not game.hud.help_panel.get_global_rect().intersects(game.hud.menu_panel.get_global_rect()),
+		"第 2 關：說明面板 %s 不蓋到建造選單 %s" % [game.hud.help_panel.get_global_rect(), game.hud.menu_panel.get_global_rect()])
 	game.hover = base
 	t = game.hover_text()
 	check(t.contains("Coal 2") and t.contains("Burning") and t.contains("Power 6.0 / 7.0"), "發電機：%s" % t)

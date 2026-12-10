@@ -86,6 +86,15 @@ static func validate(defs: Dictionary, strict: bool = true) -> String:
 		for key in ["rate", "capacity", "time", "power", "laser_range", "range", "reload", "damage", "chain_range", "power_use"]:
 			if extra.get(type, {}).has(key) and d[key] <= 0.0:
 				return "%s.%s must be greater than 0" % [path, key]
+		for key in ["power", "power_use", "laser_range"]:   # 任何建築寫了電力欄位都要合法（遊戲照欄位判斷是不是電力建築）
+			if d.has(key) and (typeof(d[key]) != TYPE_FLOAT or d[key] <= 0.0):
+				return "%s.%s must be greater than 0" % [path, key]
+		if d.has("laser_range") != d.has("max_links"):
+			return "%s needs both laser_range and max_links (a power node)" % path
+		if d.has("max_links") and (typeof(d.max_links) != TYPE_FLOAT or d.max_links != floorf(d.max_links) or d.max_links < 1):
+			return "%s.max_links must be a whole number of at least 1" % path
+		if d.has("power") and not d.has("time"):
+			return "%s needs time (seconds per coal) to make power" % path
 		if type == "power_node" and (d.max_links != floorf(d.max_links) or d.max_links < 1):
 			return "%s.max_links must be a whole number of at least 1" % path
 		if type == "spark_tower" and (d.chain != floorf(d.chain) or d.chain < 0):

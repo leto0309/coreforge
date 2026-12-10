@@ -831,6 +831,8 @@ func _remove_building(b: Building) -> void:
 		var other: Building = buildings.get(id)
 		if other != null:
 			other.links.erase(b.id)
+	b.links.clear()
+	b.grid = -1
 	if is_power(b):
 		power_dirty = true
 	buildings.erase(b.id)
@@ -1307,6 +1309,19 @@ func _update_power(dt: float) -> void:
 		_rebuild_grids()
 	for b in buildings_of("generator"):
 		_update_generator(b, dt)
+	_grid_stats()
+
+
+## 不推進時間、只照目前狀態重算電網（暫停時拆蓋電力建築，畫面和提示馬上更新）。
+func sync_power() -> void:
+	ordered_buildings()   # 建築有變的話，這裡會把 power_dirty 設起來
+	if power_dirty:
+		_rebuild_grids()
+		_grid_stats()
+
+
+## 每個電網的發電、用電、滿足率（照發電機目前有沒有在燒）。
+func _grid_stats() -> void:
 	for g in grids:
 		var prod := 0.0
 		for p in g.producers:
@@ -1332,6 +1347,8 @@ func _update_generator(b: Building, dt: float) -> void:
 
 ## 用電建築這一步的電力滿足率（0..1）；不在電網裡（工地、資料錯）是 0。
 func power_satisfaction(b: Building) -> float:
+	if power_dirty:
+		sync_power()
 	if b.grid < 0 or b.grid >= grids.size():
 		return 0.0
 	return float(grids[b.grid].sat)

@@ -2196,24 +2196,53 @@ func test_power_grids_and_satisfaction() -> void:
 	var m = w2.building_at(Vector2i(6, 3))
 	w2.step()
 	check(w2.power_satisfaction(m) == 0.0, "發電機沒煤：滿足率 0")
-	# 工地不算在電網裡，也不導電
+	# 工地不算在電網裡，也不導電：發電機和信標都蓋好了，中間的節點還是工地 → 信標沒電
 	var w3 := _power_world()
 	w3.has_drone = true
 	w3.drone_pos = Vector2(5, 3)
 	w3.drone_range = 100.0
 	w3.place("generator", Vector2i(2, 3))
-	w3.finish_all_sites()
-	w3.place("power_node", Vector2i(4, 3))   # 工地
-	w3.finish_all_sites()
 	w3.place("mender", Vector2i(6, 3))
-	var site = w3.building_at(Vector2i(6, 3))
-	check(site.site, "前提：修理信標還是工地")
-	w3.step()
-	check(site.grid == -1 and site.links.size() == 1, "工地先接好線，但不算在電網裡")
 	w3.finish_all_sites()
-	_feed_coal(w3, w3.building_at(Vector2i(2, 3)), 5)
+	w3.place("power_node", Vector2i(4, 3))
+	var node3 = w3.building_at(Vector2i(4, 3))
+	var gen3 = w3.building_at(Vector2i(2, 3))
+	var men3 = w3.building_at(Vector2i(6, 3))
+	check(node3.site and node3.links.size() == 2, "前提：節點是工地、線先接好了")
+	w3.drone_range = 0.5   # 無人機蓋不到：節點一直是工地
+	_feed_coal(w3, gen3, 5)
 	w3.step()
-	check(site.grid >= 0 and w3.power_satisfaction(site) == 1.0, "完工後加入電網、有電")
+	check(node3.grid == -1 and gen3.grid != men3.grid and w3.power_satisfaction(men3) == 0.0, "節點還是工地：不導電，信標沒電")
+	w3.place("spark_tower", Vector2i(7, 4))   # 範圍外：工地蓋不下去
+	w3.drone_range = 100.0
+	w3.place("spark_tower", Vector2i(7, 4))
+	var site_t = w3.building_at(Vector2i(7, 4))
+	w3.drone_range = 0.5
+	w3.step()
+	check(site_t.site and site_t.grid == -1, "還是工地的電弧塔不在電網裡")
+	w3.finish_all_sites()
+	w3.step()
+	check(node3.grid >= 0 and gen3.grid == men3.grid and men3.grid == site_t.grid, "完工後：發電機、節點、信標、電弧塔同一個電網")
+	check(is_equal_approx(w3.grids[men3.grid].use, 4.0) and is_equal_approx(w3.power_satisfaction(men3), 1.0), "完工的電弧塔算進用電（4），發電 6 夠用")
+	# 拆掉節點：兩邊的線都清掉
+	var t1_links: Array = t1.links
+	check(gen.links.is_empty() and t1_links.is_empty(), "拆掉節點後，原本連到它的建築沒有線了")
+	# 暫停時拆蓋（不走模擬步）：電網馬上更新
+	var w4 := _power_world()
+	w4.place("generator", Vector2i(2, 3))
+	w4.place("power_node", Vector2i(4, 3))
+	w4.place("spark_tower", Vector2i(6, 3))
+	var t4 = w4.building_at(Vector2i(6, 3))
+	_feed_coal(w4, w4.building_at(Vector2i(2, 3)), 5)
+	w4.step()
+	check(w4.power_satisfaction(t4) == 1.0, "前提：有電")
+	w4.demolish(Vector2i(4, 3))
+	check(w4.power_satisfaction(t4) == 0.0 and t4.links.is_empty(), "沒走模擬步就拆掉節點：馬上沒電")
+	w4.place("power_node", Vector2i(4, 3))
+	check(w4.power_satisfaction(t4) == 1.0 and t4.grid >= 0, "沒走模擬步就再蓋回來：馬上有電")
+	for pg in w4.grids:
+		for member in pg.members:
+			check(w4.buildings.has(member.id), "電網裡沒有已經拆掉的建築")
 
 
 ## E7：同一組建築用不同順序蓋，電網成員和滿足率都一樣。
@@ -2324,6 +2353,22 @@ func test_mender() -> void:
 	check(wall.hp == 1.0, "滿足率 0.75：%.0f 秒還沒修" % d.reload)
 	run(wh, float(d.reload) / sat - float(d.reload))
 	check(wall.hp > 1.0, "滿足率 0.75：大約 %.1f 秒修好" % (float(d.reload) / sat))
+	# 工地不修（無人機蓋不到，耐久不會因為施工增加）
+	var ws := _power_world()
+	ws.place("generator", Vector2i(2, 5))
+	ws.place("power_node", Vector2i(4, 5))
+	ws.place("mender", Vector2i(6, 5))
+	_feed_coal(ws, ws.building_at(Vector2i(2, 5)), 10)
+	ws.has_drone = true
+	ws.drone_pos = Vector2(8.5, 5.5)
+	ws.drone_range = 100.0
+	ws.place("wall", Vector2i(8, 5))
+	var sw = ws.building_at(Vector2i(8, 5))
+	ws.drone_range = 0.4
+	ws.drone_pos = Vector2(0.5, 0.5)
+	var hp_site: float = sw.hp
+	run(ws, float(d.reload) * 2.0 + 0.2)
+	check(sw.site and sw.hp == hp_site, "工地不修（耐久 %.1f）" % sw.hp)
 	# 沒電不修
 	var wn := _power_world()
 	wn.place("mender", Vector2i(6, 5))
@@ -2363,3 +2408,13 @@ func test_power_level_and_validation() -> void:
 		for lv in old.levels:
 			lv.buildable.erase(type)
 	check(Defs.validate(old) == "", "沒有電力建築的舊資料照樣通過：%s" % Defs.validate(old))
+	# 任何建築寫了電力欄位都要合法（遊戲照欄位判斷是不是電力建築）
+	var gen_cases := [
+		["power_use", 0.0, "buildings.wall.power_use must be greater than 0"],
+		["laser_range", 3.0, "buildings.wall needs both laser_range and max_links (a power node)"],
+		["power", 2.0, "buildings.wall needs time (seconds per coal) to make power"],
+	]
+	for cs in gen_cases:
+		var bw := defs.duplicate(true)
+		bw.buildings.wall[cs[0]] = cs[1]
+		check(Defs.validate(bw) == cs[2], "wall.%s = %s 被拒絕：%s" % [cs[0], cs[1], Defs.validate(bw)])

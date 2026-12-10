@@ -782,6 +782,7 @@ func hover_text() -> String:
 				s += "  Coal %d%s" % [b.inv.get("coal", 0), "  Burning" if b.burning else ""]
 			"power_node":
 				s += "  Links %d/%d" % [b.links.size(), int(d.max_links)]
+		world.sync_power()
 		if world.is_power(b) and b.grid >= 0 and b.grid < world.grids.size():   # 電網：發電 / 用電（滿足率）
 			var g: Dictionary = world.grids[b.grid]
 			s += "  Power %.1f / %.1f" % [g.prod, g.use] + (" (%d%%)" % roundi(g.sat * 100.0) if g.use > 0.0 else "")
@@ -831,7 +832,7 @@ func _draw() -> void:
 		if px.intersects(Rect2(Vector2(b.pos) * TS, Vector2(b.size, b.size) * TS)):
 			_draw_building(b)
 			visible.append(b)
-	_draw_power_links(visible)
+	_draw_power_links(px)
 	# 貨物最後畫：停在格線上的物品不會被後蓋的鄰格建築蓋住（和建造順序無關）
 	for b in visible:
 		_draw_cargo(b)
@@ -1417,15 +1418,32 @@ func _draw_flower(p: Vector2, rad: float, heading: float, row: int, frame: int) 
 	draw_set_transform(Vector2.ZERO)
 
 
-## 電力連線：兩棟建築中心之間一條發光的線（每條線只畫一次；有一端在畫面上就畫）。工地的線比較暗。
-func _draw_power_links(visible: Array) -> void:
-	for b in visible:
+## 特效有沒有一部分在畫面上（電弧看經過的每一點，修理圈和爆炸看半徑）。
+func _effect_visible(fx: Dictionary, px: Rect2) -> bool:
+	match fx.type:
+		"shot":
+			return px.has_point(fx.a * TS) or px.has_point(fx.b * TS)
+		"arc":
+			var box := Rect2(fx.points[0] * TS, Vector2.ZERO)
+			for p in fx.points:
+				box = box.expand(p * TS)
+			return px.intersects(box.grow(8.0))
+		"mend", "splash":
+			return px.grow(float(fx.r) * TS).has_point(fx.a * TS)
+	return px.has_point(fx.a * TS)
+
+
+## 電力連線：兩棟建築中心之間一條發光的線（每條線只畫一次；線段經過畫面就畫，兩端都在畫面外也一樣）。工地的線比較暗。
+func _draw_power_links(px: Rect2) -> void:
+	for b in world.buildings.values():
 		for id in b.links:
 			var o = world.buildings.get(id)
-			if o == null or (id < b.id and visible.has(o)):
+			if o == null or id <= b.id:
 				continue
 			var a: Vector2 = b.center() * TS
 			var z: Vector2 = o.center() * TS
+			if not px.intersects(Rect2(a.min(z), (a - z).abs()).grow(4.0)):
+				continue
 			var dim := 0.4 if b.site or o.site else 1.0
 			draw_line(a, z, Color(C_POWER, 0.28 * dim), 4.0)
 			draw_line(a, z, Color(1.0, 0.93, 0.7, 0.75 * dim), 1.5)
@@ -1458,7 +1476,7 @@ func _draw_arc_fx(points: Array, alpha: float, seed_value: int) -> void:
 
 func _draw_effects(px: Rect2) -> void:
 	for fx in world.effects:
-		if not px.has_point(fx.a * TS) and not (fx.type == "shot" and px.has_point(fx.b * TS)):
+		if not _effect_visible(fx, px):
 			continue
 		var a: float = clampf(fx.t / fx.max, 0.0, 1.0)
 		match fx.type:
@@ -1519,6 +1537,8 @@ func _draw_ghost() -> void:
 	var d: Dictionary = defs.buildings[selected]
 	if d.has("range"):
 		draw_arc(c, float(d.range) * TS, 0, TAU, 64, Color(1, 1, 1, 0.35), 1.5)
+	elif d.has("laser_range"):   # 電力節點：放下時會自動接線的範圍
+		draw_arc(c, float(d.laser_range) * TS, 0, TAU, 64, Color(C_POWER, 0.5), 1.5)
 func _draw_projectile(px: Rect2) -> void:
 	for projectile in world.projectiles:
 		if not px.has_point(projectile.pos * TS):   # 畫面外的子彈不畫

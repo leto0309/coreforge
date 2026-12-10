@@ -3,7 +3,7 @@
 **English** | [繁體中文](README.md)
 
 A 2D factory-automation + tower-defense game, built with Godot 4.7 (GDScript) as a final project.
-Mine ore, lay conveyor belts, smelt alloy, build turrets, and protect your core from waves of bugs. The title screen offers three levels: Level 1 (10 waves), Level 2 (water and 15 stronger waves) and Level 3 (assault, not finished yet).
+Mine ore, lay conveyor belts, smelt alloy, build turrets, and protect your core from waves of bugs. The title screen offers three levels: Level 1 (10 waves), Level 2 (water, power and 15 stronger waves) and Level 3 (assault, not finished yet).
 
 ![Gameplay](docs/screenshot.png)
 
@@ -61,7 +61,7 @@ To check a release by hand: unzip the zip from `dist/`, open PowerShell in the u
 | Middle-mouse drag | Pan the camera freely (it follows the drone again once the drone moves) |
 | Mouse wheel | Zoom (you can never zoom out far enough to see the whole map; red arrows at the screen edge point to enemies and spawn points off screen). With a conveyor or pipe selected it rotates it instead (wheel down = clockwise, like R; wheel up = counter-clockwise, like Shift+R) |
 | Ctrl + mouse wheel | Always zoom, even while placing conveyors |
-| Build menu (bottom right) | Pick a category (Transport, Mining, Liquid, Crafting, Turrets, Defense), then click a building |
+| Build menu (bottom right) | Pick a category (Transport, Mining, Liquid, Power, Crafting, Turrets, Defense), then click a building |
 | Tab / Shift+Tab | Open the next / previous category |
 | 1–9 | Select the Nth building of the open category (every page starts at 1) |
 | R (Shift+R) | Rotate |
