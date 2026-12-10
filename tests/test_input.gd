@@ -74,6 +74,7 @@ func _run_all() -> void:
 		"test_junction_on_every_level",
 		"test_drone_keys_and_camera",
 		"test_drag_across_build_range",
+		"test_drone_more_cases",
 	]
 	for t in tests:
 		_fresh_world()
@@ -1134,8 +1135,9 @@ func test_drag_across_build_range() -> void:
 	# 拖出範圍後手勢還在：拖回範圍內照樣放（範圍外 → 範圍內也一樣）
 	game.select("conveyor")
 	game.rot = 0
-	game.press_left(Vector2i(2, 8))          # 第 8 列：x 3..8 在範圍內（距離 ≤ 3 的只有 y=5..8）
-	w.drone_pos = Vector2(5.5, 8.5)
+	w.drone_pos = Vector2(5.5, 8.5)          # 第 8 列：x 2..8 在範圍內
+	game.press_left(Vector2i(2, 8))
+	check(w.building_at(Vector2i(2, 8)) != null, "起點在範圍內，放下了")
 	game.pointer_moved(Vector2i(11, 8), L)   # 拖出範圍
 	check(game.placing, "拖出範圍後手勢沒有結束")
 	w.drone_pos = Vector2(10.5, 8.5)         # 無人機飛過去
@@ -1166,3 +1168,81 @@ func test_drag_across_build_range() -> void:
 	check(not game.placing and game.message == "This tile is already occupied" and w.building_at(Vector2i(10, 1)) == null, "拖牆撞到範圍外的牆：停下並說已占用（%s）" % game.message)
 	game.pointer_moved(Vector2i(11, 1), 0)
 	game.cancel()
+
+
+## #16 其他情況：跟隨時縮放、範圍外的同種輸送帶、暫停時飛行、範圍外互換的原因順序、核心。
+func test_drone_more_cases() -> void:
+	game.start_level(0)
+	var w = game.world
+	# 跟隨中縮放：不往游標跳，和目標的差距（平滑落後量）不變
+	game.cancel()
+	for i in 120:
+		game.move_view(1.0 / 60.0, Vector2.ZERO)
+	game.move_view(1.0 / 60.0, Vector2.LEFT)   # 製造一點落後量
+	var lag: Vector2 = game.cam.position - (w.drone_pos * game.TS - game.FOLLOW_OFFSET / game.cam.zoom.x)
+	game.handle_wheel(true, true, Vector2(100, 100), 9000)   # Ctrl + 滾輪，在畫面角落縮放
+	var lag2: Vector2 = game.cam.position - (w.drone_pos * game.TS - game.FOLLOW_OFFSET / game.cam.zoom.x)
+	check(game.cam.zoom.x > 1.0 and lag2.is_equal_approx(lag), "跟隨時縮放：落後量不變、不往游標跳 (%s → %s)" % [lag, lag2])
+	# 中鍵平移後縮放：照舊以游標為中心
+	game.panning = true
+	game.pan_moved(Vector2(-50, 0), MOUSE_BUTTON_MASK_MIDDLE)
+	game.panning = false
+	var vp: Vector2 = game.get_viewport_rect().size
+	var corner := Vector2(100, 100)
+	var under: Vector2 = game.cam.position + (corner - vp * 0.5) / game.cam.zoom
+	game.handle_wheel(true, true, corner, 9500)
+	var under2: Vector2 = game.cam.position + (corner - vp * 0.5) / game.cam.zoom
+	check(under2.distance_to(under) < 0.01, "不跟隨時以游標為中心縮放")
+	game.start_level(0)
+	w = game.world
+	# 暫停時按方向鍵：無人機照飛，模擬時間不動
+	game.paused = true
+	var t: float = w.time
+	var p0: Vector2 = w.drone_pos
+	var key := InputEventKey.new()
+	key.keycode = KEY_A
+	key.pressed = true
+	Input.parse_input_event(key)
+	Input.flush_buffered_events()   # 讓 Input.is_key_pressed() 馬上看到這個按鍵
+	game._process(0.25)
+	key.pressed = false
+	Input.parse_input_event(key)
+	Input.flush_buffered_events()
+	check(w.drone_pos.x < p0.x and w.time == t, "暫停時無人機照飛 (%.2f → %.2f)，時間不動" % [p0.x, w.drone_pos.x])
+	game.paused = false
+	# 範圍外的同種輸送帶：點擊不改方向、顯示原因；拖曳經過時跳過並繼續
+	var fw = game.world
+	game.world = World.new(game.defs, 20, 12, 1, false)
+	var wd = game.world
+	wd.place_core(Vector2i(15, 5))
+	wd.wave_timer = 1.0e6
+	wd.resources.copper = 1000
+	wd.has_drone = true
+	wd.drone_range = 100.0
+	wd.place("conveyor", Vector2i(9, 3), 1)   # 朝下的既有輸送帶
+	wd.drone_pos = Vector2(4.5, 3.5)
+	wd.drone_range = 3.0
+	game.select("conveyor")
+	game.rot = 0
+	game.press_left(Vector2i(9, 3))
+	check(wd.building_at(Vector2i(9, 3)).rot == 1 and game.message == World.MSG_RANGE and game.placing, "點範圍外的輸送帶：不改方向、顯示原因、可以開始拖")
+	game.pointer_moved(Vector2i(9, 3), 0)
+	game.press_left(Vector2i(4, 3))
+	game.pointer_moved(Vector2i(10, 3), L)
+	check(wd.building_at(Vector2i(9, 3)).rot == 1, "拖曳經過範圍外的輸送帶：不改它的方向")
+	check(game.placing, "拖曳經過時手勢繼續")
+	game.pointer_moved(Vector2i(10, 3), 0)
+	game.cancel()
+	# 範圍外互換、資源也不夠：先說資源不夠
+	wd.resources.copper = 0
+	game.select("router")
+	game.press_left(Vector2i(9, 3))
+	check(game.message == "Not enough resources", "範圍外互換又沒錢：說資源不足（%s）" % game.message)
+	game.cancel()
+	# 拆範圍外的核心：不說超出範圍（核心本來就不能拆）
+	game.message = ""
+	game.press_right(Vector2i(16, 6))
+	check(game.message != World.MSG_RANGE and wd.core != null, "拆核心不會說超出範圍（%s）" % game.message)
+	game.pointer_moved(Vector2i(16, 6), 0)
+	game.world = fw
+	game.start_level(0)

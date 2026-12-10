@@ -441,7 +441,7 @@ func _drag_to(pos: Vector2) -> void:
 		var skip := ""   # 只有被敵人擋住，或在無人機範圍外，才跳格；岩石、水照舊停下
 		if existing == null and world.can_place(selected, nxt) in [World.MSG_ENEMIES, World.MSG_RANGE]:
 			skip = world.can_place(selected, nxt)
-		elif directional and existing != null and existing.type == selected and not world.in_build_range(nxt):
+		elif directional and world.state == "playing" and existing != null and existing.type == selected and not world.in_build_range(nxt):
 			skip = World.MSG_RANGE   # 範圍外的同種輸送帶／水管：不改方向，跳過（牆照舊停在已占用的格子）
 		if skip != "":
 			flash(skip)
@@ -476,7 +476,7 @@ func _rotate_placed(c: Vector2i, r: int) -> void:
 ## 拆除一格；建築在無人機範圍外時拆不了，顯示原因。
 func _demolish_cell(c: Vector2i) -> void:
 	var b := world.building_at(c)
-	if b != null and b != world.core and not world.in_build_range(c):
+	if b != null and b != world.core and world.state == "playing" and not world.in_build_range(c):
 		flash(World.MSG_RANGE)
 		return
 	world.demolish(c)
@@ -505,7 +505,7 @@ func press_left(c: Vector2i, pos: Vector2 = Vector2(c) + Vector2(0.5, 0.5)) -> v
 		var here := world.building_at(c)
 		# 按在敵人身上或範圍外（含範圍外的同種輸送帶／水管）：這格不蓋，但可以開始拖
 		var blocked := (here == null and world.can_place(selected, c) in [World.MSG_ENEMIES, World.MSG_RANGE]) \
-				or (ROTATABLE_TYPES.has(selected) and here != null and here.type == selected and not world.in_build_range(c))
+				or (ROTATABLE_TYPES.has(selected) and world.state == "playing" and here != null and here.type == selected and not world.in_build_range(c))
 		if (try_place(c) or blocked) and DRAG_TYPES.has(selected):
 			placing = true
 			gesture_mask = MOUSE_BUTTON_MASK_LEFT
@@ -591,15 +591,16 @@ func handle_wheel(up: bool, ctrl: bool, screen_pos: Vector2, now_ms: int, factor
 func _zoom_at(factor: float, screen_pos: Vector2) -> void:
 	var half := get_viewport_rect().size * 0.5
 	var off := screen_pos - half
-	if world.has_drone and following:   # 跟著無人機時以無人機為中心縮放，不往游標偏（避免畫面回彈）
-		off = Vector2.ZERO
 	var world_pt := cam.position + off / cam.zoom
 	var zoom_min := ZOOM_MIN * minf(1.0, float(World.DEFAULT_W) / world.w)   # 大地圖可以拉得更遠
 	var z := clampf(cam.zoom.x * factor, zoom_min, ZOOM_MAX)
-	cam.zoom = Vector2(z, z)
 	if world.has_drone and following:
-		cam.position = world.drone_pos * TS - FOLLOW_OFFSET / cam.zoom.x
+		# 跟著無人機：不往游標偏（否則下一幀又被拉回，畫面會回彈），只把縮放造成的目標位移加上去，保留原本的平滑落後量
+		var before := world.drone_pos * TS - FOLLOW_OFFSET / cam.zoom.x
+		cam.zoom = Vector2(z, z)
+		cam.position += world.drone_pos * TS - FOLLOW_OFFSET / cam.zoom.x - before
 	else:
+		cam.zoom = Vector2(z, z)
 		cam.position = world_pt - off / cam.zoom
 	_clamp_camera()
 
