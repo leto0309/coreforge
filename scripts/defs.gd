@@ -93,10 +93,8 @@ static func validate(defs: Dictionary, strict: bool = true) -> String:
 			return "%s needs both laser_range and max_links (a power node)" % path
 		if d.has("max_links") and (typeof(d.max_links) != TYPE_FLOAT or d.max_links != floorf(d.max_links) or d.max_links < 1):
 			return "%s.max_links must be a whole number of at least 1" % path
-		if d.has("power") and not d.has("time"):
-			return "%s needs time (seconds per coal) to make power" % path
-		if type == "power_node" and (d.max_links != floorf(d.max_links) or d.max_links < 1):
-			return "%s.max_links must be a whole number of at least 1" % path
+		if d.has("power") and (not d.has("time") or typeof(d.time) != TYPE_FLOAT or d.time <= 0.0):
+			return "%s needs time (seconds per coal, greater than 0) to make power" % path
 		if type == "spark_tower" and (d.chain != floorf(d.chain) or d.chain < 0):
 			return "%s.chain must be a whole number (0 or more)" % path
 		if type == "spark_tower" and (d.chain_falloff <= 0.0 or d.chain_falloff > 1.0):

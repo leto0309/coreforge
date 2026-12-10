@@ -1347,8 +1347,7 @@ func _update_generator(b: Building, dt: float) -> void:
 
 ## 用電建築這一步的電力滿足率（0..1）；不在電網裡（工地、資料錯）是 0。
 func power_satisfaction(b: Building) -> float:
-	if power_dirty:
-		sync_power()
+	sync_power()   # 建築變了（工地完工、暫停中拆蓋）就先重算；沒變的話只是檢查兩個旗標
 	if b.grid < 0 or b.grid >= grids.size():
 		return 0.0
 	return float(grids[b.grid].sat)
@@ -1396,7 +1395,10 @@ func _update_spark_tower(b: Building, dt: float) -> void:
 ## 修理信標：計時照滿足率前進，每 reload 秒把 range 格內的建築（不含工地）各修 heal 比例的耐久。
 func _update_mender(b: Building, dt: float) -> void:
 	var d: Dictionary = defs.buildings[b.type]
-	b.progress += dt * power_satisfaction(b)
+	var sat := power_satisfaction(b)
+	if sat <= 0.0:   # 沒電：不修（reload 比一步還短時也不會因為之前累積的進度修一次）
+		return
+	b.progress += dt * sat
 	if b.progress + TIME_EPS < float(d.reload):
 		return
 	b.progress = maxf(b.progress - float(d.reload), 0.0)

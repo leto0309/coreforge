@@ -55,6 +55,7 @@ func _run_all() -> void:
 		"test_camera_height",
 		"test_spawn_zone_hover_and_drag",
 		"test_power_hover_text",
+		"test_effect_culling",
 		"test_offscreen_markers",
 		"test_wheel_rotation_debounce",
 		"test_r_key_still_rotates",
@@ -1034,7 +1035,7 @@ func test_art_layouts() -> void:
 		bseam += _cdiff(belt.get_pixel(x, 0), belt.get_pixel(x, bh - 1))
 		binner += _cdiff(belt.get_pixel(x, bh / 2 - 1), belt.get_pixel(x, bh / 2))
 	check(bseam <= binner * 1.5 + 0.01 * bh, "直的輸送帶上下接得起來（接縫 %.3f，中間 %.3f）" % [bseam / bh, binner / bh])
-	for tex in [G.ROUTER, G.JUNCTION, G.SMELTER, G.PUMP_BASE, G.PUMP_ROTOR, G.TANK, G.PIPE_ARM, G.PIPE_HUB, G.DRONE]:
+	for tex in [G.ROUTER, G.JUNCTION, G.SMELTER, G.PUMP_BASE, G.PUMP_ROTOR, G.TANK, G.PIPE_ARM, G.PIPE_HUB, G.DRONE, G.GENERATOR, G.POWER_NODE, G.SPARK_TOWER, G.MENDER]:
 		check(tex.get_width() == tex.get_height(), "建築貼圖是正方形 (%s %s)" % [tex.resource_path.get_file(), tex.get_size()])
 	# 遊戲畫上去的東西和貼圖對齊：熔爐爐口、水箱觀察窗、水道中間都是暗色（貼圖照 sprite_layout.gd 畫）
 	for probe in [[G.SMELTER, L.SMELTER_WINDOW.get_center(), "熔爐爐口"], [G.TANK, L.TANK_GLASS.get_center(), "水箱觀察窗"],
@@ -1700,3 +1701,22 @@ func test_power_hover_text() -> void:
 	check(game.hover_text().contains("Power 6.0 / 7.0 (86%)"), "電弧塔：%s" % game.hover_text())
 	game.hover = Vector2i(-1, -1)
 	game.start_level(0)
+
+
+## 特效和電力連線照整個範圍判斷要不要畫：起點在畫面外、但線或圈經過畫面的照樣畫。
+func test_effect_culling() -> void:
+	var px := Rect2(Vector2(0, 0), Vector2(320, 320))   # 畫面（像素）
+	var T: float = game.TS
+	var cases := [
+		[{"type": "arc", "a": Vector2(-3, 5), "points": [Vector2(-3, 5), Vector2(14, 5)]}, true, "電弧：兩端都在畫面外，但穿過畫面"],
+		[{"type": "arc", "a": Vector2(-9, -9), "points": [Vector2(-9, -9), Vector2(-6, -9)]}, false, "電弧：整條在畫面外"],
+		[{"type": "mend", "a": Vector2(-2, 5), "r": 4.0}, true, "修理圈：中心在畫面外，圈伸進畫面"],
+		[{"type": "mend", "a": Vector2(-8, 5), "r": 4.0}, false, "修理圈：整圈在畫面外"],
+		[{"type": "splash", "a": Vector2(11, 5), "r": 1.3}, true, "爆炸：中心在畫面外一點，半徑伸進來"],
+		[{"type": "shot", "a": Vector2(-2, 5), "b": Vector2(12, 5)}, true, "子彈：兩端都在畫面外，但穿過畫面"],
+		[{"type": "boom", "a": Vector2(5, 5)}, true, "爆炸：在畫面裡"],
+		[{"type": "boom", "a": Vector2(30, 30)}, false, "爆炸：在畫面外"],
+	]
+	for cs in cases:
+		check(game._effect_visible(cs[0], px) == cs[1], cs[2])
+	check(T > 0.0, "TS")

@@ -2221,6 +2221,7 @@ func test_power_grids_and_satisfaction() -> void:
 	w3.step()
 	check(site_t.site and site_t.grid == -1, "還是工地的電弧塔不在電網裡")
 	w3.finish_all_sites()
+	check(w3.power_satisfaction(men3) == 1.0 and men3.grid == site_t.grid, "完工後不用等下一步：馬上接上電網、有電")
 	w3.step()
 	check(node3.grid >= 0 and gen3.grid == men3.grid and men3.grid == site_t.grid, "完工後：發電機、節點、信標、電弧塔同一個電網")
 	check(is_equal_approx(w3.grids[men3.grid].use, 4.0) and is_equal_approx(w3.power_satisfaction(men3), 1.0), "完工的電弧塔算進用電（4），發電 6 夠用")
@@ -2412,9 +2413,14 @@ func test_power_level_and_validation() -> void:
 	var gen_cases := [
 		["power_use", 0.0, "buildings.wall.power_use must be greater than 0"],
 		["laser_range", 3.0, "buildings.wall needs both laser_range and max_links (a power node)"],
-		["power", 2.0, "buildings.wall needs time (seconds per coal) to make power"],
+		["power", 2.0, "buildings.wall needs time (seconds per coal, greater than 0) to make power"],
 	]
 	for cs in gen_cases:
 		var bw := defs.duplicate(true)
 		bw.buildings.wall[cs[0]] = cs[1]
 		check(Defs.validate(bw) == cs[2], "wall.%s = %s 被拒絕：%s" % [cs[0], cs[1], Defs.validate(bw)])
+	var bt := defs.duplicate(true)
+	bt.buildings.wall.power = 2.0
+	bt.buildings.wall.time = 0.0
+	check(Defs.validate(bt) == "buildings.wall needs time (seconds per coal, greater than 0) to make power", "time = 0 的發電建築被拒絕：%s" % Defs.validate(bt))
+

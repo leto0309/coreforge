@@ -1422,7 +1422,7 @@ func _draw_flower(p: Vector2, rad: float, heading: float, row: int, frame: int) 
 func _effect_visible(fx: Dictionary, px: Rect2) -> bool:
 	match fx.type:
 		"shot":
-			return px.has_point(fx.a * TS) or px.has_point(fx.b * TS)
+			return px.intersects(Rect2((fx.a * TS).min(fx.b * TS), (fx.a * TS - fx.b * TS).abs()).grow(4.0))
 		"arc":
 			var box := Rect2(fx.points[0] * TS, Vector2.ZERO)
 			for p in fx.points:
