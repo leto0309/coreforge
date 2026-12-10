@@ -33,6 +33,7 @@ const ZOOM_MAX := 3.0
 const SEE_MAX := 0.85                   ## 拉到最遠時最多看到地圖寬、高的這個比例（直立的視窗也一樣）
 const MARKER_INSET := Vector2(30, 30)   ## 邊緣箭頭離畫面邊緣的距離（螢幕像素）
 const MARKER_TOP := 72.0                ## 上方留給資源列
+const MARKER_CLEARANCE := 24.0          ## 箭頭中心離建造選單至少這麼遠（箭頭尖端最長約 21 像素，含描邊）
 const MARKER_BUCKET := 28.0             ## 同一段邊緣上的敵人合成一個箭頭（螢幕像素）
 const DRAG_TYPES := ["conveyor", "pipe", "wall"]   ## 可以按住拖曳連續放置的建築
 const ROTATABLE_TYPES := ["conveyor", "pipe"]       ## 有方向的建築：選擇時滾輪改成旋轉
@@ -169,6 +170,7 @@ func _ready() -> void:
 	cam = Camera2D.new()
 	add_child(cam)
 	cam.make_current()
+	get_viewport().size_changed.connect(_on_viewport_resized)
 	hud = Hud.new()
 	add_child(hud)
 	new_game()
@@ -608,6 +610,22 @@ func zoom_min() -> float:
 	return clampf(maxf(ZOOM_MIN, fit), ZOOM_MIN, ZOOM_MAX)
 
 
+## 視窗改變大小或比例：最遠的縮放可能變近了，鏡頭拉回限制內（跟隨中保留落後量，不跳動）。
+func _on_viewport_resized() -> void:
+	if world == null or cam == null:
+		return
+	var z := zoom_min()
+	if cam.zoom.x >= z:
+		return
+	if world.has_drone and following:
+		var before := _follow_target()
+		cam.zoom = Vector2(z, z)
+		cam.position += _follow_target() - before
+	else:
+		cam.zoom = Vector2(z, z)
+	_clamp_camera()
+
+
 func _zoom_at(factor: float, screen_pos: Vector2) -> void:
 	var half := get_viewport_rect().size * 0.5
 	var off := screen_pos - half
@@ -787,7 +805,7 @@ func offscreen_markers() -> Array:
 	var edge := Rect2(Vector2(MARKER_INSET.x, MARKER_TOP), vp - Vector2(MARKER_INSET.x * 2.0, MARKER_TOP + MARKER_INSET.y))
 	var menu := Rect2()
 	if hud != null and hud.menu_panel != null and hud.menu_panel.is_visible_in_tree():
-		menu = hud.menu_panel.get_global_rect().grow(10)
+		menu = hud.menu_panel.get_global_rect().grow(MARKER_CLEARANCE)
 	var out: Array = []
 	var buckets := {}
 	var points: Array = []
@@ -801,10 +819,10 @@ func offscreen_markers() -> Array:
 			continue
 		var m := _edge_point(edge, vp * 0.5, sp)
 		if menu.has_area() and menu.has_point(m):   # 會被建造選單蓋住：移到選單左邊或上面（比較近的那邊）
-			var left := Vector2(menu.position.x, m.y)
-			var top := Vector2(m.x, menu.position.y)
-			m = left if m.distance_to(left) < m.distance_to(top) else top
-		var dir := (sp - vp * 0.5).normalized()
+			var left := Vector2(menu.position.x - 1.0, m.y)   # 再多 1 像素：落在外面，不是剛好在邊上
+			var top := Vector2(m.x, menu.position.y - 1.0)
+			m = (left if m.distance_to(left) < m.distance_to(top) else top).clamp(edge.position, edge.end)
+		var dir := (sp - m).normalized()   # 從箭頭的位置指過去（被選單推開的箭頭也指得準）
 		if p[0] == "spawn":
 			out.append({"pos": m, "dir": dir, "kind": "spawn", "count": 0})
 			continue
@@ -833,6 +851,8 @@ func _edge_point(rect: Rect2, center: Vector2, target: Vector2) -> Vector2:
 
 
 func _draw_offscreen_markers() -> void:
+	if not started:   # 標題畫面不畫
+		return
 	var vp := get_viewport_rect().size
 	var z := cam.zoom.x
 	var pulse := 0.5 + 0.5 * sin(world.time * 4.0)

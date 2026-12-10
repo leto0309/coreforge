@@ -1369,8 +1369,40 @@ func test_offscreen_markers() -> void:
 	# 右下角外面的敵人：箭頭不會落在建造選單裡
 	var far: Vector2 = game.cam.position / game.TS + vp / (game.TS * z) * 0.5 + Vector2(4, 4)
 	w.spawn_enemy("crawler", far)
+	# 畫面正上方外面的敵人：箭頭在資源列下面、指向上面
+	w.spawn_enemy("crawler", game.cam.position / game.TS - Vector2(0, vp.y / (game.TS * z) * 0.5 + 3.0))
 	var menu: Rect2 = game.hud.menu_panel.get_global_rect()
+	var reach := 22.0   # 箭頭從中心往外最遠畫到這裡（最大的敵人箭頭尖端 + 描邊）
+	var up_ok := false
 	for m in game.offscreen_markers():
-		check(Rect2(Vector2.ZERO, vp).has_point(m.pos) and m.pos.y >= game.MARKER_TOP - 0.5, "箭頭在畫面裡、不在資源列上（%s）" % [m.pos])
-		check(not menu.has_point(m.pos), "箭頭不在建造選單裡（%s）" % [m.pos])
+		for tip in [m.pos, m.pos + m.dir * reach, m.pos - m.dir * reach, m.pos + Vector2(-m.dir.y, m.dir.x) * reach]:
+			check(Rect2(Vector2.ZERO, vp).has_point(tip) and tip.y >= 48.0, "箭頭整個在畫面裡、不碰資源列（%s）" % [tip])
+			check(not menu.has_point(tip), "箭頭整個不碰建造選單（%s 的 %s）" % [m.pos, tip])
+		if m.kind == "enemy" and m.dir.y < -0.9:
+			up_ok = absf(m.pos.y - game.MARKER_TOP) < 0.5
+		# 箭頭指向它代表的東西
+		check(m.dir.is_normalized(), "方向是單位向量")
+	check(up_ok, "上方外面的敵人：箭頭貼著資源列下緣、指向上面")
+	# 被選單推開的箭頭：方向從箭頭位置算（第 2 關右下的出生點）
+	game.start_level(1)
+	var w2 = game.world
+	var vp2: Vector2 = game.get_viewport_rect().size
+	var z2: float = game.cam.zoom.x
+	var menu2: Rect2 = game.hud.menu_panel.get_global_rect().grow(game.MARKER_CLEARANCE)
+	for m in game.offscreen_markers():
+		check(not menu2.has_point(m.pos), "第 2 關：箭頭中心離選單夠遠（%s）" % [m.pos])
+	for s in w2.spawns:
+		var sp: Vector2 = ((Vector2(s) + Vector2(0.5, 0.5)) * game.TS - game.cam.position) * z2 + vp2 * 0.5
+		if Rect2(Vector2.ZERO, vp2).has_point(sp):
+			continue
+		var best: Dictionary = {}
+		for m in game.offscreen_markers():
+			if m.kind == "spawn" and (best.is_empty() or (sp - m.pos).normalized().dot(m.dir) > (sp - best.pos).normalized().dot(best.dir)):
+				best = m
+		check(not best.is_empty() and (sp - best.pos).normalized().dot(best.dir) > 0.999, "第 2 關出生點 %s：箭頭指向它" % [s])
+	# 標題畫面不畫箭頭；視窗變大後鏡頭拉回最遠限制內
+	game.start_level(0)
+	game.cam.zoom = Vector2(0.5, 0.5)
+	game.get_viewport().size_changed.emit()
+	check(is_equal_approx(game.cam.zoom.x, game.zoom_min()), "視窗改變大小：鏡頭拉回 zoom_min（%.2f）" % game.cam.zoom.x)
 	game.start_level(0)
