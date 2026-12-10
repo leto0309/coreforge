@@ -76,6 +76,7 @@ var terrain_layer: Node2D
 var wave_layer: Node2D
 var wave_t := 0.0
 var hud_frame := 0
+var _active_site: World.Building = null   ## 這一幀正在蓋的工地（_draw 開頭算一次，不要每個工地都掃一次佇列）
 
 
 ## 地形不會變，畫一次就留著（Godot 會保留繪圖指令，不用每幀重畫）。
@@ -732,6 +733,7 @@ func hover_text() -> String:
 func _draw() -> void:
 	if world == null:
 		return
+	_active_site = world.building_site
 	var view := _visible_cells()
 	if show_flow:
 		_draw_flow(view)
@@ -1096,7 +1098,7 @@ func _draw_building(b: World.Building) -> void:
 	if b.site:
 		# 施工中：蓋上一層暗色、虛線外框，底下一條施工進度；無人機正在蓋的那個外框比較亮
 		draw_rect(r, Color(0.04, 0.07, 0.11, 0.6))
-		var active := b == world.building_site
+		var active := b == _active_site
 		var edge := Color(0.41, 0.84, 1.0, 0.95 if active else 0.45)
 		_draw_dashed_rect(r.grow(-1.5), edge, 1.5)
 		var done := 1.0 - b.build_left / b.build_total
@@ -1169,8 +1171,8 @@ func _draw_drone() -> void:
 	if not world.has_drone or not started:
 		return
 	var p := world.drone_pos * TS
-	if world.building_site != null:   # 施工光束：無人機 → 正在蓋的工地
-		var target := world.building_site.center() * TS
+	if _active_site != null:   # 施工光束：無人機 → 正在蓋的工地
+		var target := _active_site.center() * TS
 		var flicker := 0.55 + 0.25 * sin(world.time * 20.0)
 		draw_line(p, target, Color(0.41, 0.84, 1.0, flicker), 2.0, true)
 		draw_circle(target, 3.0, Color(0.85, 0.97, 1.0, flicker))
