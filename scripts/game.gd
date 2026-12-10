@@ -822,16 +822,13 @@ func offscreen_markers() -> Array:
 		if screen.has_point(sp):
 			continue
 		var m := _edge_point(edge, center, sp)
-		if menu.has_area() and menu.has_point(m):   # 會被建造選單蓋住：停在同一條射線碰到選單的地方（不同方向的箭頭不會擠在一起）
-			if menu.has_point(center):   # 選單蓋住畫面中央（極小的視窗）：移到選單上面
-				m = Vector2(m.x, menu.position.y - 1.0).clamp(edge.position, edge.end)
-			else:
-				m = _ray_entry(menu, center, m)
+		if menu.has_area() and menu.has_point(m):   # 會被建造選單蓋住：改沿著選單的上緣和左緣排
+			m = menu_detour(edge, menu, m)
 		var dir := (sp - m).normalized()   # 從箭頭的位置指過去（被選單推開的箭頭也指得準）
 		if p[0] == "spawn":
 			out.append({"pos": m, "dir": dir, "kind": "spawn", "count": 0})
 			continue
-		var key := Vector3i(roundi(m.x / MARKER_BUCKET), roundi(m.y / MARKER_BUCKET), roundi(dir.angle() / (PI / 12.0)) % 24)   # 位置和方向都接近才合併
+		var key := Vector3i(roundi(m.x / MARKER_BUCKET), roundi(m.y / MARKER_BUCKET), posmod(roundi(dir.angle() / (PI / 12.0)), 24))   # 位置和方向都接近才合併（±180° 同一格）
 		if buckets.has(key):
 			buckets[key].count += 1
 		else:
@@ -855,15 +852,25 @@ func _edge_point(rect: Rect2, center: Vector2, target: Vector2) -> Vector2:
 	return center + d * t
 
 
-## 從 from（在 rect 外）往 to（在 rect 內）的線段第一次碰到 rect 的點，再往回退 1 像素（落在 rect 外）。
-func _ray_entry(rect: Rect2, from: Vector2, to: Vector2) -> Vector2:
-	var d := to - from
-	var t := 0.0
-	if d.x != 0.0:
-		t = maxf(t, ((rect.position.x if d.x > 0.0 else rect.end.x) - from.x) / d.x)
-	if d.y != 0.0:
-		t = maxf(t, ((rect.position.y if d.y > 0.0 else rect.end.y) - from.y) / d.y)
-	return from + d * t - d.normalized() * 1.0
+## 箭頭邊框 edge 上被右下角選單 menu 蓋住的那一段（右邊緣下段 + 下邊緣右段），照同樣的長度
+## 搬到選單的上緣（右 → 左）和左緣（上 → 下）外面 1 像素：兩段一樣長，所以箭頭連續移動、不擠在一起、不跳。
+## 選單不在右下角（不會發生的版面）時退回：放在選單上面。
+func menu_detour(edge: Rect2, menu: Rect2, m: Vector2) -> Vector2:
+	var corner_ok := menu.has_point(edge.end) and menu.position.x > edge.position.x and menu.position.y > edge.position.y
+	if not corner_ok:
+		return Vector2(m.x, menu.position.y - 1.0).clamp(edge.position, edge.end)
+	var top := menu.position.y - 1.0
+	var left := menu.position.x - 1.0
+	# m 在 edge 上、選單裡：從右邊緣碰到選單的地方開始量
+	var s := 0.0
+	if absf(m.x - edge.end.x) <= absf(m.y - edge.end.y):   # 在右邊緣上
+		s = m.y - top
+	else:
+		s = (edge.end.y - top) + (edge.end.x - m.x)
+	var along_top := edge.end.x - left
+	if s <= along_top:
+		return Vector2(edge.end.x - s, top)
+	return Vector2(left, minf(top + (s - along_top), edge.end.y))
 
 
 func _draw_offscreen_markers() -> void:
@@ -882,9 +889,10 @@ func _draw_offscreen_markers() -> void:
 			draw_colored_polygon(PackedVector2Array([c + d * r * 1.9, c + d * r * 1.15 + n * r * 0.5, c + d * r * 1.15 - n * r * 0.5]), Color(1, 0.3, 0.3, 0.8))
 		else:   # 敵人：實心箭頭，越多越大
 			var s := r * (1.0 + 0.12 * minf(float(mk.count) - 1.0, 5.0))
-			var tri := PackedVector2Array([c + d * s * 1.2, c - d * s * 0.7 + n * s * 0.8, c - d * s * 0.7 - n * s * 0.8])
-			draw_colored_polygon(tri, Color(1, 0.32, 0.25, 0.92))
-			draw_polyline(PackedVector2Array([tri[0], tri[1], tri[2], tri[0]]), Color(0.15, 0.02, 0.02, 0.9), 1.5 / z)
+			# 有凹口的箭頭（一眼看得出方向；正三角形看起來像指向別的方向）
+			var arrow := PackedVector2Array([c + d * s * 1.3, c - d * s * 0.8 + n * s * 0.75, c - d * s * 0.25, c - d * s * 0.8 - n * s * 0.75])
+			draw_colored_polygon(arrow, Color(1, 0.32, 0.25, 0.95))
+			draw_polyline(PackedVector2Array([arrow[0], arrow[1], arrow[2], arrow[3], arrow[0]]), Color(0.15, 0.02, 0.02, 0.9), 1.5 / z)
 
 
 func _visible_cells() -> Rect2i:

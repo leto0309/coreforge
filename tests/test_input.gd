@@ -1360,7 +1360,7 @@ func test_offscreen_markers() -> void:
 	check(game.offscreen_markers().size() == off_spawns, "畫面內的敵人不畫箭頭")
 	# 畫面左邊外面的一群敵人：合成一個箭頭，貼在左邊緣、指向左邊
 	var left_cell := Vector2(center_cell.x - vp.x / (game.TS * z) * 0.5 - 3.0, center_cell.y)
-	for i in 5:
+	for i in range(-2, 3):   # 跨在正左方上下兩側（角度 ±180° 的接縫）
 		w.spawn_enemy("crawler", left_cell + Vector2(0, i * 0.05))
 	var enemy_ms: Array = game.offscreen_markers().filter(func(m): return m.kind == "enemy")
 	check(enemy_ms.size() == 1 and enemy_ms[0].count == 5, "同一個方向的 5 個敵人合成一個箭頭（%s）" % [enemy_ms])
@@ -1425,6 +1425,29 @@ func test_offscreen_markers() -> void:
 			print("    跳：%d° %s → %s" % [deg, prev, m.pos])
 		prev = m.pos
 	check(jumps == 0, "角度每次轉 2°，箭頭位置不會突然跳很遠（跳了 %d 次）" % jumps)
+	# 1280×720 的版面（選單上緣比畫面中線還高）：沿著邊框一格一格走，被選單蓋住的那段搬到選單外面，連續、不跳
+	for menu_top in [354.0, 398.0, 500.0]:
+		var e16 := Rect2(Vector2(30, 72), Vector2(1220, 618))
+		var mn := Rect2(Vector2(832, menu_top), Vector2(472, 760 - menu_top))
+		var path: Array = []
+		for y in range(72, 691):
+			path.append(Vector2(1250, y))
+		for x in range(1249, 29, -1):
+			path.append(Vector2(x, 690))
+		var last := Vector2(-1, -1)
+		var bad := 0
+		var used_top := false
+		var used_left := false
+		for p in path:
+			var q: Vector2 = game.menu_detour(e16, mn, p) if mn.has_point(p) else p
+			if mn.has_point(q) or not Rect2(e16.position - Vector2.ONE, e16.size + Vector2(2, 2)).has_point(q):
+				bad += 1
+			if last.x >= 0.0 and last.distance_to(q) > 1.5:
+				bad += 1
+			used_top = used_top or (mn.has_point(p) and q.y < mn.position.y and q.x > mn.position.x)
+			used_left = used_left or (mn.has_point(p) and q.x < mn.position.x and q.y > mn.position.y)
+			last = q
+		check(bad == 0 and used_top and used_left, "選單上緣在 y = %d：繞過選單的箭頭連續、用到上緣和左緣（問題 %d 個）" % [int(menu_top), bad])
 	# 兩個方向差很多、但都被推到選單旁邊的敵人：不合併
 	w2.enemies.clear()
 	var c0: Vector2 = game.cam.position / game.TS
@@ -1434,13 +1457,14 @@ func test_offscreen_markers() -> void:
 	# 視窗改變大小：太遠就拉回 zoom_min（跟隨中保留落後量、不跳動），沒超過就不動
 	game.start_level(0)
 	var zw = game.world
-	game.cam.position += Vector2(37, -21)   # 一點落後量
-	var lag: Vector2 = game.cam.position - game._follow_target()
+	var lag := Vector2(37, -21)   # 一點落後量
 	game.cam.zoom = Vector2(0.5, 0.5)
-	lag = game.cam.position - game._follow_target()
+	game.cam.position = game._follow_target() + lag
 	game.get_viewport().size_changed.emit()
 	check(is_equal_approx(game.cam.zoom.x, game.zoom_min()), "視窗改變大小：鏡頭拉回 zoom_min（%.2f）" % game.cam.zoom.x)
-	check((game.cam.position - game._follow_target()).is_equal_approx(lag) or game.cam.position == game.cam.position.clamp(Vector2.ZERO, Vector2(zw.w, zw.h) * game.TS), "拉回時保留跟隨落後量")
+	var want: Vector2 = game._follow_target() + lag
+	check(want == want.clamp(Vector2.ZERO, Vector2(zw.w, zw.h) * game.TS), "前提：這個位置沒碰到地圖邊界")
+	check((game.cam.position - game._follow_target()).is_equal_approx(lag), "拉回時保留跟隨落後量（%s）" % [game.cam.position - game._follow_target()])
 	var keep := Vector2(game.ZOOM_MAX, game.ZOOM_MAX)
 	game.cam.zoom = keep
 	game.get_viewport().size_changed.emit()
