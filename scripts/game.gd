@@ -781,17 +781,17 @@ func hover_text() -> String:
 				s += "  Boosted (water)"
 		return s + "  — " + d.desc
 	var t := world.get_terrain(hover)
+	if world.in_spawn_zone(Vector2(hover) + Vector2(0.5, 0.5)):   # 出生區優先說明（礦脈、水在這裡也不能蓋）
+		var what: String = {World.T_ROCK: "Rock", World.T_COPPER: "Copper ore", World.T_COAL: "Coal ore", World.T_WATER: "Water"}.get(t, "")
+		return ("%s in an enemy spawn zone" % what if what != "" else "Enemy spawn zone") + ": nothing can be built here, and the drone cannot enter"
 	if t == World.T_ROCK:
 		return "Rock: you cannot build here, and enemies cannot pass"
 	if t == World.T_COPPER:
 		return "Copper ore: place a drill to mine it"
 	if t == World.T_COAL:
 		return "Coal ore: place a drill to mine it"
-	var zone := "  — Enemy spawn zone: no building, and the drone cannot enter" if world.in_spawn_zone(Vector2(hover) + Vector2(0.5, 0.5)) else ""
 	if t == World.T_WATER:
-		return "Water: only a pump can be built here, and enemies cannot cross" + zone
-	if zone != "":
-		return "Enemy spawn zone: no building, and the drone cannot enter"
+		return "Water: only a pump can be built here, and enemies cannot cross"
 	return ""
 
 

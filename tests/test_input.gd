@@ -1608,6 +1608,15 @@ func test_spawn_zone_hover_and_drag() -> void:
 	var s: Vector2i = w.spawns[0]
 	game.hover = s
 	check(game.hover_text().contains("Enemy spawn zone"), "出生點上的提示：%s" % game.hover_text())
+	# 出生區裡的岩石、礦脈、水：都說是出生區、不能蓋（不會說「放鑽頭」）
+	var probe: Vector2i = s + Vector2i(2, 0)
+	var keep: int = w.get_terrain(probe)
+	for t in [World.T_ROCK, World.T_COPPER, World.T_COAL, World.T_WATER]:
+		w.set_terrain(probe, t)
+		game.hover = probe
+		var txt: String = game.hover_text()
+		check(txt.contains("enemy spawn zone") and txt.contains("nothing can be built") and not txt.contains("place a drill") and not txt.contains("only a pump"), "出生區裡的地形 %d：%s" % [t, txt])
+	w.set_terrain(probe, keep)
 	game.hover = Vector2i(-1, -1)
 	# 從出生區外面往出生點拖一排牆：外面的蓋了，碰到出生區就停。找一列：出生區邊上裡外各幾格都是空地
 	var row := -1
@@ -1632,6 +1641,7 @@ func test_spawn_zone_hover_and_drag() -> void:
 	game.select("wall")
 	game.press_left(start)
 	game.pointer_moved(Vector2i(edge - 2, row), L)
+	check(not game.placing, "拖曳碰到出生區：拖曳結束（像碰到岩石）")
 	game.end_gesture()
 	for x in range(edge - 2, start.x + 1):
 		var c := Vector2i(x, row)

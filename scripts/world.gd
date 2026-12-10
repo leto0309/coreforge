@@ -603,35 +603,60 @@ func in_spawn_zone(p: Vector2) -> bool:
 
 
 ## 依方向 dir 移動無人機 dt 秒（玩家操作，不屬於模擬步，所以暫停時也能飛）；不會飛出地圖，也飛不進敵人出生區：
-## 整段走不了就沿著 x 或 y 滑過去，都不行就往前走到出生區邊上為止。已經在出生區裡（例如規則改了）可以自由飛出來。
+## 用線段和每個出生區圓精確求交（多大的 dt 都不會穿過去），撞到圓邊就停在邊上，剩下的位移順著圓的切線滑
+## （連在一起的出生區最多再撞兩次）。已經在出生區裡（例如規則改了）可以自由飛出來。
 func move_drone(dir: Vector2, dt: float) -> void:
 	if not has_drone or state != "playing" or dir == Vector2.ZERO:   # 遊戲結束後不再飛
 		return
-	var step := dir.normalized() * drone_speed * dt
 	var bounds := Vector2(w, h)
-	var full := (drone_pos + step).clamp(Vector2.ZERO, bounds)
-	if in_spawn_zone(drone_pos) or not in_spawn_zone(full):
-		drone_pos = full
+	var step := dir.normalized() * drone_speed * dt
+	if in_spawn_zone(drone_pos):
+		drone_pos = (drone_pos + step).clamp(Vector2.ZERO, bounds)
 		return
-	var best := drone_pos
-	var lo := 0.0   # 沿原方向最多能走多遠（二分到出生區邊上）
-	var hi := 1.0
-	for i in 12:
-		var mid := (lo + hi) * 0.5
-		if in_spawn_zone((drone_pos + step * mid).clamp(Vector2.ZERO, bounds)):
-			hi = mid
-		else:
-			lo = mid
-	best = (drone_pos + step * lo).clamp(Vector2.ZERO, bounds)
-	var rest := step * (1.0 - lo)   # 剩下的沿 x 或 y 滑（碰到圓邊時順著邊走）
-	for slide: Vector2 in [Vector2(rest.x, 0.0), Vector2(0.0, rest.y)]:
-		if slide == Vector2.ZERO:
-			continue
-		var p := (best + slide).clamp(Vector2.ZERO, bounds)
-		if not in_spawn_zone(p):
-			best = p
+	var p := drone_pos
+	var rest := step
+	for bounce in 3:
+		if rest.length_squared() < 1.0e-12:
 			break
-	drone_pos = best
+		var hit_t := INF
+		var hit_c := Vector2.ZERO
+		for s in spawns:
+			var c := Vector2(s) + Vector2(0.5, 0.5)
+			var t := _segment_enters_circle(p, rest, c, spawn_radius)
+			if t < hit_t:
+				hit_t = t
+				hit_c = c
+		if hit_t > 1.0:   # 這段沒撞到
+			p += rest
+			break
+		var q := p + rest * hit_t
+		var n := (q - hit_c).normalized()
+		p = hit_c + n * (spawn_radius + SPAWN_EDGE)   # 停在圓邊外一點點
+		var left := rest * (1.0 - hit_t)
+		rest = left - n * left.dot(n)   # 剩下的順著切線滑
+	var end := p.clamp(Vector2.ZERO, bounds)
+	if not in_spawn_zone(end):   # 地圖邊上夾回來的點剛好落在出生區裡：這一步不動
+		drone_pos = end
+
+
+const SPAWN_EDGE := 1.0e-4   ## 無人機停在出生區邊外這麼遠（格），浮點誤差不會讓它算成在裡面
+
+
+## 從 p 沿 d 走（t = 0..1）第一次進入圓（圓心 c、半徑 r）的 t；不會進入（含已經在圓上往外走、只擦過）就回傳 INF。
+static func _segment_enters_circle(p: Vector2, d: Vector2, c: Vector2, r: float) -> float:
+	if r <= 0.0:
+		return INF
+	var f := p - c
+	var a := d.dot(d)
+	var b := 2.0 * f.dot(d)
+	var k := f.dot(f) - r * r
+	if a <= 0.0 or b >= 0.0:   # 沒動，或往外／沿切線走
+		return INF
+	var disc := b * b - 4.0 * a * k
+	if disc <= 0.0:
+		return INF
+	var t := (-b - sqrt(disc)) / (2.0 * a)
+	return maxf(t, 0.0) if t <= 1.0 else INF
 
 
 ## existing 是否可以被新建築 type 直接取代（輸送帶 <-> 分流器）。

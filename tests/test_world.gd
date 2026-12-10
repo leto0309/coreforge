@@ -1957,6 +1957,41 @@ func test_spawn_zone_drone() -> void:
 			check(false, "滑的時候跑進出生區了 %s" % wd.drone_pos)
 			break
 	check(moved > 1.0, "斜著碰到出生區：沿著邊滑（移動了 %.2f 格，從 %s 到 %s）" % [moved, before, wd.drone_pos])
+	# 用鍵盤（四個方向、四個斜向）從出生區四周撞上去：一直在外面；不是正對圓心的會沿著邊滑
+	var keys: Array[Vector2] = [Vector2.LEFT, Vector2.RIGHT, Vector2.UP, Vector2.DOWN, Vector2(-1, -1), Vector2(1, -1), Vector2(-1, 1), Vector2(1, 1)]
+	var lone := World.new(defs.duplicate(true), 48, 32, World.DEFAULT_SEED, false)   # 空地圖、一個出生點在正中間：四周都能測
+	lone.spawns = [Vector2i(24, 16)] as Array[Vector2i]
+	lone.spawn_radius = R
+	lone.has_drone = true
+	lone.drone_speed = 8.0
+	var cz := Vector2(24.5, 16.5)
+	var stuck := 0
+	var tries := 0
+	for key in keys:
+		for k in 16:
+			var ang := TAU * k / 16.0
+			var start := cz + Vector2.from_angle(ang) * (R + 0.5)
+			if key.normalized().dot(cz - start) <= 0.0:   # 往外飛的不算撞
+				continue
+			lone.drone_pos = start
+			var slid := 0.0
+			var stayed := true
+			for f in 30:
+				var before_p := lone.drone_pos
+				lone.move_drone(key, 1.0 / 60.0)
+				slid += before_p.distance_to(lone.drone_pos)
+				stayed = stayed and not lone.in_spawn_zone(lone.drone_pos)
+			check(stayed, "按 %s 從 %d° 撞上去：一直在出生區外" % [key, roundi(rad_to_deg(ang))])
+			var head_on := absf(key.normalized().dot((cz - start).normalized())) > 0.999
+			tries += 1
+			if not head_on and slid < 1.5:
+				stuck += 1
+				check(false, "按 %s 從 %d° 撞上去：沿著邊滑（只移動了 %.2f 格）" % [key, roundi(rad_to_deg(ang)), slid])
+	check(tries > 40 and stuck == 0, "鍵盤撞出生區：%d 種撞法都沒卡住" % tries)
+	# 一大步（dt 很大）也穿不過去：停在靠近的那一邊
+	lone.drone_pos = cz + Vector2(R + 3.0, 0.0)
+	lone.move_drone(Vector2.LEFT, 10.0)
+	check(not lone.in_spawn_zone(lone.drone_pos) and lone.drone_pos.x > cz.x, "一步飛 80 格也穿不過出生區（停在 %s）" % lone.drone_pos)
 	# 亂飛很久也不會進去（含暫停時：move_drone 不看暫停）
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 7
