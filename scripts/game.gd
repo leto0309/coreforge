@@ -83,7 +83,6 @@ var last_wheel_ms := -100000          ## 上一個滾輪事件的時間（毫秒
 var wheel_accum := 0.0                ## 累計的捲動量：正 = 往下（順時針），每滿 1 格旋轉 90°
 var panning := false
 var following := true   ## 鏡頭跟著無人機；中鍵拖曳平移時暫停跟隨，再移動無人機就恢復
-const FOLLOW_OFFSET := Vector2(260, 0)   ## 鏡頭停在無人機左邊一點（螢幕像素）：無人機在畫面偏右，左邊（敵人來的方向）看得比較多
 const FOLLOW_RATE := 10.0                ## 鏡頭追上無人機的速度（越大越快）
 var last_cell := Vector2i.ZERO
 var last_pos := Vector2.ZERO   ## 拖曳手勢上一個滑鼠位置（單位是格，帶小數）
@@ -290,7 +289,7 @@ func new_game() -> void:
 		wave_layer.queue_redraw()
 	following = true
 	if world.core != null:
-		cam.position = world.core.center() * TS - FOLLOW_OFFSET / cam.zoom.x
+		cam.position = world.core.center() * TS   # 無人機從核心出發，就在畫面正中央
 		_clamp_camera()
 
 
@@ -372,9 +371,9 @@ func move_view(delta: float, dir: Vector2) -> void:
 	_clamp_camera()
 
 
-## 跟隨無人機時鏡頭要去的位置（和 _clamp_camera() 一樣限制在地圖內，地圖邊上縮放才不會抖）。
+## 跟隨無人機時鏡頭要去的位置：無人機在畫面正中央（像 Mindustry）；和 _clamp_camera() 一樣限制在地圖內。
 func _follow_target() -> Vector2:
-	return (world.drone_pos * TS - FOLLOW_OFFSET / cam.zoom.x).clamp(Vector2.ZERO, Vector2(world.w, world.h) * TS)
+	return (world.drone_pos * TS).clamp(Vector2.ZERO, Vector2(world.w, world.h) * TS)
 
 
 ## 目前按住的方向鍵（WASD 或方向鍵），沒按是零向量。

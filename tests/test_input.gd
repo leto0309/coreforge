@@ -1185,7 +1185,7 @@ func test_drone_keys_and_camera() -> void:
 	check(w.drone_pos.is_equal_approx(start + Vector2.LEFT * w.drone_speed * 0.5), "方向鍵移動無人機 %s" % w.drone_pos)
 	for i in 120:
 		game.move_view(1.0 / 60.0, Vector2.ZERO)
-	var target: Vector2 = w.drone_pos * game.TS - game.FOLLOW_OFFSET / game.cam.zoom.x
+	var target: Vector2 = w.drone_pos * game.TS
 	check(game.cam.position.distance_to(target) < 2.0, "鏡頭跟到無人機 (差 %.1f)" % game.cam.position.distance_to(target))
 	game.panning = true
 	game.pan_moved(Vector2(-200, 0), MOUSE_BUTTON_MASK_MIDDLE)
@@ -1281,9 +1281,9 @@ func test_drone_more_cases() -> void:
 	for i in 120:
 		game.move_view(1.0 / 60.0, Vector2.ZERO)
 	game.move_view(1.0 / 60.0, Vector2.LEFT)   # 製造一點落後量
-	var lag: Vector2 = game.cam.position - (w.drone_pos * game.TS - game.FOLLOW_OFFSET / game.cam.zoom.x)
+	var lag: Vector2 = game.cam.position - w.drone_pos * game.TS
 	game.handle_wheel(true, true, Vector2(100, 100), 9000)   # Ctrl + 滾輪，在畫面角落縮放
-	var lag2: Vector2 = game.cam.position - (w.drone_pos * game.TS - game.FOLLOW_OFFSET / game.cam.zoom.x)
+	var lag2: Vector2 = game.cam.position - w.drone_pos * game.TS
 	check(game.cam.zoom.x > 1.0 and lag2.is_equal_approx(lag), "跟隨時縮放：落後量不變、不往游標跳 (%s → %s)" % [lag, lag2])
 	# 中鍵平移後縮放：照舊以游標為中心
 	game.panning = true
@@ -1363,15 +1363,18 @@ func test_drone_more_cases() -> void:
 	check(wd.drone_pos == pz, "結束後無人機不再飛")
 	game.world = fw
 	game.start_level(0)
-	# 地圖左邊：鏡頭被限制在 x = 0；跟隨中縮放不會往右跳
+	# 無人機在畫面正中央（一開始、飛到地圖左邊、縮放之後都是）
 	var lw = game.world
+	var vpc: Vector2 = game.get_viewport_rect().size * 0.5
+	var on_screen := func() -> Vector2: return (lw.drone_pos * game.TS - game.cam.position) * game.cam.zoom.x + vpc
+	check((on_screen.call() as Vector2).distance_to(vpc) < 0.5, "一開始無人機在畫面正中央（%s / %s）" % [on_screen.call(), vpc])
 	lw.drone_pos = Vector2(1.0, lw.drone_pos.y)
 	game.cam.zoom = Vector2(game.zoom_min(), game.zoom_min())
 	for i in 200:
 		game.move_view(1.0 / 60.0, Vector2.ZERO)
-	check(absf(game.cam.position.x) < 0.01, "地圖左邊：鏡頭停在 x = 0 (%.4f)" % game.cam.position.x)
+	check((on_screen.call() as Vector2).distance_to(vpc) < 0.5, "地圖左邊：無人機還是在正中央（%s）" % [on_screen.call()])
 	game.handle_wheel(true, true, Vector2(640, 360), 12000)
-	check(absf(game.cam.position.x) < 0.01, "地圖左邊放大：不往右跳 (%.4f)" % game.cam.position.x)   # 修正前會跳 60 多像素
+	check((on_screen.call() as Vector2).distance_to(vpc) < 0.5, "跟隨中縮放：無人機不離開正中央（%s）" % [on_screen.call()])
 	game.start_level(0)
 
 
