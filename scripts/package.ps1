@@ -121,8 +121,11 @@ click a category, then a building; or Tab / Shift+Tab switch category and
 right click cancel or demolish, X demolish tool, Space pause, F 2x speed,
 N start the next wave early, H show help.
 Goal: drills mine ore, conveyors carry it to the core, and turrets protect the core.
+Cannons need alloy from a smelter (copper + coal) and hit groups of enemies.
+A junction lets two conveyor lines cross. You can't build on a tile an enemy
+stands on, and demolishing refunds half the cost.
 On Level 2, pumps and pipes bring water that speeds up drills and turrets.
-Survive the last wave to win.
+Survive the last wave to win. Level 3 (assault) is not finished yet.
 
 $creditsBlock
 "@
