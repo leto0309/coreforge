@@ -983,9 +983,15 @@ func _draw_conveyor(b: World.Building, _r: Rect2, c: Vector2) -> void:
 	var frame := int(world.time * Layout.BELT_FPS) % Layout.BELT_FRAMES
 	var tex: Texture2D = CONVEYOR if shape == "straight" else CONVEYOR_CORNER
 	var cell := tex.get_height()
-	draw_set_transform(c, Vector2.UP.angle_to(dir), Vector2(-1.0 if shape == "right" else 1.0, 1.0))
+	draw_set_transform_matrix(belt_transform(shape, dir, c))
 	draw_texture_rect_region(tex, Rect2(-TS * 0.5, -TS * 0.5, TS, TS), Rect2(frame * cell, 0, cell, cell).grow(-0.5))
-	draw_set_transform(Vector2.ZERO)
+	draw_set_transform_matrix(Transform2D.IDENTITY)
+
+
+## 輸送帶貼圖（朝上；轉角是「從左邊進、往上出」）畫到格子上的轉換：先在貼圖裡左右翻（右轉），再轉向 dir，再移到 c。
+## （draw_set_transform 的縮放是在旋轉之後套用，朝東、朝西的右轉會翻錯邊，所以自己組矩陣。）
+static func belt_transform(shape: String, dir: Vector2, c: Vector2) -> Transform2D:
+	return Transform2D(Vector2.UP.angle_to(dir), Vector2(-1.0 if shape == "right" else 1.0, 1.0), 0.0, c)
 
 
 ## 輸送帶和交叉器上的貨物（在所有建築之後畫）。

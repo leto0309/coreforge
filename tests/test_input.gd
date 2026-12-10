@@ -997,6 +997,31 @@ func test_art_layouts() -> void:
 		for f in L.BELT_FRAMES:
 			distinct = distinct and frames[f] != frames[(f + 1) % L.BELT_FRAMES]
 		check(distinct, "輸送帶動畫：相鄰兩格不一樣")
+	# 轉角貼圖的入口（左邊中點）和出口（上邊中點）轉到格子上，剛好是輸入邊和輸出邊（4 個方向 × 左轉右轉）
+	var c0 := Vector2(100, 100)
+	for rot in 4:
+		var dir := Vector2(World.DIRS[rot])
+		for shape in ["left", "right"]:
+			var xf: Transform2D = G.belt_transform(shape, dir, c0)
+			var side := Vector2(dir.y, -dir.x) if shape == "left" else Vector2(-dir.y, dir.x)   # 輸入那一側（同 World.conveyor_shape）
+			var entry: Vector2 = xf * Vector2(-0.5 * G.TS, 0)
+			var exit: Vector2 = xf * Vector2(0, -0.5 * G.TS)
+			check(entry.is_equal_approx(c0 + side * G.TS * 0.5) and exit.is_equal_approx(c0 + dir * G.TS * 0.5),
+				"轉角 rot %d %s：從 %s 進、往 %s 出（畫成 %s → %s）" % [rot, shape, side, dir, entry - c0, exit - c0])
+		var straight: Transform2D = G.belt_transform("straight", dir, c0)
+		check((straight * Vector2(0, -0.5 * G.TS)).is_equal_approx(c0 + dir * G.TS * 0.5), "直的 rot %d：貼圖上方朝出口" % rot)
+	# 轉角貼圖本身：左邊中點、上邊中點是帶面（暗），右下角是底板（亮）
+	var corner: Image = G.CONVEYOR_CORNER.get_image()
+	corner.decompress()
+	var cc := corner.get_height()
+	var belt_l := 0.0
+	var belt_t := 0.0
+	var plate := 0.0
+	for k in range(2, 14):   # 邊緣附近一小段取平均（避開單一條紋）
+		belt_l += corner.get_pixel(k, cc / 2 + k - 8).get_luminance() / 12.0
+		belt_t += corner.get_pixel(cc / 2 + k - 8, k).get_luminance() / 12.0
+		plate += corner.get_pixel(int(cc * 0.78) + k, int(cc * 0.9)).get_luminance() / 12.0
+	check(belt_l < plate and belt_t < plate, "轉角貼圖：左、上是帶子，右下是底板（%.2f %.2f / %.2f）" % [belt_l, belt_t, plate])
 	var belt: Image = G.CONVEYOR.get_image()
 	belt.decompress()
 	var bh := belt.get_height()
