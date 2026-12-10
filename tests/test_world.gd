@@ -1408,10 +1408,10 @@ func test_junction_build_order() -> void:
 		for x in 20:
 			var ba := a.building_at(Vector2i(x, y))
 			var bb := b.building_at(Vector2i(x, y))
-			if ba == null or bb == null or ba.type != bb.type:
-				same = same and (ba == null) == (bb == null)
+			if ba == null or bb == null:
+				same = same and ba == null and bb == null   # 兩邊都空才算相同
 				continue
-			same = same and str(ba.items) == str(bb.items) and str(ba.lanes) == str(bb.lanes) and str(ba.out) == str(bb.out)
+			same = same and ba.type == bb.type and str(ba.items) == str(bb.items) and str(ba.lanes) == str(bb.lanes) and str(ba.out) == str(bb.out)
 	check(same, "反向建造的物品位置完全相同")
 
 
@@ -1514,13 +1514,16 @@ func _junction_router(east: bool) -> World:
 func test_junction_to_router_mirror() -> void:
 	var e := _junction_router(true)
 	var w := _junction_router(false)
+	var e0: int = e.resources.copper   # 蓋完之後的銅，之後只比核心收到的增量
+	var w0: int = w.resources.copper
 	var same := true
 	var log: Array = []
-	for i in 10:
+	for i in 20:
 		e.step()
 		w.step()
-		if e.resources.copper != w.resources.copper and same:
+		if e.resources.copper - e0 != w.resources.copper - w0 and same:
 			same = false
-			log = [i + 1, e.resources.copper, w.resources.copper]
+			log = [i + 1, e.resources.copper - e0, w.resources.copper - w0]
 	check(same, "交叉器 → 分流器 → 核心：往東和往西每一步收到一樣多 %s" % [log])
-	check(e.resources.copper > 0, "核心有收到銅 (%d)" % e.resources.copper)
+	var cap := int(defs.buildings.junction.capacity)
+	check(e.resources.copper - e0 == cap and w.resources.copper - w0 == cap, "核心收到全部 %d 個銅 (%d, %d)" % [cap, e.resources.copper - e0, w.resources.copper - w0])

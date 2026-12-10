@@ -687,9 +687,14 @@ func _draw() -> void:
 			continue
 		draw_circle(sc, TS * (0.9 + pulse * 0.15), Color(1, 0.25, 0.25, 0.12))
 		draw_arc(sc, TS * 0.9, 0, TAU, 32, Color(1, 0.3, 0.3, 0.7), 2.0)
+	var visible: Array = []
 	for b in world.buildings.values():
 		if px.intersects(Rect2(Vector2(b.pos) * TS, Vector2(b.size, b.size) * TS)):
 			_draw_building(b)
+			visible.append(b)
+	# 貨物最後畫：停在格線上的物品不會被後蓋的鄰格建築蓋住（和建造順序無關）
+	for b in visible:
+		_draw_cargo(b)
 	for e in world.enemies:
 		if px.has_point(e.pos * TS):
 			_draw_enemy(e)
@@ -755,8 +760,6 @@ func _draw_conveyor(b: World.Building, r: Rect2, c: Vector2) -> void:
 		for k in 2:
 			var t := fmod(phase + k * 0.5, 1.0) - 0.5
 			_draw_arrow(c + dir * t * TS * 0.7, dir, 8.0, C_BELT_ARROW)
-		for it in b.items:
-			_draw_belt_item(item_point(b.rot, it, c), it.item)
 		return
 	var arc := _corner_arc(shape, c, dir)
 	var corner: Vector2 = arc[0]
@@ -768,8 +771,25 @@ func _draw_conveyor(b: World.Building, r: Rect2, c: Vector2) -> void:
 		var u := 0.15 + 0.7 * fmod(phase + k * 0.5, 1.0)
 		var ang := a0 + sweep * u
 		_draw_arrow(corner + Vector2.from_angle(ang) * TS * 0.5, Vector2.from_angle(ang + signf(sweep) * PI * 0.5), 8.0, C_BELT_ARROW)
-	for it in b.items:
-		_draw_belt_item(item_point(b.rot, it, c), it.item)
+
+
+## 輸送帶和交叉器上的貨物（在所有建築之後畫）。
+func _draw_cargo(b: World.Building) -> void:
+	var c := (Vector2(b.pos) + Vector2(0.5, 0.5)) * TS
+	if b.type == "conveyor":
+		for it in b.items:
+			_draw_belt_item(item_point(b.rot, it, c), it.item)
+	elif b.type == "junction":
+		var wait := float(world.junction_ticks())
+		var spacing := 1.0 / maxf(float(defs.buildings.junction.capacity), 1.0)
+		for lane in 4:
+			var d := Vector2(World.DIRS[lane])
+			var queue: Array = b.lanes[lane]
+			# 從隊尾畫到隊首（隊首蓋在最上面）；排隊的物品依容量平均往後錯開，都畫在入口到出口之間
+			for i in range(queue.size() - 1, -1, -1):
+				var it: Dictionary = queue[i]
+				var p := minf(clampf((world.tick_no - int(it.tick)) / wait, 0.0, 1.0), 1.0 - spacing * i)
+				_draw_item(c + d * TS * (p - 0.5), it.item, 12.0)
 
 
 ## 物品的位置（像素）：依物品自己的入口走直線或弧線；輸送帶轉向過的物品從轉向時的位置平滑接到新出口。
@@ -1024,7 +1044,7 @@ func _draw_building(b: World.Building) -> void:
 		draw_rect(Rect2(r.position + Vector2(2, -5), Vector2(w * b.hp / b.max_hp, 3)), Color("6bff8a"))
 
 
-## 交叉器：一橫一豎兩條通道，箭頭指向兩個軸向；通道裡的物品從入口邊走到出口邊。
+## 交叉器：一橫一豎兩條通道，箭頭指向兩個軸向；通道裡的物品在 _draw_cargo() 畫。
 func _draw_junction(b: World.Building, r: Rect2, c: Vector2) -> void:
 	draw_rect(r.grow(-1), Color("3b4250"))
 	draw_rect(Rect2(r.position + Vector2(0, TS * 0.3), Vector2(TS, TS * 0.4)), C_BELT)
@@ -1032,16 +1052,6 @@ func _draw_junction(b: World.Building, r: Rect2, c: Vector2) -> void:
 	draw_rect(r.grow(-1), Color("8a93a3"), false, 1.5)
 	for dir in World.DIRS:
 		_draw_arrow(c + Vector2(dir) * 10.0, Vector2(dir), 5.0, Color("c9d1dc"), 2.0)
-	var wait := float(world.junction_ticks())
-	var spacing := 1.0 / maxf(float(defs.buildings.junction.capacity), 1.0)
-	for lane in 4:
-		var d := Vector2(World.DIRS[lane])
-		var queue: Array = b.lanes[lane]
-		# 從隊尾畫到隊首（隊首蓋在最上面）；排隊的物品依容量平均往後錯開，都畫在入口到出口之間
-		for i in range(queue.size() - 1, -1, -1):
-			var it: Dictionary = queue[i]
-			var p := minf(clampf((world.tick_no - int(it.tick)) / wait, 0.0, 1.0), 1.0 - spacing * i)
-			_draw_item(c + d * TS * (p - 0.5), it.item, 12.0)
 
 
 func _draw_enemy(e: World.Enemy) -> void:
