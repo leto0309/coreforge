@@ -258,14 +258,13 @@ func _help_text() -> String:
 	var lines: Array = [
 		"Controls    G: enemy paths    H / F1: hide this help",
 		("Drone: WASD / arrows; build only inside its circle    Pan: middle drag" if game.world.has_drone else "Move: WASD / arrows / middle drag"),
-		"Zoom: wheel (Ctrl + wheel always)",
+		"Zoom: wheel (Ctrl + wheel always)",   # 第 2 關最多 12 行（空行拿掉了），不會壓到建造選單
 		"Build: Tab / Shift+Tab picks a category, 1–9 a building",
 		"Rotate: R / Shift+R, or wheel with a %s selected" % ("conveyor or pipe" if water else "conveyor"),
 		"Left click: place; drag for %s" % ("conveyors, pipes and walls" if water else "conveyors and walls"),
 		"Right click: cancel; with nothing selected, demolish (drag for more)",
 		"X: demolish tool (click or drag)    Q / Esc: cancel",
 		"Space / P: pause    F: 2x speed    N: next wave",
-		"",
 		"Goal: drills → conveyors → core; turrets need ammo by conveyor",
 		"Survive %d waves to win" % game.world.max_wave,
 	]

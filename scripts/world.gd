@@ -525,6 +525,8 @@ func can_place(type: String, c: Vector2i) -> String:
 		# 輸送帶與分流器可以互相取代：手上資源要夠付新建築的成本，否則不能換
 		if not can_afford(defs.buildings[type].cost):
 			return "Not enough resources"
+		if not in_build_range(c):
+			return MSG_RANGE
 		return ""
 	if existing != null:
 		return "This tile is already occupied"

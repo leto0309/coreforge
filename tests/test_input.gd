@@ -1131,3 +1131,38 @@ func test_drag_across_build_range() -> void:
 	check(left == [true, false, false, false, false, false, true, true, true, true], "拖曳拆除只拆範圍內 %s" % [left])
 	check(game.message == World.MSG_RANGE, "拆不到的顯示原因")
 	game.pointer_moved(Vector2i(12, 5), 0)
+	# 拖出範圍後手勢還在：拖回範圍內照樣放（範圍外 → 範圍內也一樣）
+	game.select("conveyor")
+	game.rot = 0
+	game.press_left(Vector2i(2, 8))          # 第 8 列：x 3..8 在範圍內（距離 ≤ 3 的只有 y=5..8）
+	w.drone_pos = Vector2(5.5, 8.5)
+	game.pointer_moved(Vector2i(11, 8), L)   # 拖出範圍
+	check(game.placing, "拖出範圍後手勢沒有結束")
+	w.drone_pos = Vector2(10.5, 8.5)         # 無人機飛過去
+	game.pointer_moved(Vector2i(13, 8), L)   # 再往前拖：現在範圍內
+	check(w.building_at(Vector2i(12, 8)) != null and w.building_at(Vector2i(13, 8)) != null, "無人機飛過去後，拖到的格子照樣放")
+	game.pointer_moved(Vector2i(13, 8), 0)
+	w.drone_pos = Vector2(5.5, 10.5)
+	game.press_left(Vector2i(13, 10))         # 從範圍外開始拖
+	check(game.placing and w.building_at(Vector2i(13, 10)) == null, "從範圍外開始拖：那格不放，但手勢開始")
+	game.pointer_moved(Vector2i(4, 10), L)
+	check(w.building_at(Vector2i(5, 10)) != null, "拖進範圍後照樣放")
+	game.pointer_moved(Vector2i(4, 10), 0)
+	game.cancel()
+	# 範圍外的其他原因照舊回報：岩石、已占用（拖牆撞到範圍外的牆會停下）
+	w.set_terrain(Vector2i(14, 2), World.T_ROCK)
+	w.drone_pos = Vector2(3.5, 2.5)
+	game.select("wall")
+	game.press_left(Vector2i(14, 2))
+	check(game.message == "Cannot build on rock", "範圍外的岩石：說岩石（%s）" % game.message)
+	game.cancel()
+	w.drone_range = 100.0
+	w.place("wall", Vector2i(9, 1))
+	w.drone_range = 3.0
+	w.drone_pos = Vector2(4.5, 1.5)
+	game.select("wall")
+	game.press_left(Vector2i(4, 1))
+	game.pointer_moved(Vector2i(11, 1), L)
+	check(not game.placing and game.message == "This tile is already occupied" and w.building_at(Vector2i(10, 1)) == null, "拖牆撞到範圍外的牆：停下並說已占用（%s）" % game.message)
+	game.pointer_moved(Vector2i(11, 1), 0)
+	game.cancel()

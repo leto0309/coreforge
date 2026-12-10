@@ -81,6 +81,7 @@ func _process(_delta: float) -> bool:
 			_fail("next wave did not spawn enemies (wave %d, enemies %d)" % [w.wave, w.enemies.size()])
 			return true
 		game.cam.zoom = Vector2(0.8, 0.8)
+		game.following = false   # 截圖用固定構圖，不讓鏡頭被拉回無人機
 		game.cam.position = Vector2(w.w * 0.62, w.h * 0.5) * 32.0
 	if frame == 20:
 		if shot_path != "":

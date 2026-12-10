@@ -1590,6 +1590,7 @@ func test_drone_blocks_rotate_swap_demolish() -> void:
 		wd.drone_pos = Vector2(c) + Vector2(0.5, 0.5) - Vector2(wd.drone_range + 2.0, 0)
 	check(not wd.in_build_range(c), "輸送帶在範圍外了")
 	check(not wd.place("conveyor", c, 1) and wd.building_at(c).rot == 0, "範圍外不能改方向")
+	check(wd.can_place("router", c) == World.MSG_RANGE, "範圍外互換：can_place 回報範圍 (%s)" % wd.can_place("router", c))
 	check(not wd.place("router", c) and wd.building_at(c).type == "conveyor", "範圍外不能互換")
 	check(not wd.demolish(c) and wd.building_at(c) != null, "範圍外不能拆")
 	check(wd.resources.copper == cu, "資源沒變")

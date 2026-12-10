@@ -63,7 +63,7 @@ var last_wheel_ms := -100000          ## 上一個滾輪事件的時間（毫秒
 var wheel_accum := 0.0                ## 累計的捲動量：正 = 往下（順時針），每滿 1 格旋轉 90°
 var panning := false
 var following := true   ## 鏡頭跟著無人機；中鍵拖曳平移時暫停跟隨，再移動無人機就恢復
-const FOLLOW_OFFSET := Vector2(260, 0)   ## 鏡頭停在無人機右邊一點（螢幕像素），左邊（敵人來的方向）看得比較多
+const FOLLOW_OFFSET := Vector2(260, 0)   ## 鏡頭停在無人機左邊一點（螢幕像素）：無人機在畫面偏右，左邊（敵人來的方向）看得比較多
 const FOLLOW_RATE := 10.0                ## 鏡頭追上無人機的速度（越大越快）
 var last_cell := Vector2i.ZERO
 var last_pos := Vector2.ZERO   ## 拖曳手勢上一個滑鼠位置（單位是格，帶小數）
@@ -374,12 +374,13 @@ func flash(text: String) -> void:
 
 
 func try_place(c: Vector2i) -> bool:
-	if not world.in_build_range(c):
-		flash(World.MSG_RANGE)
-		return false
 	var existing := world.building_at(c)
 	if ROTATABLE_TYPES.has(selected) and existing != null and existing.type == selected:
+		if world.state == "playing" and not world.in_build_range(c):   # 原地改方向也要在範圍內
+			flash(World.MSG_RANGE)
+			return false
 		return world.place(selected, c, rot)
+	# 其他原因（岩石、水、已占用、資源不足……）由 can_place() 依序回報，範圍只在是唯一阻礙時才回報
 	var reason := world.can_place(selected, c)
 	if reason != "":
 		flash(reason)
@@ -440,8 +441,8 @@ func _drag_to(pos: Vector2) -> void:
 		var skip := ""   # 只有被敵人擋住，或在無人機範圍外，才跳格；岩石、水照舊停下
 		if existing == null and world.can_place(selected, nxt) in [World.MSG_ENEMIES, World.MSG_RANGE]:
 			skip = world.can_place(selected, nxt)
-		elif existing != null and existing.type == selected and not world.in_build_range(nxt):
-			skip = World.MSG_RANGE   # 範圍外的同種輸送帶：不改方向，跳過
+		elif directional and existing != null and existing.type == selected and not world.in_build_range(nxt):
+			skip = World.MSG_RANGE   # 範圍外的同種輸送帶／水管：不改方向，跳過（牆照舊停在已占用的格子）
 		if skip != "":
 			flash(skip)
 			if directional:
@@ -501,7 +502,10 @@ func press_left(c: Vector2i, pos: Vector2 = Vector2(c) + Vector2(0.5, 0.5)) -> v
 		gesture_mask = MOUSE_BUTTON_MASK_LEFT
 		_demolish_cell(c)
 	elif selected != "":
-		var blocked := world.building_at(c) == null and world.can_place(selected, c) in [World.MSG_ENEMIES, World.MSG_RANGE]   # 按在敵人身上或範圍外：這格不蓋，但可以開始拖
+		var here := world.building_at(c)
+		# 按在敵人身上或範圍外（含範圍外的同種輸送帶／水管）：這格不蓋，但可以開始拖
+		var blocked := (here == null and world.can_place(selected, c) in [World.MSG_ENEMIES, World.MSG_RANGE]) \
+				or (ROTATABLE_TYPES.has(selected) and here != null and here.type == selected and not world.in_build_range(c))
 		if (try_place(c) or blocked) and DRAG_TYPES.has(selected):
 			placing = true
 			gesture_mask = MOUSE_BUTTON_MASK_LEFT
@@ -587,11 +591,16 @@ func handle_wheel(up: bool, ctrl: bool, screen_pos: Vector2, now_ms: int, factor
 func _zoom_at(factor: float, screen_pos: Vector2) -> void:
 	var half := get_viewport_rect().size * 0.5
 	var off := screen_pos - half
+	if world.has_drone and following:   # 跟著無人機時以無人機為中心縮放，不往游標偏（避免畫面回彈）
+		off = Vector2.ZERO
 	var world_pt := cam.position + off / cam.zoom
 	var zoom_min := ZOOM_MIN * minf(1.0, float(World.DEFAULT_W) / world.w)   # 大地圖可以拉得更遠
 	var z := clampf(cam.zoom.x * factor, zoom_min, ZOOM_MAX)
 	cam.zoom = Vector2(z, z)
-	cam.position = world_pt - off / cam.zoom
+	if world.has_drone and following:
+		cam.position = world.drone_pos * TS - FOLLOW_OFFSET / cam.zoom.x
+	else:
+		cam.position = world_pt - off / cam.zoom
 	_clamp_camera()
 
 
@@ -1247,7 +1256,8 @@ func _draw_ghost() -> void:
 		draw_line(Vector2(r.end.x - 6, r.position.y + 6), Vector2(r.position.x + 6, r.end.y - 6), cross, 3.0)
 		return
 	var existing := world.building_at(hover)
-	var ok := world.can_place(selected, hover) == "" or (ROTATABLE_TYPES.has(selected) and existing != null and existing.type == selected)
+	var ok := world.can_place(selected, hover) == "" or (ROTATABLE_TYPES.has(selected) and existing != null and existing.type == selected \
+			and world.state == "playing" and world.in_build_range(hover))
 	var col := Color(0.3, 1, 0.5, 0.35) if ok else Color(1, 0.3, 0.3, 0.35)
 	draw_rect(r, col)
 	draw_rect(r, Color(col, 0.9), false, 2.0)
