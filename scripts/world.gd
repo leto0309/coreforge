@@ -602,9 +602,10 @@ func in_spawn_zone(p: Vector2) -> bool:
 	return false
 
 
-## 依方向 dir 移動無人機 dt 秒（玩家操作，不屬於模擬步，所以暫停時也能飛）；不會飛出地圖，也飛不進敵人出生區：
-## 用線段和每個出生區圓精確求交（多大的 dt 都不會穿過去），撞到圓邊就停在邊上，剩下的位移順著圓的切線滑
-## （連在一起的出生區最多再撞兩次）。已經在出生區裡（例如規則改了）可以自由飛出來。
+## 依方向 dir 移動無人機 dt 秒（玩家操作，不屬於模擬步，所以暫停時也能飛）；不會飛出地圖，也飛不進敵人出生區。
+## 地圖四邊和每個出生區圓都是障礙：每一段取最先撞到的那個（精確求交，多大的 dt 都不會穿過去），停在它前面，
+## 剩下的位移順著它滑（圓：切線方向；地圖邊：沿著邊）。p 每次更新都確定在地圖內、所有出生區外，所以合法的移動不會被丟掉。
+## 已經在出生區裡（例如規則改了）可以自由飛出來。
 func move_drone(dir: Vector2, dt: float) -> void:
 	if not has_drone or state != "playing" or dir == Vector2.ZERO:   # 遊戲結束後不再飛
 		return
@@ -613,30 +614,50 @@ func move_drone(dir: Vector2, dt: float) -> void:
 	if in_spawn_zone(drone_pos):
 		drone_pos = (drone_pos + step).clamp(Vector2.ZERO, bounds)
 		return
-	var p := drone_pos
+	var p := drone_pos.clamp(Vector2.ZERO, bounds)
 	var rest := step
-	for bounce in 3:
+	for bounce in 4:
 		if rest.length_squared() < 1.0e-12:
 			break
 		var hit_t := INF
-		var hit_c := Vector2.ZERO
+		var hit_n := Vector2.ZERO   # 撞到的東西朝外（朝無人機這邊）的法線
+		var hit_circle := Vector2.INF
 		for s in spawns:
 			var c := Vector2(s) + Vector2(0.5, 0.5)
 			var t := _segment_enters_circle(p, rest, c, spawn_radius)
 			if t < hit_t:
 				hit_t = t
-				hit_c = c
-		if hit_t > 1.0:   # 這段沒撞到
+				hit_circle = c
+		for wall: Array in [[0, 0.0, Vector2.RIGHT], [0, bounds.x, Vector2.LEFT], [1, 0.0, Vector2.DOWN], [1, bounds.y, Vector2.UP]]:
+			var axis: int = wall[0]
+			var at: float = wall[1]
+			var inward: Vector2 = wall[2]
+			if rest.dot(inward) >= 0.0:   # 沒往這面牆走
+				continue
+			var t := clampf((at - p[axis]) / rest[axis], 0.0, 1.0) if absf(at - p[axis]) <= absf(rest[axis]) else INF
+			if t < hit_t:
+				hit_t = t
+				hit_n = inward
+				hit_circle = Vector2.INF
+		if hit_t > 1.0:   # 這段沒撞到東西
 			p += rest
 			break
 		var q := p + rest * hit_t
-		var n := (q - hit_c).normalized()
-		p = hit_c + n * (spawn_radius + SPAWN_EDGE)   # 停在圓邊外一點點
+		var next := q
+		if hit_circle != Vector2.INF:
+			hit_n = (q - hit_circle).normalized()
+			next = hit_circle + hit_n * (spawn_radius + SPAWN_EDGE)   # 沿法線推到圓外一點點
+			if in_spawn_zone(next) or next != next.clamp(Vector2.ZERO, bounds):
+				# 兩個出生區的尖角（或貼著地圖邊）：改成沿原路往回退一點點，那一段一定在所有障礙外面
+				next = p + rest * maxf(hit_t - SPAWN_EDGE / rest.length(), 0.0)
+		else:
+			next = q.clamp(Vector2.ZERO, bounds)   # 停在地圖邊上
+		if in_spawn_zone(next) or next != next.clamp(Vector2.ZERO, bounds):
+			break   # 浮點誤差：留在上一個確定合法的位置
+		p = next
 		var left := rest * (1.0 - hit_t)
-		rest = left - n * left.dot(n)   # 剩下的順著切線滑
-	var end := p.clamp(Vector2.ZERO, bounds)
-	if not in_spawn_zone(end):   # 地圖邊上夾回來的點剛好落在出生區裡：這一步不動
-		drone_pos = end
+		rest = left - hit_n * left.dot(hit_n)   # 剩下的順著撞到的東西滑
+	drone_pos = p
 
 
 const SPAWN_EDGE := 1.0e-4   ## 無人機停在出生區邊外這麼遠（格），浮點誤差不會讓它算成在裡面

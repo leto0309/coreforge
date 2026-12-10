@@ -1911,6 +1911,16 @@ func test_spawn_zone() -> void:
 					check(wd.can_place("wall", c) == "", "出生區外的 %s（%.2f 格）可以蓋：%s" % [c, d, wd.can_place("wall", c)])
 	check(inside > 50 and outside > 5, "前提：出生區裡外都有空地可以試（裡面 %d、外面 %d）" % [inside, outside])
 	check(wd.can_place("drill", Vector2i(-1, -1)) == "Outside the map", "地圖外照舊回報 Outside the map")
+	# 每一關的出生區裡都沒有銅、煤或水（玩家需要的資源不會被擋住）
+	for li in defs.levels.size():
+		var lw := World.new(defs, World.DEFAULT_W, World.DEFAULT_H, World.DEFAULT_SEED, true, defs.levels[li])
+		var blocked := 0
+		for y in lw.h:
+			for x in lw.w:
+				var t := lw.get_terrain(Vector2i(x, y))
+				if (World.ORE_ITEM.has(t) or t == World.T_WATER) and lw.in_spawn_zone(Vector2(x, y) + Vector2(0.5, 0.5)):
+					blocked += 1
+		check(lw.error == "" and blocked == 0, "第 %d 關：出生區裡沒有礦或水（%d 格）" % [li + 1, blocked])
 	# 沒寫 spawn_radius（舊資料）：沒有出生區
 	var old := defs.duplicate(true)
 	old.rules.erase("spawn_radius")
@@ -1992,6 +2002,40 @@ func test_spawn_zone_drone() -> void:
 	lone.drone_pos = cz + Vector2(R + 3.0, 0.0)
 	lone.move_drone(Vector2.LEFT, 10.0)
 	check(not lone.in_spawn_zone(lone.drone_pos) and lone.drone_pos.x > cz.x, "一步飛 80 格也穿不過出生區（停在 %s）" % lone.drone_pos)
+	# 出生區跨過地圖邊（第 2 關上面的出生點）：沿著地圖上緣往左飛，大步不會穿過去，一般的步長會停在圓邊上
+	var l2 := World.new(defs, World.DEFAULT_W, World.DEFAULT_H, World.DEFAULT_SEED, true, defs.levels[1])
+	var top: Vector2 = Vector2(l2.spawns[0]) + Vector2(0.5, 0.5)
+	check(top.y < l2.spawn_radius, "前提：第 2 關的出生區跨過地圖上緣（出生點 y = %.1f）" % top.y)
+	var meet := top.x + sqrt(l2.spawn_radius * l2.spawn_radius - top.y * top.y)   # 圓和地圖上緣的交點
+	for big in [7.0, 10.0]:
+		l2.drone_pos = Vector2(meet + 2.0, 0.0)
+		l2.move_drone(Vector2.LEFT, big)
+		check(not l2.in_spawn_zone(l2.drone_pos) and l2.drone_pos.x > top.x, "地圖上緣一步飛 %.0f 秒：沒穿過出生區（停在 %s）" % [big, l2.drone_pos])
+	l2.drone_pos = Vector2(meet + 1.0, 0.0)
+	for f in 60:
+		l2.move_drone(Vector2.LEFT, 1.0 / 60.0)
+	check(not l2.in_spawn_zone(l2.drone_pos) and l2.drone_pos.distance_to(Vector2(meet, 0.0)) < 0.05, "沿地圖上緣飛：停在圓和上緣的交點（%s，交點 x = %.3f）" % [l2.drone_pos, meet])
+	# 第 1 關兩個出生區的尖角：往尖角飛會一直前進到尖角，不會整步被丟掉；到了尖角按上或下能沿邊滑出來
+	var a1: Vector2 = Vector2(wd.spawns[0]) + Vector2(0.5, 0.5)
+	var b1: Vector2 = Vector2(wd.spawns[1]) + Vector2(0.5, 0.5)
+	var dist := a1.distance_to(b1)
+	check(dist < 2.0 * R, "前提：第 1 關前兩個出生區連在一起（%.1f 格）" % dist)
+	var mid := (a1 + b1) * 0.5
+	var across := (b1 - a1).normalized().orthogonal()
+	if across.x < 0.0:
+		across = -across
+	var cusp := mid + across * sqrt(R * R - dist * dist * 0.25)   # 兩圓右邊的交點
+	for big in [1.0 / 60.0, 0.25, 3.0]:
+		wd.drone_pos = cusp + across * 3.0
+		for f in (180 if big < 0.1 else 4):
+			wd.move_drone(-across, big)
+		check(not wd.in_spawn_zone(wd.drone_pos) and wd.drone_pos.distance_to(cusp) < 0.05, "往尖角飛（dt %.3f）：到了尖角（%s，尖角 %s）" % [big, wd.drone_pos, cusp])
+	for key: Vector2 in [Vector2.UP, Vector2.DOWN]:
+		wd.drone_pos = cusp + across * 1.0e-3
+		var start_p := wd.drone_pos
+		for f in 30:
+			wd.move_drone(key, 1.0 / 60.0)
+		check(not wd.in_spawn_zone(wd.drone_pos) and wd.drone_pos.distance_to(start_p) > 0.5, "在尖角按 %s：沿邊滑出來（移動 %.2f 格）" % [key, wd.drone_pos.distance_to(start_p)])
 	# 亂飛很久也不會進去（含暫停時：move_drone 不看暫停）
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 7
