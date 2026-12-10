@@ -256,7 +256,7 @@ func _help_text() -> String:
 	var types := Defs.buildable_types(game.defs, game.world.level)
 	var water := types.has("pipe")
 	var lines: Array = [
-		"G: enemy paths    H / F1: hide help    Zoom: wheel (Ctrl + wheel always)",   # 縮放併進第一行：第 2 關多了 Power 分類，選單變高
+		"G: enemy paths    H / F1: hide help and menu    Zoom: wheel (Ctrl + wheel always)",   # 縮放併進第一行：第 2 關多了 Power 分類，選單變高
 		("Drone: WASD / arrows; it builds inside its circle, one at a time    Pan: middle drag" if game.world.has_drone else "Move: WASD / arrows / middle drag"),
 		"Build: Tab / Shift+Tab picks a category, 1–9 a building",
 		"Rotate: R / Shift+R, or wheel with a %s selected" % ("conveyor or pipe" if water else "conveyor"),
@@ -351,8 +351,10 @@ func _build_end() -> void:
 		col.add_child(b)
 
 
+## H / F1：說明面板和右下角的建造選單一起隱藏或顯示（看清楚整個畫面）。選單藏起來時鍵盤選建築照樣可以用。
 func toggle_help() -> void:
 	help_panel.visible = not help_panel.visible
+	menu_panel.visible = help_panel.visible
 
 
 ## 只在顏色真的改變時才設定（每次設定都會讓控制項重新排版）。

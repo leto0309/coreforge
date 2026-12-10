@@ -56,6 +56,7 @@ func _run_all() -> void:
 		"test_spawn_zone_hover_and_drag",
 		"test_power_hover_text",
 		"test_effect_culling",
+		"test_h_hides_help_and_menu",
 		"test_offscreen_markers",
 		"test_wheel_rotation_debounce",
 		"test_r_key_still_rotates",
@@ -1720,3 +1721,27 @@ func test_effect_culling() -> void:
 	for cs in cases:
 		check(game._effect_visible(cs[0], px) == cs[1], cs[2])
 	check(T > 0.0, "TS")
+
+
+## H / F1：說明面板和建造選單一起隱藏、一起顯示；藏起來時數字鍵照樣選建築，畫面外箭頭可以用右下角。
+func test_h_hides_help_and_menu() -> void:
+	game.start_level(1)
+	var hud = game.hud
+	check(hud.help_panel.visible and hud.menu_panel.visible, "前提：一開始都看得到")
+	game._on_key(KEY_H, false)
+	check(not hud.help_panel.visible and not hud.menu_panel.visible, "按 H：說明和建造選單都藏起來")
+	game._on_key(KEY_1, false)
+	check(game.selected != "", "選單藏起來時，數字鍵照樣選建築（%s）" % game.selected)
+	game.cancel()
+	# 選單藏起來：右下角外面的敵人，箭頭直接貼在畫面角落（不用繞開選單）
+	var w = game.world
+	var vp: Vector2 = game.get_viewport_rect().size
+	var z: float = game.cam.zoom.x
+	w.spawns.clear()
+	w.enemies.clear()
+	w.spawn_enemy("crawler", game.cam.position / game.TS + vp / (game.TS * z) * 0.5 + Vector2(3, 3))
+	var ms: Array = game.offscreen_markers()
+	check(ms.size() == 1 and ms[0].pos.distance_to(vp - game.MARKER_INSET) < 40.0, "選單藏起來：箭頭在右下角 %s" % [ms])
+	game._on_key(KEY_F1, false)
+	check(hud.help_panel.visible and hud.menu_panel.visible, "按 F1：兩個都回來")
+	game.start_level(0)

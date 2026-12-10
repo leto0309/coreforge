@@ -74,7 +74,7 @@ pwsh scripts/package.ps1 -Version 0.1.0
 | F | 1x／2x 速度 |
 | N | 提前開始下一波 |
 | G | 顯示敵人的路徑場（Flow Field） |
-| H／F1 | 顯示或隱藏說明 |
+| H／F1 | 顯示或隱藏說明和右下角的建造選單（隱藏時數字鍵、Tab 照樣能選建築） |
 
 ## 遊戲機制
 
