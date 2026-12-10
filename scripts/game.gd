@@ -650,33 +650,25 @@ func zoom_min() -> float:
 	return clampf(maxf(ZOOM_MIN, fit), ZOOM_MIN, ZOOM_MAX)
 
 
-## 視窗改變大小或比例：最遠的縮放可能變近了，鏡頭拉回限制內（跟隨中保留落後量，不跳動）。
+## 視窗改變大小或比例：最遠的縮放可能變近了，鏡頭拉回限制內（以畫面中心縮放，跟隨中的落後量不變）。
 func _on_viewport_resized() -> void:
 	if world == null or cam == null:
 		return
 	var z := zoom_min()
 	if cam.zoom.x >= z:
 		return
-	if world.has_drone and following:
-		var before := _follow_target()
-		cam.zoom = Vector2(z, z)
-		cam.position += _follow_target() - before
-	else:
-		cam.zoom = Vector2(z, z)
+	cam.zoom = Vector2(z, z)
 	_clamp_camera()
 
 
 func _zoom_at(factor: float, screen_pos: Vector2) -> void:
-	var half := get_viewport_rect().size * 0.5
-	var off := screen_pos - half
-	var world_pt := cam.position + off / cam.zoom
 	var z := clampf(cam.zoom.x * factor, zoom_min(), ZOOM_MAX)
 	if world.has_drone and following:
-		# 跟著無人機：不往游標偏（否則下一幀又被拉回，畫面會回彈），只把縮放造成的目標位移加上去，保留原本的平滑落後量
-		var before := _follow_target()
+		# 跟著無人機：以畫面中心（無人機）縮放，不往游標偏（否則下一幀又被拉回，畫面會回彈）；平滑落後量不變
 		cam.zoom = Vector2(z, z)
-		cam.position += _follow_target() - before
-	else:
+	else:   # 自由鏡頭：游標底下的那一點縮放後還在游標底下
+		var off := screen_pos - get_viewport_rect().size * 0.5
+		var world_pt := cam.position + off / cam.zoom
 		cam.zoom = Vector2(z, z)
 		cam.position = world_pt - off / cam.zoom
 	_clamp_camera()

@@ -1373,8 +1373,20 @@ func test_drone_more_cases() -> void:
 	for i in 200:
 		game.move_view(1.0 / 60.0, Vector2.ZERO)
 	check((on_screen.call() as Vector2).distance_to(vpc) < 0.5, "地圖左邊：無人機還是在正中央（%s）" % [on_screen.call()])
-	game.handle_wheel(true, true, Vector2(640, 360), 12000)
-	check((on_screen.call() as Vector2).distance_to(vpc) < 0.5, "跟隨中縮放：無人機不離開正中央（%s）" % [on_screen.call()])
+	var z_before: float = game.cam.zoom.x
+	game.handle_wheel(true, true, Vector2(100, 100), 12000)   # 在角落縮放：跟隨中也不往游標偏
+	check(game.cam.zoom.x > z_before and (on_screen.call() as Vector2).distance_to(vpc) < 0.5, "跟隨中在角落縮放：放大了，無人機還在正中央（%s）" % [on_screen.call()])
+	# 鏡頭中心限制在地圖內：中鍵拖到地圖外面會停在邊上；無人機貼著地圖角落時，跟隨的目標就是那個角落
+	game.panning = true
+	game.pan_moved(Vector2(1.0e5, 1.0e5), MOUSE_BUTTON_MASK_MIDDLE)
+	game.panning = false
+	check(game.cam.position.is_equal_approx(Vector2.ZERO), "往左上拖到地圖外：鏡頭停在左上角 (%s)" % game.cam.position)
+	game.panning = true
+	game.pan_moved(Vector2(-1.0e6, -1.0e6), MOUSE_BUTTON_MASK_MIDDLE)
+	game.panning = false
+	check(game.cam.position.is_equal_approx(Vector2(lw.w, lw.h) * game.TS), "往右下拖到地圖外：鏡頭停在右下角 (%s)" % game.cam.position)
+	lw.drone_pos = Vector2(lw.w, lw.h)
+	check(game._follow_target().is_equal_approx(Vector2(lw.w, lw.h) * game.TS), "無人機在右下角：跟隨目標就是右下角")
 	game.start_level(0)
 
 
