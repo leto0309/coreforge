@@ -1282,9 +1282,11 @@ func test_drone_more_cases() -> void:
 		game.move_view(1.0 / 60.0, Vector2.ZERO)
 	game.move_view(1.0 / 60.0, Vector2.LEFT)   # 製造一點落後量
 	var lag: Vector2 = game.cam.position - w.drone_pos * game.TS
+	var zb: float = game.cam.zoom.x
 	game.handle_wheel(true, true, Vector2(100, 100), 9000)   # Ctrl + 滾輪，在畫面角落縮放
 	var lag2: Vector2 = game.cam.position - w.drone_pos * game.TS
-	check(game.cam.zoom.x > 1.0 and lag2.is_equal_approx(lag), "跟隨時縮放：落後量不變、不往游標跳 (%s → %s)" % [lag, lag2])
+	check(lag.length() > 0.0, "前提：有落後量")
+	check(game.cam.zoom.x > zb and lag2.is_equal_approx(lag), "跟隨時縮放：放大了、落後量不變、不往游標跳 (%s → %s)" % [lag, lag2])
 	# 中鍵平移後縮放：照舊以游標為中心
 	game.panning = true
 	game.pan_moved(Vector2(-50, 0), MOUSE_BUTTON_MASK_MIDDLE)
