@@ -50,6 +50,11 @@ function Invoke-GodotStep([string]$Name, [string[]]$GodotArgs) {
 }
 
 Invoke-GodotStep 'import' @('--headless', '--path', $project, '--import')
+if (Test-Path -LiteralPath (Join-Path $project 'tools/art_gen.gd')) {
+    Invoke-GodotStep 'art check (AC10)' @('--headless', '--path', $project, '-s', 'res://tools/art_gen.gd')
+} else {
+    Write-Warning 'tools/art_gen.gd not found: art check (AC10) skipped'
+}
 Invoke-GodotStep 'simulation tests' @('--headless', '--path', $project, '-s', 'res://tests/test_world.gd')
 Invoke-GodotStep 'water and level 2 tests' @('--headless', '--path', $project, '-s', 'res://tests/test_water.gd')
 Invoke-GodotStep 'enemy base tests' @('--headless', '--path', $project, '-s', 'res://tests/test_enemy_base.gd')

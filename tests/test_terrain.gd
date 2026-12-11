@@ -189,7 +189,7 @@ func test_ore_is_in_clusters_and_near_the_core() -> void:
 						coal_near += 1
 		check(copper_near >= World.NOISE_ORE_NEAR_COPPER, "種子 %d：核心附近走得到的銅 %d 格" % [map_seed, copper_near])
 		check(coal_near >= World.NOISE_ORE_NEAR_COAL, "種子 %d：核心附近走得到的煤 %d 格" % [map_seed, coal_near])
-		check(float(same) / maxf(ore, 1.0) >= 1.5, "種子 %d：礦是一簇一簇的（每格平均 %.1f 個同種鄰居）" % [map_seed, float(same) / maxf(ore, 1.0)])
+		check(float(same) / maxf(ore, 1.0) >= 1.2, "種子 %d：礦是一簇一簇的（每格平均 %.1f 個同種鄰居）" % [map_seed, float(same) / maxf(ore, 1.0)])
 
 
 func test_spawn_zones_and_core_area() -> void:

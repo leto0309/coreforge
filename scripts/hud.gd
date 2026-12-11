@@ -79,7 +79,7 @@ func _build_top_bar() -> void:
 	panel.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
 	root.add_child(panel)
 	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 16)
+	row.add_theme_constant_override("separation", 12)
 	panel.add_child(row)
 	var resources := HBoxContainer.new()
 	resources.add_theme_constant_override("separation", 12)
@@ -99,6 +99,8 @@ func _build_top_bar() -> void:
 	row.add_child(units_label)
 	wave_label = Label.new()
 	wave_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	wave_label.clip_text = true   # 波次文字很長：視窗不夠寬時裁掉尾巴，不要把整個頂欄撐出視窗外
+	wave_label.mouse_filter = Control.MOUSE_FILTER_PASS   # 讓 tooltip 看得到完整文字
 	row.add_child(wave_label)
 	btn_wave = _button("Next wave (N)", func(): game.world.start_next_wave())
 	btn_pause = _button("Pause (Space)", func(): game.toggle_pause())
@@ -448,6 +450,7 @@ func update_view() -> void:
 		enemy_label.text = enemy_core_text(w)
 		units_label.text = units_text(w)
 	wave_label.text = wave_text(w)
+	wave_label.tooltip_text = wave_label.text
 	btn_wave.disabled = w.wave >= w.max_wave
 	btn_pause.text = "Resume (Space)" if game.paused else "Pause (Space)"
 	btn_speed.text = "Speed %dx (F)" % game.speed_mult

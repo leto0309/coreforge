@@ -36,7 +36,8 @@ func _initialize() -> void:
 	check(hud.enemy_label.text == "Enemy core 3000/3000", "敵方核心：%s" % hud.enemy_label.text)
 	check(hud.units_label.text == "Units 0/30", "兵種：%s" % hud.units_label.text)
 	check(not hud.wave_label.text.contains("Final wave"), "波次文字：%s" % hud.wave_label.text)
-	var width := float(root.size.x)
+	# headless 的 root 視窗只有 64 像素寬，不是真正的遊戲視窗；改用專案設定的視窗寬度
+	var width := float(ProjectSettings.get_setting("display/window/size/viewport_width", 1152))
 	check(hud.top_row.get_combined_minimum_size().x <= width, "頂欄放得下：需要 %d，視窗 %d" % [hud.top_row.get_combined_minimum_size().x, width])
 	var help3: String = hud.help_label.text
 	check(help3.contains("Factories:") and help3.contains("Destroy every enemy core to win"), "第 3 關說明有兵工廠和目標")
