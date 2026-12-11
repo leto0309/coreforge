@@ -1231,13 +1231,13 @@ func _factory_frame(cv: Canvas, accent: Color, heavy: bool) -> void:
 func factory() -> Image:
 	var cv := Canvas.new(128, 128, SS)
 	_factory_frame(cv, LIGHT_UNIT, false)
-	cv.chamfer(10, 9, 28, 18, 4, M_SHADOW)   # 銅料斗
-	cv.rect(13, 12, 22, 12, Color("161613"))
+	cv.chamfer(17, 9, 28, 18, 4, M_SHADOW)   # 銅料斗（避開左上角的鉚釘）
+	cv.rect(20, 12, 22, 12, Color("161613"))
 	for i in 3:
-		cv.rect(15 + i * 7, 14, 4, 8, COPPER_ACCENT.darkened(0.1 + 0.12 * i))
-	for i in 4:   # 頂部散熱孔
-		cv.rect(48 + i * 9, 11, 6, 13, M_DARK)
-		cv.rect(48 + i * 9, 11, 6, 3, M_SHADOW)
+		cv.rect(22 + i * 7, 14, 4, 8, COPPER_ACCENT.darkened(0.1 + 0.12 * i))
+	for i in 3:   # 頂部散熱孔
+		cv.rect(52 + i * 9, 11, 6, 13, M_DARK)
+		cv.rect(52 + i * 9, 11, 6, 3, M_SHADOW)
 	cv.circle(105, 17, 7, M_SHADOW)
 	cv.circle(105, 17, 5, LIGHT_UNIT)
 	cv.circle(103.5, 15.5, 2, Color("e6fffb"))
@@ -1257,7 +1257,7 @@ func heavy_factory() -> Image:
 			var y := 32.0 + k * 17.0
 			cv.chamfer(side, y, 8, 12, 2, M_SHADOW)
 			cv.rect(side + 1.5, y + 1.5, 5, 9, M_MID)
-	for spot: Array in [[12.0, COPPER_ACCENT], [88.0, ALLOY]]:   # 銅料斗、合金料斗
+	for spot: Array in [[19.0, COPPER_ACCENT], [81.0, ALLOY]]:   # 銅料斗、合金料斗（避開上方兩角的鉚釘）
 		var x: float = spot[0]
 		var col: Color = spot[1]
 		cv.chamfer(x, 9, 28, 18, 4, M_SHADOW)

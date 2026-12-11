@@ -1059,7 +1059,13 @@ func test_art_layouts() -> void:
 		ui.decompress()
 		var us := Vector2(ui.get_size())
 		check(ui.get_pixelv(Vector2i(us * Vector2(0.5, 0.1))).a > 0.9 and ui.get_pixelv(Vector2i(us * Vector2(0.5, 0.5))).a > 0.9, "%s：砲管朝上、中心不透明" % tex.resource_path.get_file())
-		check(ui.get_pixel(0, 0).a == 0.0 and ui.get_pixel(int(us.x) - 1, int(us.y) - 1).a == 0.0, "%s：四角透明" % tex.resource_path.get_file())
+		var w1 := int(us.x) - 1
+		var h1 := int(us.y) - 1
+		check(ui.get_pixel(0, 0).a == 0.0 and ui.get_pixel(w1, 0).a == 0.0 and ui.get_pixel(0, h1).a == 0.0 and ui.get_pixel(w1, h1).a == 0.0,
+				"%s：四角透明" % tex.resource_path.get_file())
+		check(ui.get_pixelv(Vector2i(us * Vector2(0.5, 0.92))).a == 0.0, "%s：下方中間透明（砲管在上，不是在下）" % tex.resource_path.get_file())
+	check(G.unit_texture("light") == G.UNIT_LIGHT and G.unit_texture("heavy") == G.UNIT_HEAVY and G.unit_texture("custom") == G.UNIT_LIGHT,
+			"兵種貼圖：重型一張，其他（含自訂兵種）用輕型")
 	var tk: Image = G.TANK.get_image()
 	tk.decompress()
 	var glass: Rect2 = L.TANK_GLASS
