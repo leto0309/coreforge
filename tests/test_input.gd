@@ -672,7 +672,7 @@ func test_level_validation() -> void:
 	var assault_msg := _bad_level({"mode": "assault"})
 	check(assault_msg.contains("enemy_base is required") and not assault_msg.contains("mode must be one of"), "assault 是合法的 mode，沒有 enemy_base 會被擋：%s" % assault_msg)
 	var with_base := _bad_level({"mode": "assault", "enemy_base": {"core": [30.0, 10.0]}})
-	check(not with_base.contains("mode must be one of") and not with_base.contains("is required"), "assault 加上 enemy_base 後通過模式檢查：%s" % with_base)
+	check(with_base == "", "assault 加上 enemy_base 後通過檢查：%s" % with_base)
 	for key in ["id", "name", "description", "mode"]:
 		var broken: Dictionary = game.defs.duplicate(true)
 		broken.levels[0].erase(key)
