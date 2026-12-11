@@ -20,6 +20,8 @@ extends SceneTree
 ##   miner-drill.png    8 格橫排，轉一圈的三分之一（鑽頭三重對稱，循環無接縫）
 ##   turret-head.png    朝上，轉軸在 53.5% 高，兩根砲管在中線 ±1.4/38 寬、頂端在 14% 高
 ##   cannon-head.png    朝上，轉軸在 62% 高，砲口在 12% 高
+##   factory.png、heavy-factory.png：中間的組裝坑（遊戲在上面畫生產中的兵種），位置見 scripts/sprite_layout.gd
+##   unit-light.png、unit-heavy.png：俯視、朝上（砲口在上），中心是兵種的位置
 
 const GameScript = preload("res://scripts/weapon_heads.gd")   ## 砲頭幾何和畫面程式共用（這個檔不載入貼圖，沒有圖也能重建）
 const Layout = preload("res://scripts/sprite_layout.gd")      ## 火光、水位、水道、旋翼的位置，和畫面程式共用
@@ -173,6 +175,10 @@ const FIRE_DARK := Color("3a1a10")
 const JUNCTION_ACCENT := Color("d8a640")
 const POWER := Color("f2c14e")      ## 電力的顏色（節點、線圈、連線）
 const MEND := Color("7fe3a0")       ## 修理信標的綠色
+const LIGHT_UNIT := Color("4de0d0") ## 輕型兵種／兵工廠的青色（和 defs.json units.light.color 同色系）
+const HEAVY_UNIT := Color("4fb3ff") ## 重型兵種／兵工廠的藍色（units.heavy.color）
+const ALLOY := Color("8fd8ff")      ## 合金的顏色（items.ingot.color）
+const TRACK := Color("26281f")      ## 履帶、輪胎
 
 
 ## 護欄：一條直的金屬條（左亮右暗）加鉚釘。
@@ -1194,6 +1200,131 @@ func ore_icons() -> Image:
 
 # ---------------------------------------------------------------- 產生／檢查
 
+## 兵工廠共用的骨架：厚底座、中間的組裝坑（遊戲在坑裡畫生產中的兵種和進度）、下方出口閘門。
+func _factory_frame(cv: Canvas, accent: Color, heavy: bool) -> void:
+	cv.chamfer(2, 2, 124, 124, 14 if heavy else 12, M_SHADOW)
+	cv.bevel(5, 5, 118, 118, 8 if heavy else 6, M_BASE, M_LIGHT, M_DARK)
+	var b: Rect2 = Layout.FACTORY_BAY
+	var bay := Rect2(b.position * 128.0, b.size * 128.0)
+	cv.chamfer(bay.position.x - 7, bay.position.y - 7, bay.size.x + 14, bay.size.y + 14, 7, M_SHADOW)
+	cv.chamfer(bay.position.x - 4, bay.position.y - 4, bay.size.x + 8, bay.size.y + 8, 6, M_DARK.lerp(accent, 0.18))
+	cv.rect(bay.position.x, bay.position.y, bay.size.x, bay.size.y, Color("161a1c"))
+	for i in range(1, 4):   # 坑底的格線
+		var gx := bay.position.x + bay.size.x * i / 4.0
+		var gy := bay.position.y + bay.size.y * i / 4.0
+		cv.rect(gx - 0.75, bay.position.y, 1.5, bay.size.y, Color("232a2e"))
+		cv.rect(bay.position.x, gy - 0.75, bay.size.x, 1.5, Color("232a2e"))
+	for side: float in [-1.0, 1.0]:   # 坑兩側的燈條
+		var x := bay.get_center().x + side * (bay.size.x * 0.5 + 2.5)
+		for k in 4:
+			var y := bay.position.y + 6 + k * (bay.size.y - 12) / 3.0
+			cv.rect(x - 1.5, y - 2.5, 3, 5, accent.darkened(0.15 if k % 2 == 0 else 0.35))
+	# 出口閘門：坑下方的警示帶，中間一道門縫
+	var gate_y := bay.end.y + 9
+	cv.rect(bay.position.x - 2, gate_y, bay.size.x + 4, 13, M_SHADOW)
+	cv.hazard(bay.position.x, gate_y + 2, bay.size.x, 9, 6.0)
+	cv.rect(bay.get_center().x - 7, gate_y + 1, 14, 11, Color("1a1d1a"))
+	cv.rect(bay.get_center().x - 5, gate_y + 5, 10, 3, accent)
+
+
+## 輕型兵工廠：單層裝甲，青色燈，左上一個銅料斗，右上一盞狀態燈。
+func factory() -> Image:
+	var cv := Canvas.new(128, 128, SS)
+	_factory_frame(cv, LIGHT_UNIT, false)
+	cv.chamfer(10, 9, 28, 18, 4, M_SHADOW)   # 銅料斗
+	cv.rect(13, 12, 22, 12, Color("161613"))
+	for i in 3:
+		cv.rect(15 + i * 7, 14, 4, 8, COPPER_ACCENT.darkened(0.1 + 0.12 * i))
+	for i in 4:   # 頂部散熱孔
+		cv.rect(48 + i * 9, 11, 6, 13, M_DARK)
+		cv.rect(48 + i * 9, 11, 6, 3, M_SHADOW)
+	cv.circle(105, 17, 7, M_SHADOW)
+	cv.circle(105, 17, 5, LIGHT_UNIT)
+	cv.circle(103.5, 15.5, 2, Color("e6fffb"))
+	_rivets_square(cv, 11, 128, 2.6)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 124
+	cv.grime(rng, 0.045)
+	return cv.finish()
+
+
+## 重型兵工廠：加厚的外框和兩側的裝甲肋，藍色燈，上方兩個料斗（銅、合金）。
+func heavy_factory() -> Image:
+	var cv := Canvas.new(128, 128, SS)
+	_factory_frame(cv, HEAVY_UNIT, true)
+	for side: float in [9.0, 111.0]:   # 兩側的裝甲肋
+		for k in 4:
+			var y := 32.0 + k * 17.0
+			cv.chamfer(side, y, 8, 12, 2, M_SHADOW)
+			cv.rect(side + 1.5, y + 1.5, 5, 9, M_MID)
+	for spot: Array in [[12.0, COPPER_ACCENT], [88.0, ALLOY]]:   # 銅料斗、合金料斗
+		var x: float = spot[0]
+		var col: Color = spot[1]
+		cv.chamfer(x, 9, 28, 18, 4, M_SHADOW)
+		cv.rect(x + 3, 12, 22, 12, Color("161613"))
+		for i in 3:
+			cv.rect(x + 5 + i * 7, 14, 4, 8, col.darkened(0.1 + 0.12 * i))
+	cv.chamfer(52, 10, 24, 15, 3, M_SHADOW)   # 中間的狀態燈
+	cv.rect(55, 13, 18, 9, Color("10181f"))
+	cv.rect(57, 15, 6, 5, HEAVY_UNIT)
+	cv.rect(65, 15, 6, 5, HEAVY_UNIT.darkened(0.45))
+	_rivets_square(cv, 12, 128, 3.0)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 125
+	cv.grime(rng, 0.05)
+	return cv.finish()
+
+
+## 輕型兵種（俯視、朝上）：四輪偵察車，車身窄、前面一根短槍管，青色的座艙條和車燈。
+func unit_light() -> Image:
+	var cv := Canvas.new(64, 64, SS)
+	for p: Vector2 in [Vector2(17, 19), Vector2(47, 19), Vector2(17, 46), Vector2(47, 46)]:   # 四個輪子
+		cv.chamfer(p.x - 5, p.y - 7, 10, 14, 3, M_SHADOW)
+		cv.chamfer(p.x - 4, p.y - 6, 8, 12, 2.5, TRACK)
+		for k in 3:
+			cv.rect(p.x - 4, p.y - 4 + k * 4, 8, 1.2, Color("3a3d33"))
+	cv.line(Vector2(32, 15), Vector2(32, 3), 6, M_SHADOW)   # 槍管
+	cv.line(Vector2(32, 15), Vector2(32, 4), 3.5, M_HI)
+	cv.chamfer(20, 12, 24, 42, 7, M_SHADOW)   # 車身
+	cv.chamfer(21.5, 13.5, 21, 39, 6, M_BASE)
+	cv.chamfer(21.5, 13.5, 21, 6, 3, M_LIGHT)
+	cv.chamfer(25, 24, 14, 11, 3, Color("123a37"))   # 座艙
+	cv.rect(26.5, 25.5, 11, 3, LIGHT_UNIT)
+	cv.rect(26, 44, 12, 4, HAZARD_Y)
+	for x: float in [24.0, 40.0]:   # 車燈
+		cv.circle(x, 15.5, 1.8, Color("e6fffb"))
+	cv.circle(32, 39, 2.2, RIVET)
+	return cv.finish()
+
+
+## 重型兵種（俯視、朝上）：兩條履帶夾著車身，中間的砲塔加一根長砲管，藍色燈。
+func unit_heavy() -> Image:
+	var cv := Canvas.new(64, 64, SS)
+	for x: float in [6.0, 47.0]:   # 履帶
+		cv.chamfer(x - 1, 8, 13, 50, 4, M_SHADOW)
+		cv.chamfer(x, 9, 11, 48, 3.5, TRACK)
+		for k in 11:
+			cv.rect(x + 1, 11 + k * 4.3, 9, 1.6, Color("44483d"))
+	cv.chamfer(15, 12, 34, 44, 6, M_SHADOW)   # 車身
+	cv.bevel(16.5, 13.5, 31, 41, 3, M_BASE, M_LIGHT, M_DARK)
+	cv.rect(19, 49, 26, 3.5, HAZARD_Y)
+	cv.rect(19, 50.2, 26, 1.2, HAZARD_K)
+	cv.line(Vector2(32, 30), Vector2(32, 1.5), 7.5, M_SHADOW)   # 砲管
+	cv.line(Vector2(32, 30), Vector2(32, 2.5), 4.5, M_MID)
+	cv.rect(28.5, 2, 7, 4, M_HI)   # 砲口
+	cv.circle(32, 33, 12, M_SHADOW)   # 砲塔
+	cv.shaded_circle(32, 33, 10.5, M_MID)
+	cv.ring(32, 33, 7, 8.5, HEAVY_UNIT.darkened(0.35))
+	cv.circle(32, 33, 4, HEAVY_UNIT)
+	cv.circle(30.8, 31.8, 1.5, Color("e6f4ff"))
+	for p: Vector2 in [Vector2(20, 17), Vector2(44, 17), Vector2(20, 45), Vector2(44, 45)]:
+		cv.rivet(p.x, p.y, 1.4)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 126
+	cv.grime(rng, 0.04)
+	return cv.finish()
+
+
 func outputs() -> Dictionary:
 	return {
 		"res://assets/buildings/wall-armor.png": wall(),
@@ -1224,6 +1355,10 @@ func outputs() -> Dictionary:
 		"res://assets/buildings/power-node.png": power_node(),
 		"res://assets/buildings/spark-tower.png": spark_tower(),
 		"res://assets/buildings/mender.png": mender(),
+		"res://assets/buildings/factory.png": factory(),
+		"res://assets/buildings/heavy-factory.png": heavy_factory(),
+		"res://assets/units/unit-light.png": unit_light(),
+		"res://assets/units/unit-heavy.png": unit_heavy(),
 	}
 
 

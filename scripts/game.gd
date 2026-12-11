@@ -38,6 +38,10 @@ const GENERATOR := preload("res://assets/buildings/generator.png")
 const POWER_NODE := preload("res://assets/buildings/power-node.png")
 const SPARK_TOWER := preload("res://assets/buildings/spark-tower.png")
 const MENDER := preload("res://assets/buildings/mender.png")
+const FACTORY := preload("res://assets/buildings/factory.png")
+const HEAVY_FACTORY := preload("res://assets/buildings/heavy-factory.png")
+const UNIT_LIGHT := preload("res://assets/units/unit-light.png")
+const UNIT_HEAVY := preload("res://assets/units/unit-heavy.png")
 const C_POWER := Color("f2c14e")   ## 電力：連線、閃電標記
 const Layout = preload("res://scripts/sprite_layout.gd")   ## 火光、水位、水道、旋翼在貼圖上的位置（tools/art_gen.gd 也用）
 const TS := 32.0                 ## 每格像素
@@ -1346,51 +1350,52 @@ func _draw_building(b: World.Building) -> void:
 		draw_rect(Rect2(r.position + Vector2(2, -5), Vector2(w * b.hp / b.max_hp, 3)), Color("6bff8a"))
 
 
-## 兵工廠：深色底座加兵種顏色的外框，中間的兵種剪影隨生產進度放大，底下一條進度條；
-## 材料不夠、到上限或沒有空格時剪影變暗，右上角一個紅點。
-func _draw_factory(b: World.Building, r: Rect2, c: Vector2) -> void:
-	var unit_def: Dictionary = defs.units[defs.buildings[b.type].unit]
+## 兵種的貼圖：重型一張，其他（輕型、自訂的兵種）用輕型那張。
+static func unit_texture(unit_type: String) -> Texture2D:
+	return UNIT_HEAVY if unit_type == "heavy" else UNIT_LIGHT
+
+
+## 兵工廠：貼圖（生產重型的用重型兵工廠那張），組裝坑裡畫生產中兵種的全息影像（隨進度變大、變亮）和進度條；
+## 材料不夠、到上限或沒有空格時右上角一個燈號（黃：等材料，紅：卡住）。
+func _draw_factory(b: World.Building, r: Rect2, _c: Vector2) -> void:
+	var unit_type: String = defs.buildings[b.type].unit
+	var unit_def: Dictionary = defs.units[unit_type]
 	var col := Color(unit_def.color)
-	var heavy: bool = b.type == "heavy_factory"
-	draw_rect(r.grow(-1.5), Color("2f343d"))
-	draw_rect(r.grow(-1.5), col.darkened(0.3), false, 3.0 if heavy else 2.0)
-	draw_rect(r.grow(-7.0), Color("1a2029"))
-	var frac := clampf(b.progress / float(unit_def.build_time), 0.0, 1.0)
-	var status := "" if b.site else world.factory_status(b)
-	var active := status == "Building"
-	var shade := Color.WHITE if active else Color(0.55, 0.55, 0.55)
-	_draw_unit_shape(c, 0.0, TS * (0.12 + 0.14 * frac) * (1.3 if heavy else 1.0), col * shade, false)
-	if b.site:
+	draw_texture_rect(HEAVY_FACTORY if unit_type == "heavy" else FACTORY, r, false)
+	if b.site:   # 工地：只畫外觀
 		return
-	var bar := Rect2(r.position + Vector2(4, r.size.y - 7), Vector2(r.size.x - 8, 3))
+	var bay := Rect2(r.position + Layout.FACTORY_BAY.position * r.size, Layout.FACTORY_BAY.size * r.size)
+	var frac := clampf(b.progress / float(unit_def.build_time), 0.0, 1.0)
+	var status := world.factory_status(b)
+	var active := status == "Building"
+	if frac > 0.0:
+		var side := bay.size.x * (0.5 + 0.45 * frac)
+		var tint := Color(col, 0.3 + 0.6 * frac) if active else Color(0.6, 0.6, 0.6, 0.45)
+		draw_texture_rect(unit_texture(unit_type), Rect2(bay.get_center() - Vector2(side, side) * 0.5, Vector2(side, side)), false, tint)
+	var bar := Rect2(bay.position + Vector2(1.5, bay.size.y - 3.5), Vector2(bay.size.x - 3.0, 2.5))
 	draw_rect(bar, Color(0, 0, 0, 0.7))
 	draw_rect(Rect2(bar.position, Vector2(bar.size.x * frac, bar.size.y)), col)
 	if not active:
 		draw_circle(r.position + Vector2(r.size.x - 7, 7), 3.5, Color("ff5a4d") if status != "Waiting for resources" else Color("e0b040"))
 
 
-## 兵種的外形：尖端朝 heading 的三角形（和圓形的蟲子一眼就分得出來）。heading 的算法同 Enemy（Vector2.UP 轉這個角度）。
-func _draw_unit_shape(p: Vector2, heading: float, rad: float, col: Color, heavy: bool) -> void:
-	var dir := Vector2.UP.rotated(heading)
-	var perp := Vector2(-dir.y, dir.x)
-	var tri := PackedVector2Array([p + dir * rad * 1.5, p - dir * rad * 0.9 + perp * rad * 1.0, p - dir * rad * 0.9 - perp * rad * 1.0])
-	draw_colored_polygon(tri, col)
-	draw_polyline(PackedVector2Array([tri[0], tri[1], tri[2], tri[0]]), col.lightened(0.55), 2.0)
-	if heavy:
-		draw_circle(p, rad * 0.35, col.darkened(0.45))
-
-
+## 兵種：貼圖朝 heading 轉（貼圖朝上，heading 的算法同 Enemy），底下一個影子；開火時砲口一閃，受傷時頭上一條 HP。
 func _draw_unit(u: World.Unit) -> void:
 	var p := u.pos * TS
-	var rad := u.radius * TS
+	var side := u.radius * 2.0 * Layout.UNIT_SPRITE * TS
 	var col := Color(defs.units[u.type].color)
-	_draw_unit_shape(p, u.heading, rad, col, u.type == "heavy")
+	draw_circle(p + Vector2(2, 3), side * 0.32, Color(0, 0, 0, 0.25))
+	draw_set_transform_matrix(Transform2D(u.heading, p))
+	draw_texture_rect(unit_texture(u.type), Rect2(-side * 0.5, -side * 0.5, side, side), false)
+	draw_set_transform_matrix(Transform2D.IDENTITY)
 	if u.flash > 0.0:
 		var dir := Vector2.UP.rotated(u.heading)
-		draw_circle(p + dir * rad * 1.7, rad * (0.25 + 2.0 * u.flash), Color(1, 1, 0.8, u.flash / 0.12))
+		draw_circle(p + dir * side * 0.52, side * (0.08 + 0.6 * u.flash), Color(1, 1, 0.8, u.flash / 0.12))
 	if u.hp < u.max_hp:
-		draw_rect(Rect2(p + Vector2(-rad, -rad - 7), Vector2(rad * 2, 3)), Color(0, 0, 0, 0.6))
-		draw_rect(Rect2(p + Vector2(-rad, -rad - 7), Vector2(rad * 2 * u.hp / u.max_hp, 3)), col)
+		var bar_w := side * 0.8
+		var top := p + Vector2(-bar_w * 0.5, -side * 0.5 - 5)
+		draw_rect(Rect2(top, Vector2(bar_w, 3)), Color(0, 0, 0, 0.6))
+		draw_rect(Rect2(top, Vector2(bar_w * u.hp / u.max_hp, 3)), col)
 
 
 ## 敵方建築：壓暗加紅色外框（敵方核心的外框更粗），一眼就看得出是誰的。
