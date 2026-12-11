@@ -9,9 +9,6 @@ var game: Node2D
 var root: Control
 var resource_counts: Dictionary = {}
 var core_label: Label
-var enemy_label: Label    ## 突擊關：敵方核心的耐久
-var units_label: Label    ## 突擊關：我方兵種數量
-var top_row: HBoxContainer
 var wave_label: Label
 var btn_pause: Button
 var btn_speed: Button
@@ -86,17 +83,8 @@ func _build_top_bar() -> void:
 	row.add_child(resources)
 	for item in game.defs.items:
 		resources.add_child(_resource_counter(item))
-	top_row = row
 	core_label = Label.new()
 	row.add_child(core_label)
-	enemy_label = Label.new()
-	enemy_label.add_theme_color_override("font_color", Color("ff8a80"))
-	enemy_label.visible = false
-	row.add_child(enemy_label)
-	units_label = Label.new()
-	units_label.add_theme_color_override("font_color", Color("7ff5ff"))
-	units_label.visible = false
-	row.add_child(units_label)
 	wave_label = Label.new()
 	wave_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(wave_label)
@@ -277,13 +265,8 @@ func _help_text() -> String:
 		"X: demolish tool (click or drag)    Q / Esc: cancel",
 		"Space / P: pause    F: 2x speed    N: next wave",
 		"Goal: drills → conveyors → core; turrets need ammo by conveyor",
-		goal_text(game.world),
+		"Survive %d waves to win" % game.world.max_wave,
 	]
-	if game.world.is_assault():   # 突擊關多了兵工廠和兵種的說明：兩行併成一行，說明面板的高度和第 2 關差不多
-		lines.remove_at(lines.size() - 4)   # 拿掉 "X: demolish tool ..." 那行，併進上一行
-		lines[lines.size() - 4] = "Right click: cancel, or demolish with nothing selected    X: demolish tool    Q / Esc: cancel"
-	if types.has("factory") or types.has("heavy_factory"):
-		lines.insert(lines.size() - 1, "Factories: feed copper (heavy: copper + alloy) by conveyor; their units attack the enemy base on their own")
 	if types.has("pump") and types.has("generator"):   # 同一行，說明面板不會壓到建造選單
 		lines.insert(lines.size() - 1, "Water boosts drills and turrets; coal generators + nodes power spark towers")
 	elif types.has("pump"):
@@ -292,52 +275,6 @@ func _help_text() -> String:
 		lines.insert(lines.size() - 1, "Power: coal generators + nodes run spark towers and repair beacons")
 	return "
 ".join(lines)
-
-
-## 這一關的目標（說明面板最後一行）。
-static func goal_text(w) -> String:
-	if w.is_assault():
-		return "Destroy every enemy core to win; bugs keep attacking your base"
-	return "Survive %d waves to win" % w.max_wave
-
-
-## 頂欄的波次文字。突擊關的波次只是壓力，打完不會獲勝，所以不寫 "Final wave"。
-static func wave_text(w) -> String:
-	var remaining: int = w.enemies.size() + w.spawn_queue.size()
-	var text := "Wave %d/%d" % [w.wave, w.max_wave]
-	if w.wave < w.max_wave:
-		text += "   Next wave in %d s" % ceili(maxf(w.wave_timer, 0.0))
-	elif not w.is_assault():
-		text += "   Final wave"
-	return text + "   Enemies %d   Kills %d" % [remaining, w.kills]
-
-
-## 突擊關頂欄：敵方核心耐久（有好幾個核心時加總）。
-static func enemy_core_text(w) -> String:
-	if w.enemy_cores.is_empty():
-		return "Enemy core destroyed"
-	var hp := 0.0
-	var max_hp := 0.0
-	for c in w.enemy_cores:
-		hp += c.hp
-		max_hp += c.max_hp
-	var label := "Enemy core" if w.enemy_cores.size() == 1 else "Enemy cores (%d)" % w.enemy_cores.size()
-	return "%s %d/%d" % [label, ceili(hp), int(max_hp)]
-
-
-static func units_text(w) -> String:
-	return "Units %d/%d" % [w.units.size(), w.unit_cap]
-
-
-## 結束畫面的標題和統計 [title, stats, won]。
-static func end_text(w) -> Array:
-	var won: bool = w.state == "won"
-	if w.is_assault():
-		var seconds := int(w.time)
-		return ["Enemy core destroyed!" if won else "Your core was destroyed",
-				"Time %d:%02d   Units built %d   Units lost %d   Kills %d   Wave %d/%d" % [seconds / 60, seconds % 60, w.units_built, w.units_lost, w.kills, w.wave, w.max_wave], won]
-	return ["Victory! The core is safe" if won else "The core was destroyed",
-			"Reached wave %d   Kills %d   Time %d s" % [w.wave, w.kills, int(w.time)], won]
 
 
 ## 換關卡後更新建造列與說明。
@@ -441,13 +378,14 @@ func update_view() -> void:
 		var count: Label = resource_counts[item]
 		count.text = str(w.resources.get(item, 0))
 	core_label.text = "Core %d/%d" % [ceili(w.core.hp), int(w.core.max_hp)]
-	var assault: bool = w.is_assault()
-	enemy_label.visible = assault
-	units_label.visible = assault
-	if assault:
-		enemy_label.text = enemy_core_text(w)
-		units_label.text = units_text(w)
-	wave_label.text = wave_text(w)
+	var remaining: int = w.enemies.size() + w.spawn_queue.size()
+	var wave_text := "Wave %d/%d" % [w.wave, w.max_wave]
+	if w.wave < w.max_wave:
+		wave_text += "   Next wave in %d s" % ceili(maxf(w.wave_timer, 0.0))
+	else:
+		wave_text += "   Final wave"
+	wave_text += "   Enemies %d   Kills %d" % [remaining, w.kills]
+	wave_label.text = wave_text
 	btn_wave.disabled = w.wave >= w.max_wave
 	btn_pause.text = "Resume (Space)" if game.paused else "Pause (Space)"
 	btn_speed.text = "Speed %dx (F)" % game.speed_mult
@@ -474,7 +412,7 @@ func update_view() -> void:
 		_set_info_color(Color("e6edf5"))
 	if w.state != "playing" and not end_layer.visible:
 		end_layer.visible = true
-		var texts := end_text(w)
-		end_title.text = texts[0]
-		end_title.add_theme_color_override("font_color", Color("7dffa0") if texts[2] else Color("ff6b6b"))
-		end_stats.text = texts[1]
+		var won: bool = w.state == "won"
+		end_title.text = "Victory! The core is safe" if won else "The core was destroyed"
+		end_title.add_theme_color_override("font_color", Color("7dffa0") if won else Color("ff6b6b"))
+		end_stats.text = "Reached wave %d   Kills %d   Time %d s" % [w.wave, w.kills, int(w.time)]
