@@ -1551,9 +1551,17 @@ func cycle_unloader(b: Building) -> String:
 ## 每秒最多 rate 個（額度最多存 1 個，不會一次送一堆）；不送回倉庫、不送進另一個倉庫，也不從核心拿（#23 的決定）。
 ## 有好幾個倉庫時從那種物品存量最多的拿；下游輪流送；「任何」模式輪流換物品。和其他物流建築一起依位置順序更新。
 func _update_unloader(b: Building, dt: float) -> void:
-	b.unload_budget = minf(b.unload_budget + float(defs.buildings.unloader.rate) * dt, 1.0)
+	b.unload_budget += float(defs.buildings.unloader.rate) * dt
 	if b.unload_budget + TIME_EPS < 1.0:
 		return
+	if _unload_one(b):
+		b.unload_budget -= 1.0   # 留下零頭：連續運作時剛好每秒 rate 個
+	else:
+		b.unload_budget = minf(b.unload_budget, 1.0)   # 送不出去時額度最多存 1 個，不會之後一下子送一堆
+
+
+## 卸貨器送出一個物品；送出了回傳 true。
+func _unload_one(b: Building) -> bool:
 	var sources: Array = []
 	var targets: Array = []   # [方向索引, 建築]
 	for dir in 4:
@@ -1566,7 +1574,7 @@ func _update_unloader(b: Building, dt: float) -> void:
 		else:
 			targets.append([dir, nb])
 	if sources.is_empty() or targets.is_empty():
-		return
+		return false
 	var kinds: Array = defs.items.keys()
 	var order: Array = [b.unload_item] if b.unload_item != "" else []
 	if order.is_empty():
@@ -1584,10 +1592,10 @@ func _update_unloader(b: Building, dt: float) -> void:
 			for t in targets:
 				if t[0] == dir and offer(t[1], item, b.pos):
 					from.inv[item] -= 1
-					b.unload_budget -= 1.0
 					b.next_out = (dir + 1) % 4
 					b.next_item = (kinds.find(item) + 1) % kinds.size()
-					return
+					return true
+	return false
 
 
 func _update_drill(b: Building, dt: float) -> void:
@@ -1634,7 +1642,8 @@ func water_room(b: Building, from_cell: Vector2i) -> float:
 	var d: Dictionary = defs.buildings[b.type]
 	if b.type == "pipe" and from_cell == b.pos + DIRS[b.rot]:
 		return 0.0
-	var cap := float(d.get("water_tank", d.get("capacity", 0.0)))   # 耗水建築的水槽、水管或儲水槽的容量
+	# 耗水建築的水槽，或水管、儲水槽的容量。只有水管和儲水槽的 capacity 是水量（交叉器、倉庫的 capacity 是物品，不收水）
+	var cap := float(d.water_tank) if d.has("water_tank") else (float(d.capacity) if b.type == "pipe" or b.type == "tank" else 0.0)
 	return maxf(cap - b.water, 0.0)
 
 

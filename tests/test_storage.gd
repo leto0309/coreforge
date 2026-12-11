@@ -32,6 +32,7 @@ func _initialize() -> void:
 		"test_destroyed_container_loses_items",
 		"test_cycle_and_levels",
 		"test_validation",
+		"test_no_water_into_storage",
 	]
 	for t in tests:
 		var before := failures
@@ -163,7 +164,8 @@ func test_unloader_rate() -> void:
 	var rate := int(defs.buildings.unloader.rate)
 	check(per_second >= rate - 1 and per_second <= rate, "每秒 %d 個左右 (%d)" % [rate, per_second])
 	run(w, 2.0)
-	check(int(w.resources.copper - before) <= rate * 3, "3 秒不超過 %d 個（額度最多存 1 個）" % (rate * 3))
+	var three := int(w.resources.copper - before)
+	check(three >= rate * 3 - 1 and three <= rate * 3, "連續 3 秒剛好約 %d 個（零頭不會丟掉）(%d)" % [rate * 3, three])
 
 
 func test_unloader_never_into_containers_or_from_core() -> void:
@@ -242,7 +244,8 @@ func test_unloader_sources_and_targets() -> void:
 	fill(w3, late, "copper", 100)
 	var before: int = w3.resources.copper
 	run(w3, 1.0)
-	check(int(w3.resources.copper - before) <= int(defs.buildings.unloader.rate), "空等之後第一秒也不超過 %d 個 (%d)" % [int(defs.buildings.unloader.rate), w3.resources.copper - before])
+	var burst := int(w3.resources.copper - before)
+	check(burst <= int(defs.buildings.unloader.rate) + 1, "空等之後第一秒最多多 1 個（存著的額度）：不超過 %d 個 (%d)" % [int(defs.buildings.unloader.rate) + 1, burst])
 	# 兩個下游：輪流送
 	var w2 := blank_world()
 	var box := put(w2, "container", Vector2i(10, 5))
@@ -316,50 +319,63 @@ func _signature(w: World) -> String:
 
 
 func test_teams_and_sites() -> void:
+	# 來源：敵方的倉庫比玩家的多，也不從它拿
 	var w := blank_world()
 	var enemy_box := w.add_enemy_building("container", Vector2i(10, 4))
-	enemy_box.inv["copper"] = 30   # 比玩家的倉庫多：會挑存量多的，所以一定要擋陣營
-	var enemy_turret := w.add_enemy_building("turret", Vector2i(12, 5))
+	enemy_box.inv["copper"] = 30
 	var box := put(w, "container", Vector2i(10, 6))
 	fill(w, box, "copper", 20)
 	put(w, "unloader", Vector2i(10, 5)).unload_item = "copper"
-	put(w, "unloader", Vector2i(11, 5)).unload_item = "copper"   # 左邊是上一個卸貨器（不是倉庫），右邊是敵方砲塔
-	put(w, "conveyor", Vector2i(9, 5), 2)   # 第一個卸貨器的下游：往左走的輸送帶
+	put(w, "conveyor", Vector2i(9, 5), 2)   # 下游：往左走的輸送帶
 	run(w, 2.0)
 	check(enemy_box.inv.copper == 30 and box.inv.copper < 20, "不從敵方的倉庫拿，只拿自己的 (敵方 %d，自己 %d)" % [enemy_box.inv.copper, box.inv.copper])
-	check(enemy_turret.ammo == int(w.rules.max_ammo), "不送給敵方建築（敵方砲塔的彈藥本來就是滿的）")
 	check(not w.offer(enemy_box, "copper", Vector2i(-1, -1)), "敵方倉庫不收玩家的貨")
-	# 工地（第 2 關，有無人機）：還沒蓋好的倉庫不收、不當來源；還沒蓋好的下游不收
-	var w2 := World.new(defs, World.DEFAULT_W, World.DEFAULT_H, World.DEFAULT_SEED, true, defs.levels[1])
-	w2.wave_timer = 1.0e6
-	w2.resources.copper = 5000
-	w2.resources.ingot = 500
+	# 下游：唯一的鄰居是有空間的敵方建築（敵方的倉庫不算下游，所以用敵方輸送帶），不會送過去
+	var w1 := blank_world()
+	var mine := put(w1, "container", Vector2i(10, 5))
+	fill(w1, mine, "copper", 20)
+	put(w1, "unloader", Vector2i(11, 5)).unload_item = "copper"
+	var enemy_belt := w1.add_enemy_building("conveyor", Vector2i(12, 5))
+	run(w1, 1.0)
+	check(mine.inv.copper == 20 and enemy_belt.items.is_empty(), "不送給敵方建築 (倉庫 %d，敵方輸送帶 %d 個)" % [mine.inv.copper, enemy_belt.items.size()])
+	# 工地（第 2 關，有無人機）：三種情況分開測，無人機飛遠，工地不會途中完工
+	check(_site_case("container") == 20, "倉庫是工地：不取貨")
+	check(_site_case("turret") == 20, "下游是工地：不出貨")
+	check(_site_case("unloader") == 20, "卸貨器是工地：不運作")
+	check(_site_case("") < 20, "對照組：全部蓋好就會卸貨")
+
+
+## 第 2 關：倉庫（20 銅）、卸貨器、砲塔排成一列，site_type 那一棟留在工地，其他蓋好；跑 1 秒，回傳倉庫剩的銅。
+func _site_case(site_type: String) -> int:
+	var w := World.new(defs, World.DEFAULT_W, World.DEFAULT_H, World.DEFAULT_SEED, true, defs.levels[1])
+	w.wave_timer = 1.0e6
+	w.resources.copper = 5000
+	w.resources.ingot = 500
 	var row := Vector2i(-1, -1)
-	var home: Vector2i = w2.core.pos
+	var home: Vector2i = w.core.pos
 	for y in range(home.y - 6, home.y + 9):
 		for x in range(home.x - 8, home.x + 8):
 			var ok := true
 			for dx in 3:
-				ok = ok and w2.can_place("wall", Vector2i(x + dx, y)) == ""
+				ok = ok and w.can_place("wall", Vector2i(x + dx, y)) == ""
 			if ok and row.x < 0:
 				row = Vector2i(x, y)
-	check(row.x >= 0, "核心附近找到三格空地")
-	w2.place("unloader", row + Vector2i(1, 0))
-	w2.finish_all_sites()
-	w2.building_at(row + Vector2i(1, 0)).unload_item = "copper"
-	w2.place("container", row)
-	w2.place("turret", row + Vector2i(2, 0))
-	var site_box := w2.building_at(row)
-	var site_turret := w2.building_at(row + Vector2i(2, 0))
-	check(site_box.site and site_turret.site, "倉庫和砲塔還是工地")
-	check(not w2.offer(site_box, "copper", Vector2i(-1, -1)), "倉庫工地不收貨")
-	site_box.inv["copper"] = 10
-	w2.step()
-	check(site_box.inv.copper == 10, "倉庫工地不當來源")
-	check(site_turret.ammo == 0, "砲塔工地沒有收到彈藥")
-	w2.finish_all_sites()
-	run(w2, 1.0)
-	check(site_box.inv.copper < 10 and site_turret.ammo > 0, "蓋好之後就開始卸貨 (倉庫剩 %d，砲塔彈藥 %d)" % [site_box.inv.copper, site_turret.ammo])
+	var layout := [["container", row], ["unloader", row + Vector2i(1, 0)], ["turret", row + Vector2i(2, 0)]]
+	for e in layout:
+		if e[0] != site_type:
+			w.place(e[0], e[1])
+	w.finish_all_sites()
+	for e in layout:
+		if e[0] == site_type:
+			w.place(e[0], e[1])
+	w.drone_pos = Vector2(home) + Vector2(1.5, 1.5)
+	w.drone_range = 0.5   # 工地都在範圍外：不會途中完工
+	var box := w.building_at(row)
+	box.inv["copper"] = 20
+	w.building_at(row + Vector2i(1, 0)).unload_item = "copper"
+	check(site_type == "" or w.building_at(layout.filter(func(e): return e[0] == site_type)[0][1]).site, "%s 是工地" % site_type)
+	run(w, 1.0)
+	return box.inv.copper
 
 
 func test_destroyed_container_loses_items() -> void:
@@ -421,3 +437,23 @@ func test_validation() -> void:
 		if lv.has("buildable"):
 			lv.buildable = lv.buildable.filter(func(t): return t != "container" and t != "unloader")
 	check(Defs.validate(old) == "", "沒有倉儲的舊資料通過：%s" % Defs.validate(old))
+
+
+## 倉庫和交叉器的 capacity 是物品，不是水：幫浦、儲水槽、水管都不會把水灌進去。
+func test_no_water_into_storage() -> void:
+	var w := blank_world()
+	var box := put(w, "container", Vector2i(10, 5))
+	var junction := put(w, "junction", Vector2i(14, 5))
+	check(w.water_room(box, Vector2i(9, 5)) == 0.0 and w.water_room(junction, Vector2i(13, 5)) == 0.0, "倉庫、交叉器不收水")
+	check(not w.accepts_water(box) and not w.accepts_water(junction), "拖曳水管不會接上倉庫和交叉器")
+	w.set_terrain(Vector2i(10, 4), World.T_WATER)
+	put(w, "pump", Vector2i(10, 4))             # 幫浦在倉庫上面
+	var tank := put(w, "tank", Vector2i(11, 5))  # 儲水槽在倉庫右邊
+	tank.water = 20.0
+	var pipe := put(w, "pipe", Vector2i(9, 5), 0)   # 水管指向倉庫
+	pipe.water = 5.0
+	var pipe2 := put(w, "pipe", Vector2i(13, 5), 0)   # 水管指向交叉器
+	pipe2.water = 5.0
+	run(w, 2.0)
+	check(box.water == 0.0 and junction.water == 0.0, "一滴水都沒進去 (倉庫 %.2f，交叉器 %.2f)" % [box.water, junction.water])
+	check(is_equal_approx(pipe.water, 5.0) and is_equal_approx(pipe2.water, 5.0), "水留在水管裡")
