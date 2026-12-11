@@ -112,7 +112,7 @@ The exe is not code-signed, so Windows SmartScreen may warn you the first time:
 click "More info", then "Run anyway".
 
 Start: pick a level on the title screen. Level 1 has 10 waves; Level 2 adds
-water and power and has 15 stronger waves.
+water and power and has 15 stronger waves; Level 3 is an assault on an enemy base.
 
 Controls: WASD move the builder drone (it builds what you place near it, one
 at a time; the camera follows it, middle drag pans), mouse wheel zoom
@@ -132,7 +132,13 @@ stands on, and demolishing refunds half the cost.
 On Level 2, pumps and pipes bring water that speeds up drills and turrets,
 and coal generators linked by power nodes run spark towers (no ammo needed)
 and repair beacons.
-Survive the last wave to win. Level 3 (assault) is not finished yet.
+Survive the last wave to win Levels 1 and 2.
+Level 3 (assault): destroy every enemy core to win; bugs keep attacking your
+base in waves, but surviving them does not win. Build a Light Factory (copper)
+or a Heavy Factory (copper + alloy) from the Crafting menu and feed it with
+conveyors; its units walk to the enemy base on their own and attack it. Enemy
+buildings cannot be built on, demolished or replaced. The top bar shows the
+enemy core's HP and your unit count.
 
 $creditsBlock
 "@

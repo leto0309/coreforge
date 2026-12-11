@@ -3,10 +3,11 @@ extends RefCounted
 
 const DEFS_PATH := "res://data/defs.json"
 ## 關卡可以覆寫的 rules 欄位；沒寫的一律沿用 rules。wave_list 只有關卡有。
-const LEVEL_RULE_KEYS := ["start_resources", "first_wave_delay", "wave_interval", "max_wave", "spawn_interval", "hp_growth", "waves", "ore_layout", "wave_list"]
+const LEVEL_RULE_KEYS := ["start_resources", "first_wave_delay", "wave_interval", "max_wave", "spawn_interval", "hp_growth", "waves", "ore_layout", "wave_list", "unit_cap"]
 ## 建造選單的分類（依顯示順序）：id -> 顯示名稱。每個可建造的建築要有 category。
 const CATEGORIES := {"transport": "Transport", "mining": "Mining", "liquid": "Liquid", "power": "Power", "crafting": "Crafting", "turret": "Turrets", "defense": "Defense"}
-const LEVEL_MODES := ["defense", "assault"]   ## assault 的規則尚未實作，目前玩法和 defense 相同
+const ENEMY_BASE_TYPES := ["wall", "turret", "cannon"]   ## 敵方基地可以放的建築（核心另外用 core 指定）
+const LEVEL_MODES := ["defense", "assault"]   ## defense：撐過最後一波並清光蟲子；assault：打爆所有敵方核心（要有 enemy_base）
 
 
 ## 讀取失敗（檔案不存在或 JSON 不合法）時回傳空字典，由呼叫端用 validate() 顯示原因。
@@ -37,6 +38,9 @@ static func validate(defs: Dictionary, strict: bool = true) -> String:
 			return err
 		if not Color.html_is_valid(defs.items[item].color):
 			return "items.%s.color is not a valid color" % item
+	var units_err := _units(defs)   # 兵工廠（buildings 的 unit 欄位）要參照它，所以先檢查
+	if units_err != "":
+		return units_err
 	var common := {"name": TYPE_STRING, "hp": TYPE_FLOAT, "desc": TYPE_STRING}
 	var extra := {
 		"conveyor": {"speed": TYPE_FLOAT},
@@ -75,6 +79,11 @@ static func validate(defs: Dictionary, strict: bool = true) -> String:
 			return "%s.hp must be greater than 0" % path
 		if d.has("build_time") and (typeof(d.build_time) != TYPE_FLOAT or d.build_time < 0.0):
 			return "%s.build_time must be a number of seconds (0 or more)" % path
+		if d.has("unit"):   # 兵工廠：生產 units 裡的哪一種兵種
+			if typeof(d.unit) != TYPE_STRING or typeof(defs.get("units")) != TYPE_DICTIONARY or not defs.units.has(d.unit):
+				return "%s.unit must name an entry of the units section" % path
+			if type == "core":
+				return "%s cannot be a unit factory" % path
 		if (type == "drill" or type == "smelter" or type == "junction") and float(d.time) <= 0.0:   # 動畫以它當除數
 			return "%s.time must be greater than 0" % path
 		if type == "junction" and (d.capacity != floorf(d.capacity) or d.capacity < 1 or d.capacity > 10):
@@ -134,6 +143,38 @@ static func validate(defs: Dictionary, strict: bool = true) -> String:
 	return _levels(defs) if strict else ""
 
 
+const UNIT_KEYS := ["name", "hp", "speed", "radius", "range", "reload", "damage", "build_time", "cost", "color"]
+
+
+## 我方兵種（選填的 units 區塊）：每種要有名稱、數值、成本（至少一種物品）和顏色。
+static func _units(defs: Dictionary) -> String:
+	if not defs.has("units"):
+		return ""
+	if typeof(defs.units) != TYPE_DICTIONARY or defs.units.is_empty():
+		return "units must be a non-empty object"
+	for type in defs.units:
+		var path := "units.%s" % type
+		var u = defs.units[type]
+		var err := _need(u, path, {"name": TYPE_STRING, "hp": TYPE_FLOAT, "speed": TYPE_FLOAT, "radius": TYPE_FLOAT, "range": TYPE_FLOAT,
+				"reload": TYPE_FLOAT, "damage": TYPE_FLOAT, "build_time": TYPE_FLOAT, "cost": TYPE_DICTIONARY, "color": TYPE_STRING})
+		if err != "":
+			return err
+		for key in u:
+			if not UNIT_KEYS.has(key):
+				return "Unknown field %s.%s" % [path, key]
+		for key in ["hp", "speed", "radius", "range", "reload", "damage", "build_time"]:
+			if u[key] <= 0.0:
+				return "%s.%s must be greater than 0" % [path, key]
+		if not Color.html_is_valid(u.color):
+			return "%s.color is not a valid color" % path
+		if u.cost.is_empty():
+			return "%s.cost must list at least one item" % path
+		err = _item_counts(defs, u.cost, "%s.cost" % path, 1)
+		if err != "":
+			return err
+	return ""
+
+
 static func _rules(defs: Dictionary, rules: Dictionary, path: String) -> String:
 	var err := _need(rules, path, {"start_resources": TYPE_DICTIONARY, "first_wave_delay": TYPE_FLOAT, "wave_interval": TYPE_FLOAT, "max_wave": TYPE_FLOAT, "spawn_interval": TYPE_FLOAT, "max_ammo": TYPE_FLOAT, "hp_growth": TYPE_FLOAT, "waves": TYPE_DICTIONARY})
 	if err != "":
@@ -162,6 +203,8 @@ static func _rules(defs: Dictionary, rules: Dictionary, path: String) -> String:
 			return "%s.refund_ratio must be a number from 0 to 1" % path
 		if absf(r * 100.0 - roundf(r * 100.0)) > 1.0e-6:
 			return "%s.refund_ratio must be a whole percent (a multiple of 0.01)" % path
+	if rules.has("unit_cap") and (typeof(rules.unit_cap) != TYPE_FLOAT or rules.unit_cap != floorf(rules.unit_cap) or rules.unit_cap < 1 or rules.unit_cap > 200):
+		return "%s.unit_cap must be a whole number from 1 to 200" % path
 	if rules.has("ore_layout"):
 		err = _ore_layout(rules.ore_layout, "%s.ore_layout" % path)
 		if err != "":
@@ -191,10 +234,12 @@ static func _levels(defs: Dictionary) -> String:
 			return "%s.id \"%s\" is already used by another level" % [path, level.id]
 		ids.append(level.id)
 		for key in level:
-			if not (key in ["id", "name", "description", "mode", "buildable", "water", "map_size", "core_pos", "rock_count", "map_seed", "spawns", "walls"] or key in LEVEL_RULE_KEYS):
+			if not (key in ["id", "name", "description", "mode", "buildable", "water", "map_size", "core_pos", "rock_count", "map_seed", "spawns", "walls", "enemy_base", "terrain"] or key in LEVEL_RULE_KEYS):
 				return "Unknown field %s.%s" % [path, key]
 		if not LEVEL_MODES.has(level.mode):
 			return "%s.mode must be one of: %s" % [path, ", ".join(LEVEL_MODES)]
+		if level.mode == "assault" and not level.has("enemy_base"):
+			return "%s.enemy_base is required in an assault level (the level is won by destroying its core)" % path
 		if level.has("buildable"):
 			err = _buildable_list(defs, level.buildable, "%s.buildable" % path)
 			if err != "":
@@ -206,6 +251,10 @@ static func _levels(defs: Dictionary) -> String:
 		err = _map_fields(level, path)
 		if err != "":
 			return err
+		if level.has("enemy_base"):
+			err = _enemy_base(defs, level, "%s.enemy_base" % path)
+			if err != "":
+				return err
 		var merged: Dictionary = defs.rules.duplicate()
 		for key in LEVEL_RULE_KEYS:
 			if level.has(key):
@@ -263,7 +312,75 @@ static func _map_fields(level: Dictionary, path: String) -> String:
 			var wall = level.walls[i]
 			if typeof(wall) != TYPE_ARRAY or wall.size() < 3 or not _all_positions(wall):
 				return "%s.walls[%d] must list at least 3 [x, y] points between 0 and 1" % [path, i]
+	if level.has("terrain"):
+		return _terrain(level, "%s.terrain" % path)
 	return ""
+
+
+## 雜訊地形：{"scale": 特徵大小（格）, "rock"/"water": 佔全圖的比例, "copper"/"coal": 礦佔空地的比例}，全部選填。
+## 和 rock_count、ore_layout 擇一（地形用雜訊產生，那兩個設定不會生效，寫了容易誤會）。
+static func _terrain(level: Dictionary, path: String) -> String:
+	if typeof(level.terrain) != TYPE_DICTIONARY:
+		return "%s must be an object" % path
+	if level.has("rock_count") or level.has("ore_layout"):
+		return "%s cannot be combined with rock_count or ore_layout" % path
+	var limits := {"scale": [4.0, 64.0], "rock": [0.0, 0.6], "water": [0.0, 0.3], "copper": [0.005, 0.3], "coal": [0.005, 0.3]}
+	for key in level.terrain:
+		if not limits.has(key):
+			return "Unknown field %s.%s" % [path, key]
+		var v = level.terrain[key]
+		if typeof(v) != TYPE_FLOAT or v < limits[key][0] or v > limits[key][1]:
+			return "%s.%s must be a number from %s to %s" % [path, key, limits[key][0], limits[key][1]]
+	return ""
+
+
+## 突擊關的敵方基地：{"core": [x, y], "buildings": [["turret", x, y], ...]}，座標是格子（核心給中心格）。
+## 只檢查格式和互相重疊；放不放得下地圖由 World 產生地圖時回報。
+static func _enemy_base(defs: Dictionary, level: Dictionary, path: String) -> String:
+	if level.mode != "assault":
+		return "%s is only allowed in an assault level" % path
+	var base = level.enemy_base
+	var err := _need(base, path, {"core": TYPE_ARRAY})
+	if err != "":
+		return err
+	for key in base:
+		if not key in ["core", "buildings", "hp_scale", "core_hp"]:
+			return "Unknown field %s.%s" % [path, key]
+	for key in ["hp_scale", "core_hp"]:   # 選填：敵方牆和砲塔的耐久倍率、敵方核心的耐久
+		if base.has(key) and (typeof(base[key]) != TYPE_FLOAT or base[key] <= 0.0 or base[key] > 100000.0):
+			return "%s.%s must be a number greater than 0" % [path, key]
+	if not _is_cell(base.core, 2):
+		return "%s.core must be [x, y]: whole tile numbers, 0 or more" % path
+	var size := int(defs.buildings.core.size)
+	var used := {}
+	for y in size:
+		for x in size:
+			used[Vector2i(int(base.core[0]) - size / 2 + x, int(base.core[1]) - size / 2 + y)] = true
+	var list = base.get("buildings", [])
+	if typeof(list) != TYPE_ARRAY:
+		return "%s.buildings must be a list" % path
+	for i in list.size():
+		var entry = list[i]
+		var entry_path := "%s.buildings[%d]" % [path, i]
+		if typeof(entry) != TYPE_ARRAY or entry.size() != 3 or typeof(entry[0]) != TYPE_STRING or not _is_cell(entry.slice(1), 2):
+			return "%s must be [type, x, y]" % entry_path
+		if not ENEMY_BASE_TYPES.has(entry[0]) or not defs.buildings.has(entry[0]):
+			return "%s: the enemy base can only use: %s" % [entry_path, ", ".join(ENEMY_BASE_TYPES)]
+		var cell := Vector2i(int(entry[1]), int(entry[2]))
+		if used.has(cell):
+			return "%s overlaps the enemy core or another enemy building" % entry_path
+		used[cell] = true
+	return ""
+
+
+## 一串非負的整數（格子座標）。
+static func _is_cell(p, count: int) -> bool:
+	if typeof(p) != TYPE_ARRAY or p.size() != count:
+		return false
+	for v in p:
+		if typeof(v) != TYPE_FLOAT or v != floorf(v) or v < 0.0:
+			return false
+	return true
 
 
 static func _all_positions(list: Array) -> bool:
