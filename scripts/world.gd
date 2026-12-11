@@ -346,8 +346,6 @@ func generate_map() -> String:
 	if not terrain.has(T_COPPER) or not terrain.has(T_COAL):
 		return "No room for both copper and coal ore on a %dx%d map; check rules.ore_layout" % [w, h]
 	_fill_water(keep_clear)
-	if level.has("water") and not terrain.has(T_WATER):
-		return "No room for water on a %dx%d map; check the level's water list" % [w, h]
 	if place_core(core_pos) == null:
 		return "Cannot place the core"
 	for y in range(core_pos.y, core_pos.y + cs):   # 核心（也是無人機的起點）不能在敵人出生區裡
@@ -359,6 +357,8 @@ func generate_map() -> String:
 		return base_error
 	if noisy and not enemy_cores.is_empty():   # 敵方基地清掉周圍的岩石，可能開出被岩石圍住的小塊空地：再填一次
 		_fill_unreachable(core_pos + Vector2i(cs / 2, cs / 2))
+	if level.has("water") and not terrain.has(T_WATER):   # 敵方基地會把範圍裡的水填掉：基地放好才檢查
+		return "No room for water on a %dx%d map; check the level's water list" % [w, h]
 	if noisy and float(_noise_params().water) > 0.0 and not terrain.has(T_WATER):   # 基地和死角都處理完才檢查
 		return "No room for water on a %dx%d map; check the level's terrain.water" % [w, h]
 	recompute_flow()

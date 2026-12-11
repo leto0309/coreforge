@@ -318,6 +318,10 @@ func test_enemy_base_placement_errors() -> void:
 	island.water = [{"pos": [0.6, 0.15], "radius": [3.0, 2.0]}]
 	var w4 := World.new(defs, World.DEFAULT_W, World.DEFAULT_H, World.DEFAULT_SEED, true, island)
 	check(w4.error == "" and w4.unit_flow_at(w4.core.pos + Vector2i(1, 1)) < World.INF, "基地在岸上：兵種走得到 (%s)" % w4.error)
+	# 唯一的湖整個在敵方基地範圍裡：基地把它填成地面，地圖就沒有水了 → 回報，不會默默變成沒水的關卡
+	island.water = [{"pos": [0.875, 0.5], "radius": [1.0, 1.0]}]
+	var w5 := World.new(defs, World.DEFAULT_W, World.DEFAULT_H, World.DEFAULT_SEED, true, island)
+	check(w5.error.contains("No room for water"), "湖在基地裡被填掉：%s" % w5.error)
 
 
 func test_hover_and_drag_rules() -> void:
