@@ -3,7 +3,7 @@
 **English** | [繁體中文](README.md)
 
 A 2D factory-automation + tower-defense game, built with Godot 4.7 (GDScript) as a final project.
-Mine ore, lay conveyor belts, smelt alloy, build turrets, and protect your core from waves of bugs. The title screen offers three levels: Level 1 (10 waves), Level 2 (water, power and 15 stronger waves) and Level 3 (assault, not finished yet).
+Mine ore, lay conveyor belts, smelt alloy, build turrets, and protect your core from waves of bugs. The title screen offers three levels: Level 1 (10 waves), Level 2 (water, power and 15 stronger waves) and Level 3 (assault: destroy the enemy base).
 
 ![Gameplay](docs/screenshot.png)
 
@@ -29,7 +29,7 @@ Automated tests (requires PowerShell 7.2 or later):
 pwsh scripts/test.ps1
 ```
 
-The tests run in this order: import the project → simulation rule tests (`tests/test_world.gd`) → water and Level 2 tests (`tests/test_water.gd`) → input and level-select tests (`tests/test_input.gd`) → main-scene smoke test (`tests/smoke.gd`, which checks that a production line really delivers ore and that a wave really spawns enemies) → release self-check mode.
+The tests run in this order: import the project → simulation rule tests (`tests/test_world.gd`) → water and Level 2 tests (`tests/test_water.gd`) → enemy base tests (`tests/test_enemy_base.gd`) → unit factory tests (`tests/test_units.gd`) → Level 3 terrain tests (`tests/test_terrain.gd`) → Level 3 win/loss and HUD text tests (`tests/test_assault.gd`) → Level 3 screen tests (`tests/test_assault_ui.gd`) → input and level-select tests (`tests/test_input.gd`) → main-scene smoke test (`tests/smoke.gd`, which checks that a production line really delivers ore and that a wave really spawns enemies) → release self-check mode.
 Any script error or timeout fails the run.
 
 ## Export a Windows build
@@ -89,7 +89,12 @@ To check a release by hand: unzip the zip from `dist/`, open PowerShell in the u
 - **Water (Level 2 and 3)**: only a **pump** can be built on water tiles. Pipes carry water to neighboring buildings (one tile per step; rotatable, drag to place, re-rotate in place), and a **water tank** stores up to 1000 units. Drills run 2x faster and turrets and cannons reload in 0.6x the time while boosted; boosting uses up water, and without water they return to normal speed. Enemies cannot cross water.
 - **Power (Level 2 and 3)**: feed coal by conveyor into a **coal generator** (it burns 1 coal every 2 s and makes 6 power/s while burning). A **power node** automatically links, when placed, to unlinked power buildings and other nodes within 6 tiles (up to 8 links), and power buildings placed later link to the nearest node; linked buildings form a grid. A grid's satisfaction is production ÷ use (at most 100%), and every consumer on it works at that rate: the **spark tower** (3 power/s, no ammo, its spark jumps to 2 more enemies) and the **repair beacon** (1 power/s, repairs buildings within 4 tiles by 12% every 2 s). Underpowered buildings show a yellow lightning mark, unpowered ones a red one; hovering shows the grid's production and use.
 - **Levels**: each level has its own name, description, mode (defense or assault), buildable list and waves; anything it does not set falls back to `rules`. Level 1 plays as before; Level 2 is a 48x48 map with two enemy spawns and hand-drawn walls.
-- **Win/lose**: in a defense level, survive the last wave (10 in Level 1, 15 in Level 2) and clear every enemy to win; you lose if the core's HP reaches zero. The end screen offers Restart (same level) and Level select.
+- **Win/lose**: in a defense level, survive the last wave (10 in Level 1, 15 in Level 2) and clear every enemy to win; you lose if the core's HP reaches zero. In the assault level (Level 3) you win by destroying **every enemy core**; surviving the bug waves does not win it. The end screen offers Restart (same level) and Level select; in Level 3 it also shows the time, units built and units lost.
+- **Level 3 map**: generated from noise, like Mindustry's first planet: big rock walls, lakes, ore in clusters, an irregular rock border, and winding corridors that join your core, both bug spawns and the enemy base (a corridor only wades through water when it has to). Nothing open is cut off from your core. The level's `terrain` setting controls it, and the same map seed always gives the same map.
+- **Level 3 (assault)**: an enemy base stands on the far side of the map: an enemy core guarded by walls, turrets and a cannon. Bugs still attack your base in waves (the timing is in the level's settings), but they are only pressure. The top bar shows the enemy core's HP and your unit count, and the help panel lists the goal.
+- **Enemy buildings (Level 3)**: they belong to the enemy team. You cannot build on, demolish, replace or feed them; conveyors and drills never deliver into them. They are obstacles for the bugs (which walk around them and never attack them), they have HP and can be destroyed, and their turrets never run out of ammo. Turrets shoot only your units, not bugs and not your buildings.
+- **Unit factories (Level 3)**: the Light Factory (copper) and Heavy Factory (copper + alloy) are in the Crafting menu. Feed one by conveyor (or straight from a smelter); each takes up to 10 of each item it needs. When it holds enough for one unit, a timer runs (5 s for a Light Unit, 10 s for a Heavy Unit); then the unit appears on the first free tile next to the factory and the cost is taken. With no free neighbouring tile, or at the unit cap (`rules.unit_cap`, 30), the factory waits. Unit stats and costs are in the `units` section of `defs.json`.
+- **Units (Level 3)**: they walk to the nearest enemy core by themselves and shoot the nearest enemy building or bug in range, without stopping. They use their own flow field, seeded at the enemy cores: your buildings never block them, and enemy buildings are tiles that can be broken through at a price (the same cost rule as the bugs), so they go around enemy walls through a reasonable gap and stop to shoot through them when there is none. A unit blocked by an enemy building shoots that building first. Bugs ignore units. Units are drawn as triangles pointing where they move, with an HP bar when hurt; hover over one for its HP.
 
 All numbers live in [data/defs.json](data/defs.json). Edit that file to rebalance the game; no code changes needed:
 
@@ -98,8 +103,9 @@ All numbers live in [data/defs.json](data/defs.json). Edit that file to rebalanc
 - `rules`: starting resources, first-wave countdown `first_wave_delay`, time between waves, total waves `max_wave`, spawn interval, HP growth per wave `hp_growth` (now 0: waves get harder by count), demolish refund ratio `refund_ratio` (0.00 to 1.00 in whole percent steps of 0.01, now 0.5; each resource's refund is rounded down; full refund when missing)
 - `rules.waves`: enemies per wave. Crawlers = `crawler_base + wave × crawler_per_wave`.
   Brutes start at wave `brute_start_wave`, with `brute_per_wave` more each wave after that, plus `final_bonus_brutes` extra in the final wave.
-- `levels`: per level `id` (unique), `name`, `description`, `mode` (`defense` or `assault`), `buildable` (building list), `wave_list` (that level's waves; not together with `max_wave` or `waves`), and the map fields `map_size`, `core_pos`, `rock_count`, `map_seed`, `ore_layout`, `water`, `walls`, `spawns` (with routes). `Defs.validate()` reports bad data with the field path.
-  To change rules for one level, put the `rules` fields directly on the level (`start_resources`, `first_wave_delay`, `wave_interval`, `max_wave`, `spawn_interval`, `hp_growth`, `waves`, `ore_layout`); anything it leaves out comes from `rules`. `wave_list` is allowed only on a level. Example: `{"id": "level_2", "name": "Level 2", "description": "...", "mode": "defense", "wave_interval": 30, "start_resources": {"copper": 200}}`
+- `levels`: per level `id` (unique), `name`, `description`, `mode` (`defense` or `assault`), `buildable` (building list), `wave_list` (that level's waves; not together with `max_wave` or `waves`), and the map fields `map_size`, `core_pos`, `rock_count`, `map_seed`, `ore_layout`, `water`, `walls`, `spawns` (with routes). A level can use `terrain` instead of `rock_count` and `ore_layout` to generate the map from noise: `scale` (feature size in tiles, 4–64), `rock` and `water` (share of the map), `copper` and `coal` (share of the open ground), all optional. An assault level must have `enemy_base`: `core` (the centre tile of the enemy core), `buildings` (a list of `["wall" | "turret" | "cannon", x, y]`), and the optional `hp_scale` (HP multiplier for the enemy walls and turrets) and `core_hp` (HP of the enemy core, instead of `buildings.core.hp`). `Defs.validate()` reports bad data with the field path.
+  To change rules for one level, put the `rules` fields directly on the level (`start_resources`, `first_wave_delay`, `wave_interval`, `max_wave`, `spawn_interval`, `hp_growth`, `waves`, `ore_layout`, `unit_cap`); anything it leaves out comes from `rules`. `wave_list` is allowed only on a level. Example: `{"id": "level_2", "name": "Level 2", "description": "...", "mode": "defense", "wave_interval": 30, "start_resources": {"copper": 200}}`
+- `units`: the player's units. Each has `name`, `hp`, `speed`, `radius`, `range`, `reload`, `damage`, `build_time` (seconds) and `cost` (items), plus a `color`. A building with a `unit` field (for example `factory`) is a unit factory that builds that unit; `rules.unit_cap` is the most units alive at once.
 - `buildings.*.category`: the build-menu category; `water_use`, `water_tank` and `water_boost` configure the water boost
 - `rules.ore_layout`: centres of the `copper` and `coal` ore patches. Each is `[x, y]` as a fraction (0 to 1) of the map width and height. Without it, the v0.4.1 positions are used.
 
@@ -115,10 +121,16 @@ scripts/game.gd     Rendering and input: drawing, camera, turning mouse/keyboard
 scripts/hud.gd      UI: resource bar, toolbar, help, title and end screens
 tests/test_world.gd Simulation tests (headless)
 tests/test_water.gd Water, Level 2 map, routes and tank tests
+tests/test_enemy_base.gd Enemy base, teams and enemy building rules
+tests/test_units.gd Unit factory, unit movement and combat tests
+tests/test_terrain.gd Level 3 noise terrain tests (clusters, reachability, spawn zones)
+tests/test_assault.gd Level 3 win/loss, HUD text and balance-number tests
+tests/test_assault_ui.gd Level 3 top bar, help and end screen tests (real Game scene)
 tests/test_input.gd Input gesture, level-select and build-menu tests
 tests/smoke.gd      Main-scene smoke test; can also save a screenshot
 scripts/test.ps1    Runs every test
 scripts/package.ps1 Builds a release zip (see "Export a Windows build")
+tools/assault_sim.gd Headless Level 3 balance bot: prints how a scripted game ends (see below)
 ```
 
 Key techniques:
@@ -126,7 +138,7 @@ Key techniques:
 1. **Simulation separated from rendering**: `world.gd` holds only data and rules, so it can be tested without a window; `game.gd` only reads that state to draw it.
 2. **Fixed-step simulation**: `world.step()` runs 30 times per second, independent of the frame rate. 2x speed just runs more steps per frame, so results are consistent and reproducible. At most 8 steps are caught up per frame, so a slow computer makes the game slower instead of freezing it.
 3. **Conveyor model**: items are not nodes, just `{item, p, from}` data (`p` from 0 to 1 is the progress across the tile; `from` records which side the item came in from, used only to draw it on a straight or curved path). Each tick has two phases: items first move within their tile (keeping a minimum gap), then cross into the next tile, so the result does not depend on build order. All items are drawn in one pass, so large numbers of them stay fast.
-4. **Flow-field pathfinding**: Dijkstra (with a hand-written binary heap) spreads out from the core and computes each tile's cost to reach it. All enemies share this one table (each Level 2 route waypoint has its own, with the same cost rules), and it is recomputed only when buildings change. Building tiles cost more the more max HP they have, so enemies weigh walking around against breaking through with one table and no separate detour threshold.
+4. **Flow-field pathfinding**: Dijkstra (with a hand-written binary heap) spreads out from the core and computes each tile's cost to reach it. All enemies share this one table (each Level 2 route waypoint has its own, with the same cost rules), and it is recomputed only when buildings change. Building tiles cost more the more max HP they have, so enemies weigh walking around against breaking through with one table and no separate detour threshold. Player units use a second table seeded at the enemy cores, recomputed only when the terrain or the enemy buildings change.
 5. **Data-driven**: existing buildings, enemies and waves are tuned purely in JSON, and fields and types are validated at startup.
    A **brand-new kind** of building still needs code: `offer()` (what it accepts), `step()` (what it does each tick) and `ACCEPTORS` (whether conveyors connect to it) in `world.gd`, plus `_draw_building()` (how it looks) in `game.gd`.
 6. **Fixed update order**: buildings update sorted by position (row, then column), logistics before combat. The same layout gives the same result no matter the build order, and two conveyors merging into one take turns.
@@ -138,6 +150,10 @@ All graphics are original. [tools/art_gen.gd](tools/art_gen.gd) draws them in co
 - Check (the default, writes nothing): `godot --headless --path . -s tools/art_gen.gd`. The PNGs under `assets/` must be exactly the ones the script draws, pixel for pixel; `scripts/test.ps1` runs it
 - Regenerate: `godot --headless --path . -s tools/art_gen.gd -- --write` (overwrites the PNGs under `assets/`)
 - To change a picture, edit the script and regenerate. The atlas layouts (frame counts, facing, barrel positions) are listed at the top of the script and must match `scripts/game.gd`
+
+Balance check for Level 3: `tools/assault_sim.gd` runs a scripted game headless (a bot builds factories and turrets near the core and feeds them a fixed income) and prints how it ended: result, time, waves, units built and lost.
+Example: `godot --headless --path . -s res://tools/assault_sim.gd -- --income=4 --alloy=0.4 --light=2 --heavy=1 --turrets=6`.
+It does not model mining or conveyors, so it compares numbers but does not replace a real playtest.
 
 ## Two-week plan
 
