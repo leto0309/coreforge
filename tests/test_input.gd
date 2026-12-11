@@ -52,6 +52,12 @@ func _run_all() -> void:
 		"test_click_router_onto_conveyor",
 		"test_wheel_rotates_selected_conveyor",
 		"test_wheel_zooms_otherwise",
+		"test_camera_height",
+		"test_spawn_zone_hover_and_drag",
+		"test_power_hover_text",
+		"test_effect_culling",
+		"test_i_hides_menu",
+		"test_offscreen_markers",
 		"test_wheel_rotation_debounce",
 		"test_r_key_still_rotates",
 		"test_level_loading_and_rules_fallback",
@@ -66,6 +72,16 @@ func _run_all() -> void:
 		"test_pipe_drag",
 		"test_build_menu",
 		"test_hover_shows_empty_water_tank",
+		"test_resource_counter_icons",
+		"test_drag_skips_enemies",
+		"test_art_layouts",
+		"test_demolish_label_shows_refund",
+		"test_drag_into_junction",
+		"test_junction_on_every_level",
+		"test_drone_keys_and_camera",
+		"test_drag_across_build_range",
+		"test_drone_more_cases",
+		"test_site_hover_text",
 	]
 	for t in tests:
 		_fresh_world()
@@ -184,9 +200,7 @@ func test_drag_demolish_does_not_skip_cells() -> void:
 	game.press_right(Vector2i(3, 5))
 	game.pointer_moved(Vector2i(7, 5), R)   # 一次跨四格
 	check(_count("conveyor") == 0, "拖曳拆除不漏格 (剩 %d)" % _count("conveyor"))
-	# 拆除只退 refund_ratio（目前 0.5）、無條件捨去；輸送帶成本 1，每格退 floor(1 × 比例) = 0
-	var per_cell: int = int(game.defs.buildings.conveyor.cost.copper) * game.world.refund_percent / 100
-	check(game.world.resources.copper == copper + 5 * per_cell, "每格都依 refund_ratio 退費（每格 %d）" % per_cell)
+	check(game.world.resources.copper == copper + 5 * game.world.refund_amount(1), "每格都依比例退費")
 
 
 func test_conveyor_turns_into_core_at_end() -> void:
@@ -334,10 +348,7 @@ func test_turret_muzzles() -> void:
 	var c := Vector2(50, 50)
 	var m0: Vector2 = G.turret_muzzle(c, Vector2.RIGHT * 7.0, 0)
 	var m1: Vector2 = G.turret_muzzle(c, Vector2.RIGHT * 7.0, 1)
-	# 砲管間距和砲口長度由貼圖設定（weapon_heads.gd）決定，不寫死數字
-	var off: float = G.TURRET_BARREL_OFFSET
-	var length: float = G.TURRET_BARREL_LENGTH
-	check(m0.is_equal_approx(c + Vector2(length, off)) and m1.is_equal_approx(c + Vector2(length, -off)) and off > 0.0, "兩個砲口在瞄準方向兩側 %s %s" % [m0, m1])
+	check(m0.is_equal_approx(c + Vector2(15, 1.4)) and m1.is_equal_approx(c + Vector2(15, -1.4)), "兩個砲口在瞄準方向兩側 %s %s" % [m0, m1])
 
 
 func test_rotated_belt_and_centered_shot() -> void:
@@ -412,23 +423,21 @@ func test_wheel_rotates_selected_conveyor() -> void:
 
 ## 沒選建築、選其他建築、或按住 Ctrl 時，滾輪照舊縮放。
 func test_wheel_zooms_otherwise() -> void:
+	game.start_level(0)   # 正式地圖：預設高度和最遠之間還有空間可以拉遠
 	for sel in ["", "turret", "wall", "demolish"]:
 		game.cancel()
 		if sel != "":
 			game.select(sel)
-		game.cam.zoom = Vector2.ONE
+		game.cam.zoom = Vector2(game.ZOOM_DEFAULT, game.ZOOM_DEFAULT)
 		game.rot = 0
 		game.handle_wheel(true, false, Vector2(640, 360), 5000)
-		check(game.cam.zoom.x > 1.0 and game.rot == 0, "選擇「%s」時滾輪縮放" % sel)
-	# 前面的測試把 game.world 換成很小的測試地圖（20x12），在 1280x1280 的 headless 視窗裡 zoom_min() 會變成 3.0（不能再縮小）：換回正式地圖
-	game.new_game()
+		check(game.cam.zoom.x > game.ZOOM_DEFAULT and game.rot == 0, "選擇「%s」時滾輪縮放" % sel)
 	game.select("conveyor")
-	# 縮小會被 zoom_min() 限制（視窗大時 zoom_min 可以大於 1），所以從最近的 ZOOM_MAX 開始往外縮
-	game.cam.zoom = Vector2(game.ZOOM_MAX, game.ZOOM_MAX)
+	game.cam.zoom = Vector2(game.ZOOM_DEFAULT, game.ZOOM_DEFAULT)
 	game.rot = 0
 	check(game.wheel_action(true) == "zoom", "按住 Ctrl 時是縮放")
 	game.handle_wheel(false, true, Vector2(640, 360), 6000)
-	check(game.zoom_min() < game.ZOOM_MAX and game.cam.zoom.x < game.ZOOM_MAX and game.rot == 0, "選擇輸送帶時 Ctrl + 滾輪仍然縮放、不旋轉 (selected=%s zoom_min=%.3f zoom=%.3f rot=%d viewport=%s following=%s)" % [game.selected, game.zoom_min(), game.cam.zoom.x, game.rot, game.get_viewport_rect().size, game.following])
+	check(game.cam.zoom.x < game.ZOOM_DEFAULT and game.rot == 0, "選擇輸送帶時 Ctrl + 滾輪仍然縮放、不旋轉")
 
 
 func _reset_wheel() -> void:
@@ -539,14 +548,14 @@ func test_level_1_is_unchanged() -> void:
 	check(one.resources == old.resources, "起始資源相同")
 	check(one.wave_timer == old.wave_timer and one.max_wave == old.max_wave, "波次時間與總波數相同")
 	check(_all_waves(one) == _all_waves(old), "每一波的敵人相同")
-	# 和 v0.5.0（main 9e0694c）記錄的固定值比對，共用的程式改了也抓得到
+	# 和記錄的固定值比對（地圖是 v0.5.0，波次是 #20 的第二輪平衡），共用的程式改了也抓得到
 	check(one.terrain.hex_encode().sha256_text() == "260d180de894478df1d2b77cbd7ee5ba7a5729fff6fb50f7cd830926cebe8467", "地形和 v0.5.0 相同")
 	check(one.w == 48 and one.h == 32 and one.core.pos == Vector2i(39, 15), "地圖大小與核心位置和 v0.5.0 相同 (%dx%d %s)" % [one.w, one.h, one.core.pos])
 	check(one.spawns == [Vector2i(1, 16), Vector2i(1, 5), Vector2i(1, 26)], "出生點和 v0.5.0 相同 %s" % [one.spawns])
 	check(one.resources == {"copper": 220, "coal": 0, "ingot": 0}, "起始資源和 v0.5.0 相同 %s" % [one.resources])
 	var fresh := _level_world(game.defs.levels[0])   # one 已經開過所有波次
 	check(fresh.wave_timer == 75.0 and fresh.max_wave == 10, "首波倒數與總波數和 v0.5.0 相同 (%.1f, %d)" % [fresh.wave_timer, fresh.max_wave])
-	# 目前平衡（rules.waves：爬蟲 2 + 5 × 波數；第 3 波起甲蟲 2 × (波數 − 2)，最後一波再 +2；hp_growth 0，血量倍率都是 1）
+	# #20 每一波：先出 n 隻爬蟲（2 + 5 × 波數），再出 m 隻甲蟲（第 3 波起每波 +2，最後一波再 +2），血量不再成長
 	var v050 := [[7, 0, 1.0], [12, 0, 1.0], [17, 2, 1.0], [22, 4, 1.0], [27, 6, 1.0], [32, 8, 1.0], [37, 10, 1.0], [42, 12, 1.0], [47, 14, 1.0], [52, 18, 1.0]]
 	var actual := _all_waves(_level_world(game.defs.levels[0]))
 	check(actual.size() == v050.size(), "10 波 (%d)" % actual.size())
@@ -557,7 +566,7 @@ func test_level_1_is_unchanged() -> void:
 		for n in v050[wi][1]:
 			expected_queue.append(["brute", "%.4f" % v050[wi][2]])
 		var got: Array = actual[wi].map(func(q): return [q.type, "%.4f" % float(q.hp)])
-		check(got == expected_queue, "第 %d 波的出生佇列（類型、順序、血量倍率）和目前平衡表相同：%s" % [wi + 1, got])
+		check(got == expected_queue, "第 %d 波的出生佇列（類型、順序、血量倍率）和記錄的相同：%s" % [wi + 1, got])
 
 
 func test_per_level_waves() -> void:
@@ -576,6 +585,14 @@ func test_per_level_waves() -> void:
 	check(two.size() == 15 and two.size() > one.size(), "第 2 關 15 波 (%d vs %d)" % [two.size(), one.size()])
 	for i in mini(one.size(), two.size()):
 		check(_wave_hp(two[i]) > _wave_hp(one[i]), "第 2 關第 %d 波較強 (%.0f vs %.0f)" % [i + 1, _wave_hp(two[i]), _wave_hp(one[i])])
+	# #20：第 2 關靠數量變難：每一波的敵人數都比前一波多，血量倍率不超過 1.6
+	for i in two.size():
+		var hp := 0.0
+		for q in two[i]:
+			hp = maxf(hp, float(q.hp))
+		check(hp <= 1.56 + 1e-9, "第 2 關第 %d 波血量倍率 %.2f <= 1.56" % [i + 1, hp])
+		if i > 0:
+			check(two[i].size() > two[i - 1].size(), "第 2 關第 %d 波敵人比前一波多 (%d vs %d)" % [i + 1, two[i].size(), two[i - 1].size()])
 	var win := _level_world(level2)
 	win.wave = win.max_wave
 	win.step()
@@ -730,7 +747,19 @@ func test_pipe_keys_per_level() -> void:
 	game.cancel()
 	game._on_key(KEY_4, false)
 	check(game.selected == "", "Liquid 分類只有 3 個建築")
-	check(game.hud.help_label.text.contains("1–9 a building"), "說明提到數字鍵")
+	var help2: String = game.hud.help_label.text
+	# 每個操作都要在說明裡（以按鍵和動作為單位比對，文字可以自由換行）
+	var hints := ["WASD", "middle drag", "Zoom: wheel", "Ctrl + wheel", "Tab / Shift+Tab", "1–9", "R / Shift+R",
+		"Left click: place", "Right click: cancel", "with nothing selected, demolish", "drag for more",
+		"X: demolish tool (click or drag)", "Q / Esc: cancel", "Space / P: pause", "F: 2x speed", "N: next wave",
+		"G: enemy paths", "H / F1", "Survive"]
+	for key in hints + ["wheel with a conveyor or pipe selected", "drag for conveyors, pipes and walls", "Water boosts drills and turrets", "coal generators + nodes power"]:
+		check(help2.contains(key), "第 2 關說明提到「%s」" % key)
+	game.start_level(0)
+	var help1: String = game.hud.help_label.text
+	for key in hints + ["wheel with a conveyor selected", "drag for conveyors and walls"]:
+		check(help1.contains(key), "第 1 關說明提到「%s」" % key)
+	check(not help1.contains("Water") and not help1.contains("pipe") and not help1.contains("power"), "第 1 關說明沒有水和電")
 
 
 ## 水管和輸送帶一樣可以拖曳連續放置，並自動轉向。
@@ -779,11 +808,12 @@ func test_build_menu() -> void:
 	game.start_level(1)
 	check(hud.block_grids.keys() == ["transport", "mining", "liquid", "power", "crafting", "turret", "defense"], "第 2 關的分類 %s" % [hud.block_grids.keys()])
 	var expected := {"conveyor": "transport", "router": "transport", "drill": "mining", "pump": "liquid", "pipe": "liquid", "tank": "liquid",
-			"smelter": "crafting", "turret": "turret", "cannon": "turret", "wall": "defense"}
+			"generator": "power", "power_node": "power", "smelter": "crafting", "turret": "turret", "cannon": "turret", "spark_tower": "turret",
+			"wall": "defense", "mender": "defense"}
 	for type in expected:
 		check(hud.tool_buttons[type].get_parent() == hud.block_grids[expected[type]], "%s 在 %s" % [type, expected[type]])
 	check(hud.tool_buttons["demolish"].get_parent() == hud.category_col, "拆除按鈕在分類欄")
-	check(hud.category_buttons.size() == 7, "7 個分類按鈕")
+	check(hud.category_buttons.size() == 7, "7 個分類按鈕（第 2 關多了 Power）")
 	hud.category_buttons["mining"].pressed.emit()
 	hud.update_view()
 	check(hud.open_category == "mining" and hud.block_grids["mining"].visible and not hud.block_grids["transport"].visible, "點分類只顯示該分類")
@@ -844,3 +874,911 @@ func test_hover_shows_empty_water_tank() -> void:
 	text = game.hover_text()
 	check(not text.contains("Water"), "第 1 關不顯示水：%s" % text)
 	game.hover = Vector2i(-1, -1)
+
+
+## 頂欄資源：有圖示的顯示圖示和數量；沒有圖示的資源顯示名稱和數量。
+func test_resource_counter_icons() -> void:
+	var hud = game.hud
+	var kept: Dictionary = hud.resource_counts.duplicate()
+	var copper: HBoxContainer = hud._resource_counter("copper")
+	check(copper.get_child_count() == 2 and copper.get_child(0) is TextureRect and copper.get_child(1) is Label, "銅：圖示 + 數量")
+	game.defs.items["crystal"] = {"name": "Crystal", "color": "#88ffee"}
+	var crystal: HBoxContainer = hud._resource_counter("crystal")
+	check(crystal.get_child_count() == 2 and crystal.get_child(0) is Label and crystal.get_child(0).text == "Crystal", "沒有圖示的資源顯示名稱")
+	check(hud.resource_counts["crystal"] == crystal.get_child(1), "數量標籤有登記")
+	game.defs.items.erase("crystal")
+	copper.free()
+	crystal.free()
+	hud.resource_counts = kept   # 還原成畫面上的標籤
+	for amount in [37, 512]:   # 畫面上的銅數量會跟著更新
+		game.world.resources.copper = amount
+		hud.update_view()
+		check(hud.resource_counts["copper"].text == str(amount), "頂欄銅數量顯示 %d（%s）" % [amount, hud.resource_counts["copper"].text])
+
+
+## #19：拖曳放置遇到有敵人的空格就跳過，繼續往後放；從敵人身上開始拖也可以。
+func test_drag_skips_enemies() -> void:
+	var w = game.world
+	var e = w.spawn_enemy("crawler", Vector2(5.5, 3.5))
+	e.radius = 0.28   # 固定的測試幾何，不跟著正式數值變
+	game.select("conveyor")
+	game.press_left(Vector2i(3, 3))
+	game.pointer_moved(Vector2i(8, 3), L)
+	var kinds := []
+	for x in range(3, 9):
+		var b = w.building_at(Vector2i(x, 3))
+		kinds.append(b.rot if b != null else -1)
+	check(kinds == [0, 0, -1, 0, 0, 0], "敵人那格留空，其餘照方向放好 %s" % [kinds])
+	check(game.message == "Enemies are in the way", "顯示原因：%s" % game.message)
+	game.pointer_moved(Vector2i(8, 3), 0)
+	# 牆：同樣跳過
+	game.select("wall")
+	e.pos = Vector2(4.5, 6.5)
+	game.press_left(Vector2i(2, 6))
+	game.pointer_moved(Vector2i(7, 6), L)
+	var walls := []
+	for x in range(2, 8):
+		walls.append(w.building_at(Vector2i(x, 6)) != null)
+	check(walls == [true, true, false, true, true, true], "牆跳過敵人那格 %s" % [walls])
+	game.pointer_moved(Vector2i(7, 6), 0)
+	# 從敵人身上開始拖
+	e.pos = Vector2(2.5, 9.5)
+	game.press_left(Vector2i(2, 9))
+	check(w.building_at(Vector2i(2, 9)) == null and game.placing, "按在敵人身上：不蓋，但開始拖曳")
+	game.pointer_moved(Vector2i(4, 9), L)
+	check(w.building_at(Vector2i(3, 9)) != null and w.building_at(Vector2i(4, 9)) != null, "拖出去之後照常放")
+	game.pointer_moved(Vector2i(4, 9), 0)
+	# 轉彎後第一格有敵人：前一段轉向缺口，缺口後繼續往下鋪（輸送帶、水管都一樣）
+	for tool in ["conveyor", "pipe"]:
+		var x0 := 10 if tool == "conveyor" else 12
+		e.pos = Vector2(x0 + 1.5, 2.5)
+		game.select(tool)
+		game.press_left(Vector2i(x0, 1))
+		game.pointer_moved(Vector2i(x0 + 1, 1), L)
+		game.pointer_moved(Vector2i(x0 + 1, 4), L)
+		var corner = w.building_at(Vector2i(x0 + 1, 1))
+		var after = w.building_at(Vector2i(x0 + 1, 3))
+		check(corner != null and corner.rot == 1, "%s：轉角那段朝向缺口（往下）%s" % [tool, corner.rot if corner != null else -1])
+		check(w.building_at(Vector2i(x0 + 1, 2)) == null, "%s：敵人那格留空" % tool)
+		check(after != null and after.rot == 1 and w.building_at(Vector2i(x0 + 1, 4)) != null, "%s：缺口後繼續往下鋪" % tool)
+		game.pointer_moved(Vector2i(x0 + 1, 4), 0)
+	# 敵人身體蓋到岩石：拖到岩石照舊停下，不會越過去；按在岩石上也不會開始拖
+	w.set_terrain(Vector2i(3, 11), World.T_ROCK)
+	e.pos = Vector2(3.5, 10.9)   # 站在 (3, 10)，身體蓋到下面的岩石 (3, 11)
+	check(w.enemy_blocks(Vector2i(3, 11)), "前提：敵人身體蓋到岩石")
+	game.select("wall")
+	var copper: int = w.resources.copper
+	game.press_left(Vector2i(1, 11))
+	game.pointer_moved(Vector2i(6, 11), L)
+	check(w.building_at(Vector2i(2, 11)) != null and w.building_at(Vector2i(4, 11)) == null and w.building_at(Vector2i(5, 11)) == null, "牆拖到岩石就停，不越過去")
+	check(w.resources.copper == copper - 2 * int(game.defs.buildings.wall.cost.copper), "只扣兩面牆的錢")
+	game.pointer_moved(Vector2i(6, 11), 0)
+	game.press_left(Vector2i(3, 11))
+	check(not game.placing, "按在岩石上不會開始拖（即使敵人身體蓋到）")
+	# 錢不夠：往右鋪兩段用完銅，再往下拖到敵人格 → 不跳格、上一段不轉向，顯示錢不夠
+	game.select("conveyor")
+	game.rot = 0
+	var belt_cost := int(game.defs.buildings.conveyor.cost.copper)
+	w.resources.copper = 2 * belt_cost
+	e.pos = Vector2(7.5, 8.5)
+	game.press_left(Vector2i(6, 7))
+	game.pointer_moved(Vector2i(7, 7), L)
+	game.pointer_moved(Vector2i(7, 8), L)   # 一步一步：先到敵人格就要停
+	var last_belt = w.building_at(Vector2i(7, 7))
+	check(last_belt != null and last_belt.rot == 0, "錢用完後上一段保留原方向（%s）" % [last_belt.rot if last_belt != null else -1])
+	check(not game.placing, "到敵人格就結束拖曳，不跳格")
+	check(game.message == "Not enough resources", "顯示錢不夠：%s" % game.message)
+	w.resources.copper = belt_cost   # 補錢後繼續移動也不會再放
+	game.pointer_moved(Vector2i(7, 9), L)
+	check(w.building_at(Vector2i(7, 9)) == null, "拖曳已結束，下一格不放")
+	w.resources.copper = 0
+	game.pointer_moved(Vector2i(7, 9), 0)
+	game.press_left(Vector2i(7, 8))
+	check(not game.placing and w.building_at(Vector2i(7, 8)) == null, "零銅按在敵人格不會開始拖")
+	game.cancel()
+
+
+## 貼圖的尺寸和 game.gd 的圖集排版一致（tools/art_gen.gd 開頭有說明）。
+func test_art_layouts() -> void:
+	var G = game.get_script()
+	check(G.CRAWLER_WALK.get_size() == Vector2(512, 64), "爬蟲：8 格 × 64×64 (%s)" % G.CRAWLER_WALK.get_size())
+	var flower: Vector2 = G.BRUTE_FLOWER.get_size()
+	check(flower.x == flower.y and int(flower.x) % 4 == 0, "甲蟲：正方形 4×4 格 (%s)" % flower)
+	var drill: Vector2 = G.MINER_DRILL.get_size()
+	check(drill.x == drill.y * 8.0, "鑽頭：8 格橫排 (%s)" % drill)
+	for tex in [G.ORE_VEIN_ATLAS, G.RESOURCE_ATLAS]:
+		var s: Vector2 = tex.get_size()
+		check(s.x == s.y and int(s.x) % 2 == 0, "礦物圖集：2×2 正方形 (%s)" % s)
+	for item in ["copper", "coal", "ingot"]:
+		check(game.item_icons.has(item), "%s 有圖示" % item)
+	# 建築貼圖：輸送帶 4 格動畫（每格都不一樣；直的上下接得起來），其他是正方形
+	var L = G.Layout
+	for tex in [G.CONVEYOR, G.CONVEYOR_CORNER]:
+		var cs: Vector2 = tex.get_size()
+		check(cs.x == cs.y * L.BELT_FRAMES, "輸送帶：%d 格橫排 (%s)" % [L.BELT_FRAMES, cs])
+		var strip: Image = tex.get_image()
+		strip.decompress()
+		var ch := int(cs.y)
+		var frames: Array = []
+		for f in L.BELT_FRAMES:
+			frames.append(strip.get_region(Rect2i(f * ch, 0, ch, ch)).get_data())
+		var distinct := true
+		for f in L.BELT_FRAMES:
+			distinct = distinct and frames[f] != frames[(f + 1) % L.BELT_FRAMES]
+		check(distinct, "輸送帶動畫：相鄰兩格不一樣")
+	# 轉角貼圖的入口（左邊中點）和出口（上邊中點）轉到格子上，剛好是輸入邊和輸出邊（4 個方向 × 左轉右轉）
+	var c0 := Vector2(100, 100)
+	for rot in 4:
+		var dir := Vector2(World.DIRS[rot])
+		for shape in ["left", "right"]:
+			var xf: Transform2D = G.belt_transform(shape, dir, c0)
+			var side := Vector2(dir.y, -dir.x) if shape == "left" else Vector2(-dir.y, dir.x)   # 輸入那一側（同 World.conveyor_shape）
+			var entry: Vector2 = xf * Vector2(-0.5 * G.TS, 0)
+			var exit: Vector2 = xf * Vector2(0, -0.5 * G.TS)
+			check(entry.is_equal_approx(c0 + side * G.TS * 0.5) and exit.is_equal_approx(c0 + dir * G.TS * 0.5),
+				"轉角 rot %d %s：從 %s 進、往 %s 出（畫成 %s → %s）" % [rot, shape, side, dir, entry - c0, exit - c0])
+		var straight: Transform2D = G.belt_transform("straight", dir, c0)
+		check((straight * Vector2(0, -0.5 * G.TS)).is_equal_approx(c0 + dir * G.TS * 0.5), "直的 rot %d：貼圖上方朝出口" % rot)
+	# 轉角貼圖本身：左邊中點、上邊中點是帶面（暗），右下角是底板（亮）
+	var corner: Image = G.CONVEYOR_CORNER.get_image()
+	corner.decompress()
+	var cc := corner.get_height()
+	var belt_l := 0.0
+	var belt_t := 0.0
+	var plate := 0.0
+	for k in range(2, 14):   # 邊緣附近一小段取平均（避開單一條紋）
+		belt_l += corner.get_pixel(k, cc / 2 + k - 8).get_luminance() / 12.0
+		belt_t += corner.get_pixel(cc / 2 + k - 8, k).get_luminance() / 12.0
+		plate += corner.get_pixel(int(cc * 0.78) + k, int(cc * 0.9)).get_luminance() / 12.0
+	check(belt_l < plate and belt_t < plate, "轉角貼圖：左、上是帶子，右下是底板（%.2f %.2f / %.2f）" % [belt_l, belt_t, plate])
+	var belt: Image = G.CONVEYOR.get_image()
+	belt.decompress()
+	var bh := belt.get_height()
+	var bseam := 0.0
+	var binner := 0.0
+	for x in bh:
+		bseam += _cdiff(belt.get_pixel(x, 0), belt.get_pixel(x, bh - 1))
+		binner += _cdiff(belt.get_pixel(x, bh / 2 - 1), belt.get_pixel(x, bh / 2))
+	check(bseam <= binner * 1.5 + 0.01 * bh, "直的輸送帶上下接得起來（接縫 %.3f，中間 %.3f）" % [bseam / bh, binner / bh])
+	for tex in [G.ROUTER, G.JUNCTION, G.SMELTER, G.PUMP_BASE, G.PUMP_ROTOR, G.TANK, G.PIPE_ARM, G.PIPE_HUB, G.DRONE, G.GENERATOR, G.POWER_NODE, G.SPARK_TOWER, G.MENDER]:
+		check(tex.get_width() == tex.get_height(), "建築貼圖是正方形 (%s %s)" % [tex.resource_path.get_file(), tex.get_size()])
+	# 遊戲畫上去的東西和貼圖對齊：熔爐爐口、水箱觀察窗、水道中間都是暗色（貼圖照 sprite_layout.gd 畫）
+	for probe in [[G.SMELTER, L.SMELTER_WINDOW.get_center(), "熔爐爐口"], [G.TANK, L.TANK_GLASS.get_center(), "水箱觀察窗"],
+			[G.GENERATOR, L.GENERATOR_WINDOW.get_center() + Vector2(0.02, 0.0), "發電機爐口"],
+			[G.PIPE_ARM, Vector2(0.5, 0.25), "水管水道"], [G.PIPE_HUB, Vector2(0.5, 0.5), "水管接頭水道"]]:
+		var im: Image = probe[0].get_image()
+		im.decompress()
+		var px: Color = im.get_pixelv(Vector2i(probe[1] * Vector2(im.get_size())))
+		check(px.a == 1.0 and px.get_luminance() < 0.2, "%s在 sprite_layout.gd 說的位置（%s）" % [probe[2], px])
+	var tk: Image = G.TANK.get_image()
+	tk.decompress()
+	var glass: Rect2 = L.TANK_GLASS
+	var just_out := Vector2i((glass.position + Vector2(-0.015, glass.size.y * 0.5)) * Vector2(tk.get_size()))
+	check(tk.get_pixelv(just_out).get_luminance() > tk.get_pixelv(Vector2i(glass.get_center() * Vector2(tk.get_size()))).get_luminance() + 0.1, "水箱觀察窗外面是亮的窗框（窗的位置剛好）")
+	# 地形 4×3 格。遊戲裡相鄰兩格一定是不同變化：任兩種變化（含自己）左右、上下接起來，
+	# 接縫都不比格子裡面相鄰像素的差明顯（左右、上下分開算）
+	var ts: Vector2 = G.TERRAIN_ATLAS.get_size()
+	check(ts.x / 4.0 == ts.y / 3.0, "地形圖集：4×3 個正方形格 (%s)" % ts)
+	var timg: Image = G.TERRAIN_ATLAS.get_image()
+	timg.decompress()
+	var tc := int(ts.x / 4.0)
+	for row in 3:
+		var inner := 0.0
+		var pairs := 0
+		for col in 4:
+			var o := Vector2i(col * tc, row * tc)
+			check(timg.get_pixelv(o + Vector2i(tc / 2, tc / 2)).a == 1.0, "地形 (%d,%d)：不透明" % [col, row])
+			for k in tc:
+				for j in range(4, tc, 4):   # 原圖每 4 像素一格：只比較跨格的相鄰像素
+					inner += _cdiff(timg.get_pixelv(o + Vector2i(j - 1, k)), timg.get_pixelv(o + Vector2i(j, k)))
+					inner += _cdiff(timg.get_pixelv(o + Vector2i(k, j - 1)), timg.get_pixelv(o + Vector2i(k, j)))
+					pairs += 2
+		inner /= pairs
+		var worst := 0.0
+		var worst_at := ""
+		for a in 4:
+			for b in 4:
+				var oa := Vector2i(a * tc, row * tc)
+				var ob := Vector2i(b * tc, row * tc)
+				var h := 0.0
+				var v := 0.0
+				for k in tc:
+					h += _cdiff(timg.get_pixelv(oa + Vector2i(tc - 1, k)), timg.get_pixelv(ob + Vector2i(0, k)))   # a 在左、b 在右
+					v += _cdiff(timg.get_pixelv(oa + Vector2i(k, tc - 1)), timg.get_pixelv(ob + Vector2i(k, 0)))   # a 在上、b 在下
+				for pair in [[h / tc, "%d|%d" % [a, b]], [v / tc, "%d/%d" % [a, b]]]:
+					if pair[0] > worst:
+						worst = pair[0]
+						worst_at = pair[1]
+		check(worst <= inner * 1.5 + 0.005, "地形列 %d：任兩種變化接起來都沒有明顯接縫（最差 %s：%.3f，裡面 %.3f）" % [row, worst_at, worst, inner])
+	# 甲蟲死亡列（第 2 列）：可見面積逐格縮小
+	var fimg: Image = G.BRUTE_FLOWER.get_image()
+	var cell := int(flower.x) / 4
+	var areas: Array = []
+	for f in 4:
+		var n := 0
+		for y in range(2 * cell, 3 * cell):
+			for x in range(f * cell, (f + 1) * cell):
+				if fimg.get_pixel(x, y).a > 0.5:
+					n += 1
+		areas.append(n)
+	check(areas[0] > areas[1] and areas[1] > areas[2] and areas[2] > areas[3] and areas[3] > 0, "死亡列逐格縮小 %s" % [areas])
+	# 砲口：game.gd 算出的砲口（朝上）換回貼圖座標；砲口內側要有砲管，越過尖端 2 像素要是透明
+	var head: Image = G.TURRET_HEAD.get_image()
+	var hs := float(head.get_width())
+	for barrel in 2:
+		var tip: Vector2 = G.turret_muzzle(Vector2.ZERO, Vector2.UP, barrel)
+		var inside: Vector2 = G.head_uv(tip + Vector2.DOWN * 1.0, G.TURRET_HEAD_SIZE, G.TURRET_HEAD_PIVOT) * hs
+		var beyond: Vector2 = G.head_uv(tip + Vector2.UP * 2.0, G.TURRET_HEAD_SIZE, G.TURRET_HEAD_PIVOT) * hs
+		check(head.get_pixel(int(inside.x), int(inside.y)).a > 0.5, "機槍塔砲管 %d 在砲口內側 %s" % [barrel, inside])
+		check(head.get_pixel(int(beyond.x), int(beyond.y)).a < 0.5, "機槍塔砲管 %d 越過砲口是空的 %s" % [barrel, beyond])
+	var between: Vector2 = G.head_uv(Vector2.UP * (G.TURRET_BARREL_LENGTH - 3.0), G.TURRET_HEAD_SIZE, G.TURRET_HEAD_PIVOT) * hs
+	check(head.get_pixel(int(between.x), int(between.y)).a < 0.5, "兩根砲管中間是空的 %s" % between)
+	var cimg: Image = G.CANNON_HEAD.get_image()
+	var cs := float(cimg.get_width())
+	var ctip: Vector2 = G.cannon_muzzle(Vector2.ZERO, Vector2.UP)
+	var cin: Vector2 = G.head_uv(ctip + Vector2.DOWN * 1.0, G.CANNON_HEAD_SIZE, G.CANNON_HEAD_PIVOT) * cs
+	var cout: Vector2 = G.head_uv(ctip + Vector2.UP * 2.0, G.CANNON_HEAD_SIZE, G.CANNON_HEAD_PIVOT) * cs
+	check(cimg.get_pixel(int(cin.x), int(cin.y)).a > 0.5, "加農砲砲管在砲口內側 %s" % cin)
+	check(cimg.get_pixel(int(cout.x), int(cout.y)).a < 0.5, "加農砲越過砲口是空的 %s" % cout)
+	# 爬蟲步態：第 2、6 格左右腳不同相（不是左右對稱），而且半個週期後左右互換（第 6 格 = 第 2 格的鏡像）
+	var crawl: Image = G.CRAWLER_WALK.get_image()
+	var asym := 0
+	var swapped := 0
+	for y in 64:
+		for x in 64:
+			var f2 := crawl.get_pixel(2 * 64 + x, y).a > 0.5
+			var f2m := crawl.get_pixel(2 * 64 + 63 - x, y).a > 0.5
+			var f6 := crawl.get_pixel(6 * 64 + x, y).a > 0.5
+			asym += int(f2 != f2m)
+			swapped += int(f6 != f2m)
+	check(asym >= 20, "第 2 格左右腳不同相（不對稱像素 %d）" % asym)
+	check(swapped <= 4, "第 6 格是第 2 格的鏡像（不同像素 %d）" % swapped)
+	for tex in [G.WALL_ARMOR, G.TURRET_BASE, G.TURRET_HEAD, G.CANNON_BASE, G.CANNON_HEAD, G.MINER_BASE, G.CORE_FORTRESS]:
+		var s: Vector2 = tex.get_size()
+		check(s.x == s.y and s.x <= 256.0, "建築貼圖是正方形、不超過 256 (%s)" % s)
+
+
+## 拆除按鈕寫出退費比例：正式資料 50%，沒寫比例是全額。
+func test_demolish_label_shows_refund() -> void:
+	game.start_level(0)
+	check(game.hud.tool_buttons["demolish"].text == "[X] Demolish
+50% refund", "拆除按鈕：%s" % game.hud.tool_buttons["demolish"].text)
+	var saved = game.defs.rules.refund_ratio
+	game.defs.rules.erase("refund_ratio")
+	game.start_level(0)
+	check(game.hud.tool_buttons["demolish"].text == "[X] Demolish
+Full refund", "沒寫比例：%s" % game.hud.tool_buttons["demolish"].text)
+	game.defs.rules.refund_ratio = saved
+	game.start_level(0)
+
+
+## 拖曳輸送帶接到交叉器：最後一段朝向交叉器，手勢結束（交叉器和核心、分流器一樣會收貨）。
+func test_drag_into_junction() -> void:
+	var w = game.world
+	w.place("junction", Vector2i(8, 2))
+	game.select("conveyor")
+	game.press_left(Vector2i(4, 3))
+	game.pointer_moved(Vector2i(8, 3), L)   # 先往東鋪到交叉器南邊
+	check(w.building_at(Vector2i(8, 3)).rot == 0, "還沒轉彎時朝東")
+	game.pointer_moved(Vector2i(8, 2), L)   # 再往北拖進交叉器
+	var last = w.building_at(Vector2i(8, 3))
+	check(last != null and last.type == "conveyor" and last.rot == 3, "最後一段從朝東轉成朝北，接進交叉器 (%s)" % [last.rot if last != null else -1])
+	check(not game.placing, "接上交叉器後手勢結束")
+	check(w.building_at(Vector2i(8, 2)).type == "junction", "交叉器沒被蓋掉")
+	game.cancel()
+
+
+## 三關的建造選單都有交叉器（Transport 分類），而且真的蓋得下去。
+func test_junction_on_every_level() -> void:
+	for i in game.defs.levels.size():
+		game.start_level(i)
+		var hud = game.hud
+		check(hud.tool_buttons.has("junction") and hud.tool_buttons["junction"].get_parent() == hud.block_grids["transport"], "第 %d 關 Transport 有 Junction" % (i + 1))
+		var w = game.world
+		w.resources.copper = 1000
+		var placed := false
+		for y in w.h:
+			for x in w.w:
+				if not placed and w.can_place("junction", Vector2i(x, y)) == "":
+					placed = w.place("junction", Vector2i(x, y))
+		check(placed, "第 %d 關可以放交叉器" % (i + 1))
+	game.start_level(0)
+
+
+## #16：方向鍵移動無人機，鏡頭跟著它；中鍵拖曳平移時暫停跟隨，再移動無人機又跟回去。
+func test_drone_keys_and_camera() -> void:
+	game.start_level(0)
+	var w = game.world
+	check(w.has_drone, "正式關卡有無人機")
+	var start: Vector2 = w.drone_pos
+	game.move_view(0.5, Vector2.LEFT)
+	check(w.drone_pos.is_equal_approx(start + Vector2.LEFT * w.drone_speed * 0.5), "方向鍵移動無人機 %s" % w.drone_pos)
+	for i in 120:
+		game.move_view(1.0 / 60.0, Vector2.ZERO)
+	var target: Vector2 = w.drone_pos * game.TS
+	check(game.cam.position.distance_to(target) < 2.0, "鏡頭跟到無人機 (差 %.1f)" % game.cam.position.distance_to(target))
+	game.panning = true
+	game.pan_moved(Vector2(-200, 0), MOUSE_BUTTON_MASK_MIDDLE)
+	game.panning = false
+	var panned: Vector2 = game.cam.position
+	check(not game.following, "中鍵平移後不再跟隨")
+	for i in 30:
+		game.move_view(1.0 / 60.0, Vector2.ZERO)
+	check(game.cam.position == panned, "沒動無人機時鏡頭停在平移的位置")
+	game.move_view(1.0 / 60.0, Vector2.UP)
+	check(game.following, "再移動無人機就恢復跟隨")
+	check(game.hud.help_label.text.contains("Drone: WASD"), "說明寫著用方向鍵移動無人機")
+	game.start_level(0)
+
+
+## 拖曳經過無人機範圍的邊界：範圍內照放，範圍外跳過；拖曳拆除也一樣；按在範圍外會顯示原因。
+func test_drag_across_build_range() -> void:
+	var w = game.world
+	w.has_drone = true
+	w.drone_pos = Vector2(5.5, 5.5)
+	w.drone_range = 3.0   # x 從 3 到 8 在範圍內（第 5 列）
+	game.select("conveyor")
+	game.rot = 0
+	game.press_left(Vector2i(3, 5))
+	game.pointer_moved(Vector2i(12, 5), L)
+	var row := []
+	for x in range(3, 13):
+		row.append(w.building_at(Vector2i(x, 5)) != null)
+	check(row == [true, true, true, true, true, true, false, false, false, false], "範圍內放、範圍外跳過 %s" % [row])
+	check(game.message == World.MSG_RANGE, "顯示原因：%s" % game.message)
+	game.pointer_moved(Vector2i(12, 5), 0)
+	game.press_left(Vector2i(11, 7))
+	check(w.building_at(Vector2i(11, 7)) == null and game.message == World.MSG_RANGE, "按在範圍外：不蓋，顯示原因")
+	game.pointer_moved(Vector2i(11, 7), 0)
+	game.cancel()
+	# 拖曳拆除：先在範圍外也放好（暫時放寬範圍），再從範圍內往外拖
+	w.drone_range = 100.0
+	for x in range(9, 13):
+		w.place("conveyor", Vector2i(x, 5), 0)
+	w.drone_range = 3.0
+	game.press_right(Vector2i(4, 5))
+	game.pointer_moved(Vector2i(12, 5), R)
+	var left := []
+	for x in range(3, 13):
+		left.append(w.building_at(Vector2i(x, 5)) != null)
+	check(left == [true, false, false, false, false, false, true, true, true, true], "拖曳拆除只拆範圍內 %s" % [left])
+	check(game.message == World.MSG_RANGE, "拆不到的顯示原因")
+	game.pointer_moved(Vector2i(12, 5), 0)
+	# 拖出範圍後手勢還在：拖回範圍內照樣放（範圍外 → 範圍內也一樣）
+	game.select("conveyor")
+	game.rot = 0
+	w.drone_pos = Vector2(5.5, 8.5)          # 第 8 列：x 2..8 在範圍內
+	game.press_left(Vector2i(2, 8))
+	check(w.building_at(Vector2i(2, 8)) != null, "起點在範圍內，放下了")
+	game.pointer_moved(Vector2i(11, 8), L)   # 拖出範圍
+	check(game.placing, "拖出範圍後手勢沒有結束")
+	w.drone_pos = Vector2(10.5, 8.5)         # 無人機飛過去
+	game.pointer_moved(Vector2i(13, 8), L)   # 再往前拖：現在範圍內
+	check(w.building_at(Vector2i(12, 8)) != null and w.building_at(Vector2i(13, 8)) != null, "無人機飛過去後，拖到的格子照樣放")
+	game.pointer_moved(Vector2i(13, 8), 0)
+	w.drone_pos = Vector2(5.5, 10.5)
+	game.press_left(Vector2i(13, 10))         # 從範圍外開始拖
+	check(game.placing and w.building_at(Vector2i(13, 10)) == null, "從範圍外開始拖：那格不放，但手勢開始")
+	game.pointer_moved(Vector2i(4, 10), L)
+	check(w.building_at(Vector2i(5, 10)) != null, "拖進範圍後照樣放")
+	game.pointer_moved(Vector2i(4, 10), 0)
+	game.cancel()
+	# 範圍外的其他原因照舊回報：岩石、已占用（拖牆撞到範圍外的牆會停下）
+	w.set_terrain(Vector2i(14, 2), World.T_ROCK)
+	w.drone_pos = Vector2(3.5, 2.5)
+	game.select("wall")
+	game.press_left(Vector2i(14, 2))
+	check(game.message == "Cannot build on rock", "範圍外的岩石：說岩石（%s）" % game.message)
+	game.cancel()
+	w.drone_range = 100.0
+	w.place("wall", Vector2i(9, 1))
+	w.drone_range = 3.0
+	w.drone_pos = Vector2(4.5, 1.5)
+	game.select("wall")
+	game.press_left(Vector2i(4, 1))
+	game.pointer_moved(Vector2i(11, 1), L)
+	check(not game.placing and game.message == "This tile is already occupied" and w.building_at(Vector2i(10, 1)) == null, "拖牆撞到範圍外的牆：停下並說已占用（%s）" % game.message)
+	game.pointer_moved(Vector2i(11, 1), 0)
+	game.cancel()
+
+
+## #16 其他情況：跟隨時縮放、範圍外的同種輸送帶、暫停時飛行、範圍外互換的原因順序、核心。
+func test_drone_more_cases() -> void:
+	game.start_level(0)
+	var w = game.world
+	# 跟隨中縮放：不往游標跳，和目標的差距（平滑落後量）不變
+	game.cancel()
+	for i in 120:
+		game.move_view(1.0 / 60.0, Vector2.ZERO)
+	game.move_view(1.0 / 60.0, Vector2.LEFT)   # 製造一點落後量
+	var lag: Vector2 = game.cam.position - w.drone_pos * game.TS
+	var zb: float = game.cam.zoom.x
+	game.handle_wheel(true, true, Vector2(100, 100), 9000)   # Ctrl + 滾輪，在畫面角落縮放
+	var lag2: Vector2 = game.cam.position - w.drone_pos * game.TS
+	check(lag.length() > 0.0, "前提：有落後量")
+	check(game.cam.zoom.x > zb and lag2.is_equal_approx(lag), "跟隨時縮放：放大了、落後量不變、不往游標跳 (%s → %s)" % [lag, lag2])
+	# 中鍵平移後縮放：照舊以游標為中心
+	game.panning = true
+	game.pan_moved(Vector2(-50, 0), MOUSE_BUTTON_MASK_MIDDLE)
+	game.panning = false
+	var vp: Vector2 = game.get_viewport_rect().size
+	var corner := Vector2(100, 100)
+	var under: Vector2 = game.cam.position + (corner - vp * 0.5) / game.cam.zoom
+	game.handle_wheel(true, true, corner, 9500)
+	var under2: Vector2 = game.cam.position + (corner - vp * 0.5) / game.cam.zoom
+	check(under2.distance_to(under) < 0.01, "不跟隨時以游標為中心縮放")
+	game.start_level(0)
+	w = game.world
+	# 暫停時按方向鍵：無人機照飛，模擬時間不動
+	game.paused = true
+	var t: float = w.time
+	var p0: Vector2 = w.drone_pos
+	var key := InputEventKey.new()
+	key.keycode = KEY_A
+	key.pressed = true
+	Input.parse_input_event(key)
+	Input.flush_buffered_events()   # 讓 Input.is_key_pressed() 馬上看到這個按鍵
+	game._process(0.25)
+	key.pressed = false
+	Input.parse_input_event(key)
+	Input.flush_buffered_events()
+	check(w.drone_pos.x < p0.x and w.time == t, "暫停時無人機照飛 (%.2f → %.2f)，時間不動" % [p0.x, w.drone_pos.x])
+	game.paused = false
+	# 範圍外的同種輸送帶：點擊不改方向、顯示原因；拖曳經過時跳過並繼續
+	var fw = game.world
+	game.world = World.new(game.defs, 20, 12, 1, false)
+	var wd = game.world
+	wd.place_core(Vector2i(15, 5))
+	wd.wave_timer = 1.0e6
+	wd.resources.copper = 1000
+	wd.has_drone = true
+	wd.drone_range = 100.0
+	wd.place("conveyor", Vector2i(9, 3), 1)   # 朝下的既有輸送帶
+	wd.drone_pos = Vector2(4.5, 3.5)
+	wd.drone_range = 3.0
+	game.select("conveyor")
+	game.rot = 0
+	game.press_left(Vector2i(9, 3))
+	check(wd.building_at(Vector2i(9, 3)).rot == 1 and game.message == World.MSG_RANGE and game.placing, "點範圍外的輸送帶：不改方向、顯示原因、可以開始拖")
+	game.pointer_moved(Vector2i(9, 3), 0)
+	game.press_left(Vector2i(4, 3))
+	game.pointer_moved(Vector2i(10, 3), L)
+	check(wd.building_at(Vector2i(9, 3)).rot == 1, "拖曳經過範圍外的輸送帶：不改它的方向")
+	check(game.placing, "拖曳經過時手勢繼續")
+	game.pointer_moved(Vector2i(10, 3), 0)
+	game.cancel()
+	# 範圍外互換、資源也不夠：先說資源不夠
+	wd.resources.copper = 0
+	game.select("router")
+	game.press_left(Vector2i(9, 3))
+	check(game.message == "Not enough resources", "範圍外互換又沒錢：說資源不足（%s）" % game.message)
+	game.cancel()
+	# 拆範圍外的核心：不說超出範圍（核心本來就不能拆）
+	game.message = ""
+	game.press_right(Vector2i(16, 6))
+	check(game.message != World.MSG_RANGE and wd.core != null, "拆核心不會說超出範圍（%s）" % game.message)
+	game.pointer_moved(Vector2i(16, 6), 0)
+	# 遊戲結束後：範圍外的輸送帶點擊、拖曳、拆除都不說超出範圍，也不開始拖；無人機不再飛
+	wd.resources.copper = 1000
+	wd.state = "lost"
+	game.message = ""
+	game.select("conveyor")
+	game.press_left(Vector2i(9, 3))
+	check(not game.placing and game.message != World.MSG_RANGE and wd.building_at(Vector2i(9, 3)).rot == 1, "結束後點範圍外的輸送帶：不拖、不說超出範圍（%s）" % game.message)
+	game.cancel()
+	game.message = ""
+	game.press_right(Vector2i(9, 3))
+	check(game.message != World.MSG_RANGE and wd.building_at(Vector2i(9, 3)) != null, "結束後拆範圍外的建築：不說超出範圍")
+	game.pointer_moved(Vector2i(9, 3), 0)
+	var pz: Vector2 = wd.drone_pos
+	wd.move_drone(Vector2.LEFT, 1.0)
+	check(wd.drone_pos == pz, "結束後無人機不再飛")
+	game.world = fw
+	game.start_level(0)
+	# 無人機在畫面正中央（一開始、飛到地圖左邊、縮放之後都是）
+	var lw = game.world
+	var vpc: Vector2 = game.get_viewport_rect().size * 0.5
+	var on_screen := func() -> Vector2: return (lw.drone_pos * game.TS - game.cam.position) * game.cam.zoom.x + vpc
+	check((on_screen.call() as Vector2).distance_to(vpc) < 0.5, "一開始無人機在畫面正中央（%s / %s）" % [on_screen.call(), vpc])
+	lw.drone_pos = Vector2(1.0, lw.drone_pos.y)
+	game.cam.zoom = Vector2(game.zoom_min(), game.zoom_min())
+	for i in 200:
+		game.move_view(1.0 / 60.0, Vector2.ZERO)
+	check((on_screen.call() as Vector2).distance_to(vpc) < 0.5, "地圖左邊：無人機還是在正中央（%s）" % [on_screen.call()])
+	var z_before: float = game.cam.zoom.x
+	game.handle_wheel(true, true, Vector2(100, 100), 12000)   # 在角落縮放：跟隨中也不往游標偏
+	check(game.cam.zoom.x > z_before and (on_screen.call() as Vector2).distance_to(vpc) < 0.5, "跟隨中在角落縮放：放大了，無人機還在正中央（%s）" % [on_screen.call()])
+	# 鏡頭中心限制在地圖內：中鍵拖到地圖外面會停在邊上；無人機貼著地圖角落時，跟隨的目標就是那個角落
+	game.panning = true
+	game.pan_moved(Vector2(1.0e5, 1.0e5), MOUSE_BUTTON_MASK_MIDDLE)
+	game.panning = false
+	check(game.cam.position.is_equal_approx(Vector2.ZERO), "往左上拖到地圖外：鏡頭停在左上角 (%s)" % game.cam.position)
+	game.panning = true
+	game.pan_moved(Vector2(-1.0e6, -1.0e6), MOUSE_BUTTON_MASK_MIDDLE)
+	game.panning = false
+	check(game.cam.position.is_equal_approx(Vector2(lw.w, lw.h) * game.TS), "往右下拖到地圖外：鏡頭停在右下角 (%s)" % game.cam.position)
+	lw.drone_pos = Vector2(lw.w, lw.h)
+	check(game._follow_target().is_equal_approx(Vector2(lw.w, lw.h) * game.TS), "無人機在右下角：跟隨目標就是右下角")
+	game.start_level(0)
+
+
+## 施工中的建築：滑鼠移上去顯示進度；正在蓋、排隊、範圍外各有說明。
+func test_site_hover_text() -> void:
+	game.start_level(0)
+	var w = game.world
+	w.resources.copper = 1000
+	var cc: Vector2 = w.core.center()
+	var cells: Array = []
+	for dy in range(-6, 7):
+		for dx in range(-8, -2):
+			var c := Vector2i(int(cc.x) + dx, int(cc.y) + dy)
+			if cells.size() < 2 and w.can_place("wall", c) == "":
+				cells.append(c)
+	w.place("wall", cells[0])
+	w.place("wall", cells[1])
+	w.step()
+	game.hover = cells[0]
+	check(game.hover_text().contains("Under construction") and not game.hover_text().contains("(queued)"), "正在蓋的：%s" % game.hover_text())
+	game.hover = cells[1]
+	check(game.hover_text().contains("(queued)"), "排隊中的：%s" % game.hover_text())
+	w.drone_pos = Vector2(0, 0)
+	check(not w.in_build_range(cells[1]), "前提：無人機飛到地圖角落，工地在範圍外")
+	check(game.hover_text().contains("fly the drone closer"), "範圍外的：%s" % game.hover_text())
+	game.hover = cells[0]
+	check(game.hover_text().contains("fly the drone closer"), "飛離正在蓋的工地：也說要飛近一點（%s）" % game.hover_text())
+	# 暫停中放下：還沒走過任何一步，也不能說它在排隊
+	game.start_level(0)
+	w = game.world
+	w.resources.copper = 1000
+	game.paused = true
+	w.place("wall", cells[0])
+	game.hover = cells[0]
+	check(not game.hover_text().contains("(queued)") and game.hover_text().contains("Under construction"), "暫停中放下的第一個：不是排隊（%s）" % game.hover_text())
+	var start: Vector2 = w.drone_pos
+	w.move_drone(Vector2.LEFT, 100.0)
+	check(game.hover_text().contains("fly the drone closer"), "暫停中飛走：%s" % game.hover_text())
+	w.drone_pos = start
+	check(not game.hover_text().contains("(queued)") and not game.hover_text().contains("closer"), "暫停中飛回來：不是排隊（%s）" % game.hover_text())
+	game.paused = false
+	game.hover = Vector2i(-1, -1)
+	game.start_level(0)
+
+
+## 鏡頭高度（Mindustry 式）：一開始只看得到附近；拉到最遠也看不到整張地圖。
+func test_camera_height() -> void:
+	var vp: Vector2 = game.get_viewport_rect().size
+	for lv in [0, 1]:
+		game.start_level(lv)
+		var w = game.world
+		check(game.cam.zoom.x == maxf(game.ZOOM_DEFAULT, game.zoom_min()), "第 %d 關：一開始是預設高度" % (lv + 1))
+		var cols: float = vp.x / (game.TS * game.cam.zoom.x)
+		check(cols < w.w * 0.6, "第 %d 關：一開始看到 %.1f 格寬（地圖 %d）" % [lv + 1, cols, w.w])
+		check(game.cam.position.distance_to(game._follow_target()) < 0.01, "第 %d 關：一開始鏡頭就在無人機跟隨的位置" % (lv + 1))
+		for i in 60:
+			game.handle_wheel(false, true, Vector2(640, 360), 20000 + i * 300)
+		check(is_equal_approx(game.cam.zoom.x, game.zoom_min()) and game.zoom_min() >= game.ZOOM_MIN, "第 %d 關：最多拉到 zoom_min (%.2f)" % [lv + 1, game.cam.zoom.x])
+		var see: Vector2 = vp / (game.TS * game.cam.zoom.x)
+		check(see.x < w.w and see.y < w.h, "第 %d 關：拉到最遠也看不到整張地圖（%.1f×%.1f / %d×%d）" % [lv + 1, see.x, see.y, w.w, w.h])
+		for i in 60:
+			game.handle_wheel(true, true, Vector2(640, 360), 60000 + i * 300)
+		check(game.cam.zoom.x == game.ZOOM_MAX, "第 %d 關：最多拉近到 ZOOM_MAX" % (lv + 1))
+	game.start_level(0)
+
+
+## 畫面外的敵人和出生點：邊緣有箭頭指過去；畫面內的沒有；同一段邊緣的敵人合成一個；不會被選單蓋住。
+func test_offscreen_markers() -> void:
+	game.start_level(0)
+	var w = game.world
+	var vp: Vector2 = game.get_viewport_rect().size
+	var z: float = game.cam.zoom.x
+	var to_screen := func(p: Vector2) -> Vector2: return (p * game.TS - game.cam.position) * z + vp * 0.5
+	var off_spawns := 0
+	for s in w.spawns:
+		if not Rect2(Vector2.ZERO, vp).has_point(to_screen.call(Vector2(s) + Vector2(0.5, 0.5))):
+			off_spawns += 1
+	check(off_spawns > 0, "前提：一開始至少有一個出生點在畫面外")
+	var ms: Array = game.offscreen_markers()
+	check(ms.size() == off_spawns and ms.all(func(m): return m.kind == "spawn"), "沒有敵人：只有畫面外的出生點有箭頭（%d / %d）" % [ms.size(), off_spawns])
+	# 畫面內的敵人：沒有箭頭
+	var center_cell: Vector2 = game.cam.position / game.TS
+	w.spawn_enemy("crawler", center_cell)
+	check(game.offscreen_markers().size() == off_spawns, "畫面內的敵人不畫箭頭")
+	# 畫面左邊外面的一群敵人：合成一個箭頭，貼在左邊緣、指向左邊
+	var left_cell := Vector2(center_cell.x - vp.x / (game.TS * z) * 0.5 - 3.0, center_cell.y)
+	for i in range(-2, 3):   # 跨在正左方上下兩側（角度 ±180° 的接縫）
+		w.spawn_enemy("crawler", left_cell + Vector2(0, i * 0.05))
+	var enemy_ms: Array = game.offscreen_markers().filter(func(m): return m.kind == "enemy")
+	check(enemy_ms.size() == 1 and enemy_ms[0].count == 5, "同一個方向的 5 個敵人合成一個箭頭（%s）" % [enemy_ms])
+	if enemy_ms.size() == 1:
+		check(absf(enemy_ms[0].pos.x - game.MARKER_INSET.x) < 0.5 and enemy_ms[0].dir.x < -0.9, "箭頭在左邊緣、指向左邊（%s）" % [enemy_ms[0]])
+	# 右下角外面的敵人：箭頭不會落在建造選單裡
+	var far: Vector2 = game.cam.position / game.TS + vp / (game.TS * z) * 0.5 + Vector2(4, 4)
+	w.spawn_enemy("crawler", far)
+	# 畫面正上方外面的敵人：箭頭在資源列下面、指向上面
+	w.spawn_enemy("crawler", game.cam.position / game.TS - Vector2(0, vp.y / (game.TS * z) * 0.5 + 3.0))
+	_relayout(game.hud)   # 之前的測試可能換過關卡：先把第 1 關的選單排好再量
+	var menu: Rect2 = game.hud.menu_panel.get_global_rect()
+	var reach := 22.0   # 箭頭從中心往外最遠畫到這裡（最大的敵人箭頭尖端 + 描邊）
+	var up_ok := false
+	for m in game.offscreen_markers():
+		for tip in [m.pos, m.pos + m.dir * reach, m.pos - m.dir * reach, m.pos + Vector2(-m.dir.y, m.dir.x) * reach]:
+			check(Rect2(Vector2.ZERO, vp).has_point(tip) and tip.y >= 48.0, "箭頭整個在畫面裡、不碰資源列（%s）" % [tip])
+			check(not menu.has_point(tip), "箭頭整個不碰建造選單（%s 的 %s）" % [m.pos, tip])
+		if m.kind == "enemy" and m.dir.y < -0.9:
+			up_ok = absf(m.pos.y - game.MARKER_TOP) < 0.5
+		# 箭頭指向它代表的東西
+		check(m.dir.is_normalized(), "方向是單位向量")
+	check(up_ok, "上方外面的敵人：箭頭貼著資源列下緣、指向上面")
+	# 被選單推開的箭頭：方向從箭頭位置算（第 2 關右下的出生點；選單比第 1 關高，先把版面排好）
+	game.start_level(1)
+	_relayout(game.hud)
+	var w2 = game.world
+	var vp2: Vector2 = game.get_viewport_rect().size
+	var z2: float = game.cam.zoom.x
+	var menu2: Rect2 = game.hud.menu_panel.get_global_rect()
+	check(menu2.size.y > menu.size.y, "前提：第 2 關的選單比較高（版面已更新）")
+	for m in game.offscreen_markers():
+		check(not menu2.grow(game.MARKER_CLEARANCE).has_point(m.pos), "第 2 關：箭頭中心離選單夠遠（%s）" % [m.pos])
+	for s in w2.spawns:
+		var sp: Vector2 = ((Vector2(s) + Vector2(0.5, 0.5)) * game.TS - game.cam.position) * z2 + vp2 * 0.5
+		if Rect2(Vector2.ZERO, vp2).has_point(sp):
+			continue
+		var best: Dictionary = {}
+		for m in game.offscreen_markers():
+			if m.kind == "spawn" and (best.is_empty() or (sp - m.pos).normalized().dot(m.dir) > (sp - best.pos).normalized().dot(best.dir)):
+				best = m
+		check(not best.is_empty() and (sp - best.pos).normalized().dot(best.dir) > 0.999, "第 2 關出生點 %s：箭頭指向它" % [s])
+	# 右下方一圈不同方向的敵人（一次一個）：箭頭指得準、不碰選單、角度慢慢變時位置也慢慢變（不會擠到同一點或跳過選單）
+	w2.spawns.clear()
+	var prev := Vector2(-1, -1)
+	var jumps := 0
+	for deg in range(-30, 121, 2):
+		w2.enemies.clear()
+		var a := deg_to_rad(float(deg))
+		var target: Vector2 = game.cam.position / game.TS + Vector2(cos(a), sin(a)) * 80.0
+		w2.spawn_enemy("crawler", target)
+		var one: Array = game.offscreen_markers()
+		if one.size() != 1:
+			check(false, "%d°：一個敵人一個箭頭（%d）" % [deg, one.size()])
+			continue
+		var m: Dictionary = one[0]
+		var sp: Vector2 = (target * game.TS - game.cam.position) * z2 + vp2 * 0.5
+		check((sp - m.pos).normalized().dot(m.dir) > 0.999, "%d°：箭頭指向敵人" % deg)
+		for tip in [m.pos + m.dir * reach, m.pos - m.dir * reach, m.pos + Vector2(-m.dir.y, m.dir.x) * reach, m.pos - Vector2(-m.dir.y, m.dir.x) * reach]:
+			check(not menu2.has_point(tip) and Rect2(Vector2.ZERO, vp2).has_point(tip), "%d°：箭頭不碰選單、在畫面裡（%s）" % [deg, tip])
+		if prev.x >= 0.0 and prev.distance_to(m.pos) > 120.0:   # 斜斜掃過邊緣時 2° 可以移動 60 多像素；修正前會一次跳 400 多像素
+			jumps += 1
+			print("    跳：%d° %s → %s" % [deg, prev, m.pos])
+		prev = m.pos
+	check(jumps == 0, "角度每次轉 2°，箭頭位置不會突然跳很遠（跳了 %d 次）" % jumps)
+	# 1280×720 的版面（選單上緣比畫面中線還高）：沿著邊框一格一格走，被選單蓋住的那段搬到選單外面，連續、不跳
+	for menu_top in [354.0, 398.0, 500.0]:
+		var e16 := Rect2(Vector2(30, 72), Vector2(1220, 618))
+		var mn := Rect2(Vector2(832, menu_top), Vector2(472, 760 - menu_top))
+		var path: Array = []
+		for y in range(72, 691):
+			path.append(Vector2(1250, y))
+		for x in range(1249, 29, -1):
+			path.append(Vector2(x, 690))
+		var last := Vector2(-1, -1)
+		var bad := 0
+		var used_top := false
+		var used_left := false
+		for p in path:
+			var q: Vector2 = game.menu_detour(e16, mn, p) if mn.has_point(p) else p
+			if mn.has_point(q) or not Rect2(e16.position - Vector2.ONE, e16.size + Vector2(2, 2)).has_point(q):
+				bad += 1
+			if last.x >= 0.0 and last.distance_to(q) > 1.5:
+				bad += 1
+			used_top = used_top or (mn.has_point(p) and q.y < mn.position.y and q.x > mn.position.x)
+			used_left = used_left or (mn.has_point(p) and q.x < mn.position.x and q.y > mn.position.y)
+			last = q
+		check(bad == 0 and used_top and used_left, "選單上緣在 y = %d：繞過選單的箭頭連續、用到上緣和左緣（問題 %d 個）" % [int(menu_top), bad])
+	# 兩個方向差很多、但都被推到選單旁邊的敵人：不合併
+	w2.enemies.clear()
+	var c0: Vector2 = game.cam.position / game.TS
+	w2.spawn_enemy("crawler", c0 + Vector2(cos(deg_to_rad(20.0)), sin(deg_to_rad(20.0))) * 80.0)
+	w2.spawn_enemy("crawler", c0 + Vector2(cos(deg_to_rad(70.0)), sin(deg_to_rad(70.0))) * 80.0)
+	check(game.offscreen_markers().size() == 2, "方向差 50° 的兩個敵人：兩個箭頭")
+	# 視窗改變大小：太遠就拉回 zoom_min（跟隨中保留落後量、不跳動），沒超過就不動
+	game.start_level(0)
+	var zw = game.world
+	var lag := Vector2(37, -21)   # 一點落後量
+	game.cam.zoom = Vector2(0.5, 0.5)
+	game.cam.position = game._follow_target() + lag
+	game.get_viewport().size_changed.emit()
+	check(is_equal_approx(game.cam.zoom.x, game.zoom_min()), "視窗改變大小：鏡頭拉回 zoom_min（%.2f）" % game.cam.zoom.x)
+	var want: Vector2 = game._follow_target() + lag
+	check(want == want.clamp(Vector2.ZERO, Vector2(zw.w, zw.h) * game.TS), "前提：這個位置沒碰到地圖邊界")
+	check((game.cam.position - game._follow_target()).is_equal_approx(lag), "拉回時保留跟隨落後量（%s）" % [game.cam.position - game._follow_target()])
+	var keep := Vector2(game.ZOOM_MAX, game.ZOOM_MAX)
+	game.cam.zoom = keep
+	game.get_viewport().size_changed.emit()
+	check(game.cam.zoom == keep, "沒超過最遠限制：視窗改變大小不動縮放")
+	game.start_level(0)
+
+
+## 立刻排好 HUD 版面（容器平常要等下一幀才排）。
+func _relayout(n: Node) -> void:
+	if n is Container:
+		n.notification(Container.NOTIFICATION_SORT_CHILDREN)
+	for c in n.get_children():
+		_relayout(c)
+
+
+func _cdiff(a: Color, b: Color) -> float:
+	return (absf(a.r - b.r) + absf(a.g - b.g) + absf(a.b - b.b)) / 3.0
+
+
+## 出生區：滑鼠提示說不能蓋；拖曳牆壁碰到出生區就停（像碰到岩石）。
+func test_spawn_zone_hover_and_drag() -> void:
+	game.start_level(0)
+	var w = game.world
+	w.resources.copper = 100000
+	var s: Vector2i = w.spawns[0]
+	game.hover = s
+	check(game.hover_text().contains("Enemy spawn zone"), "出生點上的提示：%s" % game.hover_text())
+	# 出生區裡的岩石、礦脈、水：都說是出生區、不能蓋（不會說「放鑽頭」）
+	var probe: Vector2i = s + Vector2i(2, 0)
+	var keep: int = w.get_terrain(probe)
+	for t in [World.T_ROCK, World.T_COPPER, World.T_COAL, World.T_WATER]:
+		w.set_terrain(probe, t)
+		game.hover = probe
+		var txt: String = game.hover_text()
+		check(txt.contains("enemy spawn zone") and txt.contains("nothing can be built") and not txt.contains("place a drill") and not txt.contains("only a pump"), "出生區裡的地形 %d：%s" % [t, txt])
+	w.set_terrain(probe, keep)
+	game.hover = Vector2i(-1, -1)
+	# 從出生區外面往出生點拖一排牆：外面的蓋了，碰到出生區就停。找一列：出生區邊上裡外各幾格都是空地
+	var row := -1
+	var edge := -1
+	for sp in w.spawns:
+		for dy in range(-3, 4):
+			var y: int = sp.y + dy
+			var x_edge: int = sp.x + 1
+			while x_edge < w.w and w.in_spawn_zone(Vector2(x_edge, y) + Vector2(0.5, 0.5)):
+				x_edge += 1
+			var ok: bool = row < 0 and w.in_bounds(Vector2i(x_edge + 3, y))
+			for x in range(x_edge - 2, x_edge + 4):
+				ok = ok and w.get_terrain(Vector2i(x, y)) == World.T_GROUND and w.building_at(Vector2i(x, y)) == null
+			if ok:
+				row = y
+				edge = x_edge
+	check(row >= 0, "前提：有一列在出生區邊上裡外都是空地")
+	if row < 0:
+		return
+	var start := Vector2i(edge + 3, row)
+	w.has_drone = false   # 只測出生區，不受建造範圍影響
+	game.select("wall")
+	game.press_left(start)
+	game.pointer_moved(Vector2i(edge - 2, row), L)
+	check(not game.placing, "拖曳碰到出生區：拖曳結束（像碰到岩石）")
+	game.end_gesture()
+	for x in range(edge - 2, start.x + 1):
+		var c := Vector2i(x, row)
+		if x < edge:
+			check(w.building_at(c) == null, "出生區裡沒有蓋 %s" % c)
+		else:
+			check(w.building_at(c) != null and w.building_at(c).type == "wall", "出生區外的牆蓋了 %s" % c)
+	check(game.message == World.MSG_SPAWN, "提示說太靠近出生點：%s" % game.message)
+	game.cancel()
+	game.start_level(0)
+
+
+## 電力（#17）：滑鼠提示顯示電網的發電 / 用電（滿足率）、發電機的煤、節點的連線數。
+func test_power_hover_text() -> void:
+	game.start_level(1)
+	var w = game.world
+	w.has_drone = false
+	w.resources.copper = 100000
+	w.resources.ingot = 1000
+	var base := Vector2i(-1, -1)
+	for y in range(3, w.h - 8):
+		for x in range(3, w.w - 10):
+			var ok := true
+			for dy in 4:
+				for dx in 8:
+					ok = ok and w.can_place("wall", Vector2i(x + dx, y + dy)) == ""
+			if ok and base.x < 0:
+				base = Vector2i(x, y)
+	w.place("generator", base)
+	w.place("power_node", base + Vector2i(2, 0))
+	w.place("spark_tower", base + Vector2i(4, 0))
+	w.place("spark_tower", base + Vector2i(4, 2))
+	w.place("mender", base + Vector2i(2, 2))
+	var g = w.building_at(base)
+	for i in 3:
+		w.offer(g, "coal", base + Vector2i(-1, 0))
+	w.step()
+	game.hover = base + Vector2i(2, 0)
+	var t: String = game.hover_text()
+	check(t.contains("Power Node") and t.contains("Links 4/8") and t.contains("Power 6.0 / 7.0 (86%)"), "節點：%s" % t)
+	var tip: Image = game.get_script().SPARK_TOWER.get_image()
+	tip.decompress()
+	check(tip.get_pixelv(Vector2i(game.Layout.SPARK_TIP * Vector2(tip.get_size()))).get_luminance() > 0.5, "電弧塔頂端的球在 SPARK_TIP（亮的）")
+	# 第 2 關多了 Power 分類，選單變高：說明面板還是不能蓋到它
+	_relayout(game.hud)
+	check(game.hud.help_panel.visible and not game.hud.help_panel.get_global_rect().intersects(game.hud.menu_panel.get_global_rect()),
+		"第 2 關：說明面板 %s 不蓋到建造選單 %s" % [game.hud.help_panel.get_global_rect(), game.hud.menu_panel.get_global_rect()])
+	game.hover = base
+	t = game.hover_text()
+	check(t.contains("Coal 2") and t.contains("Burning") and t.contains("Power 6.0 / 7.0"), "發電機：%s" % t)
+	game.hover = base + Vector2i(4, 0)
+	check(game.hover_text().contains("Power 6.0 / 7.0 (86%)"), "電弧塔：%s" % game.hover_text())
+	game.hover = Vector2i(-1, -1)
+	game.start_level(0)
+
+
+## 特效和電力連線照整個範圍判斷要不要畫：起點在畫面外、但線或圈經過畫面的照樣畫。
+func test_effect_culling() -> void:
+	var px := Rect2(Vector2(0, 0), Vector2(320, 320))   # 畫面（像素）
+	var T: float = game.TS
+	var cases := [
+		[{"type": "arc", "a": Vector2(-3, 5), "points": [Vector2(-3, 5), Vector2(14, 5)]}, true, "電弧：兩端都在畫面外，但穿過畫面"],
+		[{"type": "arc", "a": Vector2(-9, -9), "points": [Vector2(-9, -9), Vector2(-6, -9)]}, false, "電弧：整條在畫面外"],
+		[{"type": "mend", "a": Vector2(-2, 5), "r": 4.0}, true, "修理圈：中心在畫面外，圈伸進畫面"],
+		[{"type": "mend", "a": Vector2(-8, 5), "r": 4.0}, false, "修理圈：整圈在畫面外"],
+		[{"type": "splash", "a": Vector2(11, 5), "r": 1.3}, true, "爆炸：中心在畫面外一點，半徑伸進來"],
+		[{"type": "shot", "a": Vector2(-2, 5), "b": Vector2(12, 5)}, true, "子彈：兩端都在畫面外，但穿過畫面"],
+		[{"type": "boom", "a": Vector2(5, 5)}, true, "爆炸：在畫面裡"],
+		[{"type": "boom", "a": Vector2(30, 30)}, false, "爆炸：在畫面外"],
+	]
+	for cs in cases:
+		check(game._effect_visible(cs[0], px) == cs[1], cs[2])
+	check(T > 0.0, "TS")
+
+
+## H / F1 只藏說明；I 只藏建造選單。選單藏起來時 Tab、數字鍵照樣選建築，換關卡也保持藏著；
+## 畫面外的箭頭在選單顯示時繞開它，藏起來時可以用右下角。
+func test_i_hides_menu() -> void:
+	game.start_level(1)
+	_relayout(game.hud)
+	var hud = game.hud
+	check(hud.help_panel.visible and hud.menu_panel.visible, "前提：一開始都看得到")
+	game._on_key(KEY_H, false)
+	check(not hud.help_panel.visible and hud.menu_panel.visible, "H：只藏說明")
+	game._on_key(KEY_H, false)
+	check(hud.help_panel.visible, "再按 H：說明回來")
+	game._on_key(KEY_F1, false)
+	check(not hud.help_panel.visible and hud.menu_panel.visible, "F1：也只藏說明")
+	game._on_key(KEY_F1, false)
+	check(hud.help_panel.visible, "再按 F1：說明回來")
+	check(hud.help_label.text.contains("I: show/hide menu"), "說明裡有 I 鍵")
+	# 右下角外面的敵人：選單顯示時箭頭繞開選單
+	var w = game.world
+	var vp: Vector2 = game.get_viewport_rect().size
+	var z: float = game.cam.zoom.x
+	w.spawns.clear()
+	w.enemies.clear()
+	w.spawn_enemy("crawler", game.cam.position / game.TS + vp / (game.TS * z) * 0.5 + Vector2(3, 3))
+	var corner: Vector2 = vp - game.MARKER_INSET
+	var shown: Array = game.offscreen_markers()
+	check(shown.size() == 1 and not hud.menu_panel.get_global_rect().has_point(shown[0].pos) and shown[0].pos.distance_to(corner) > 40.0, "選單顯示：箭頭繞開選單 %s" % [shown])
+	var menu_rect: Rect2 = hud.menu_panel.get_global_rect()
+	game._on_key(KEY_I, false)
+	check(not hud.menu_panel.visible and hud.help_panel.visible, "I：只藏建造選單")
+	var hidden: Array = game.offscreen_markers()
+	# 不依賴視窗比例：藏起來後箭頭落回原本被選單佔住的地方，而且比繞開時更靠近右下角
+	check(hidden.size() == 1 and menu_rect.has_point(hidden[0].pos) and hidden[0].pos.distance_to(corner) < shown[0].pos.distance_to(corner),
+		"選單藏起來：箭頭回到原本選單的位置 %s（選單 %s）" % [hidden, menu_rect])
+	# 藏起來時 Tab 換分類、數字鍵選建築
+	hud.open_category = "transport"
+	game._on_key(KEY_TAB, false)
+	hud.update_view()
+	check(hud.open_category == "mining", "藏起來時 Tab 照樣換分類（%s）" % hud.open_category)
+	game._on_key(KEY_1, false)
+	check(game.selected == "drill", "藏起來時數字鍵選到這個分類的第 1 個（%s）" % game.selected)
+	game.cancel()
+	game._on_key(KEY_TAB, false)
+	game._on_key(KEY_TAB, false)
+	hud.update_view()
+	check(hud.open_category == "power", "Tab 兩次到 Power（%s）" % hud.open_category)
+	# 藏著換關卡：還是藏著，分類回到這一關有的，鍵盤照樣能選
+	game.start_level(0)
+	check(not hud.menu_panel.visible, "換關卡：選單還是藏著")
+	check(hud.block_grids.has(hud.open_category), "換關卡：分類是這一關有的（%s）" % hud.open_category)
+	game._on_key(KEY_1, false)
+	check(game.selected != "" and Defs.allowed_in_level(game.defs, game.selected, game.world.level), "換關卡後數字鍵選到第 1 關的建築（%s）" % game.selected)
+	game.cancel()
+	game._on_key(KEY_I, false)
+	check(hud.menu_panel.visible, "再按 I：選單回來")
+	game.start_level(0)

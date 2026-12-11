@@ -50,10 +50,26 @@ function Invoke-GodotStep([string]$Name, [string[]]$GodotArgs) {
 }
 
 Invoke-GodotStep 'import' @('--headless', '--path', $project, '--import')
-if (Test-Path -LiteralPath (Join-Path $project 'tools/art_gen.gd')) {
-    Invoke-GodotStep 'art check (AC10)' @('--headless', '--path', $project, '-s', 'res://tools/art_gen.gd')
-} else {
-    Write-Warning 'tools/art_gen.gd not found: art check (AC10) skipped'
+Invoke-GodotStep 'art matches tools/art_gen.gd' @('--headless', '--path', $project, '-s', 'res://tools/art_gen.gd')
+# 全新的副本（沒有 assets/、沒有 .godot/）也能重建出一模一樣的圖
+$fresh = Join-Path ([System.IO.Path]::GetTempPath()) ("coreforge-art-" + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path (Join-Path $fresh 'scripts'), (Join-Path $fresh 'tools') | Out-Null
+try {
+    Copy-Item -LiteralPath (Join-Path $project 'project.godot') -Destination $fresh
+    Copy-Item -LiteralPath (Join-Path $project 'scripts/weapon_heads.gd') -Destination (Join-Path $fresh 'scripts')
+    Copy-Item -LiteralPath (Join-Path $project 'scripts/sprite_layout.gd') -Destination (Join-Path $fresh 'scripts')
+    Copy-Item -LiteralPath (Join-Path $project 'tools/art_gen.gd') -Destination (Join-Path $fresh 'tools')
+    Invoke-GodotStep 'art rebuilds in a fresh copy' @('--headless', '--path', $fresh, '-s', 'res://tools/art_gen.gd', '--', '--write')
+    foreach ($png in Get-ChildItem -LiteralPath (Join-Path $project 'assets') -Recurse -File -Filter '*.png') {
+        $rel = [System.IO.Path]::GetRelativePath($project, $png.FullName)
+        $copy = Join-Path $fresh $rel
+        if (-not (Test-Path -LiteralPath $copy) -or (Get-FileHash -LiteralPath $copy).Hash -ne (Get-FileHash -LiteralPath $png.FullName).Hash) {
+            throw "Rebuilt art differs from the committed file: $rel"
+        }
+    }
+    Write-Host 'Rebuilt art matches the committed files'
+} finally {
+    Remove-Item -LiteralPath $fresh -Recurse -Force -ErrorAction SilentlyContinue
 }
 Invoke-GodotStep 'simulation tests' @('--headless', '--path', $project, '-s', 'res://tests/test_world.gd')
 Invoke-GodotStep 'water and level 2 tests' @('--headless', '--path', $project, '-s', 'res://tests/test_water.gd')

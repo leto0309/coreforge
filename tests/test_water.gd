@@ -32,6 +32,9 @@ func _initialize() -> void:
 		"test_categories",
 		"test_route_detours_around_walls",
 		"test_route_two_wall_layers",
+		"test_shot_heading_while_moving",
+		"test_death_keeps_attack_facing",
+		"test_short_reload_keeps_full_pose",
 		"test_level_map_seed",
 		"test_validate_baseline",
 		"test_boost_mark_with_partial_water",
@@ -370,10 +373,21 @@ func test_categories() -> void:
 
 
 ## 沿路線走時和第一關一樣：有缺口就繞過去，沒有缺口才停下來打牆。
+## 牆耐久固定 400 的資料：路線幾何測試的數字（牆格成本 26）不跟著平衡調整變。
+func _wall400() -> Dictionary:
+	var d := defs.duplicate(true)
+	d.buildings.wall.hp = 400.0
+	return d
+
+
 func test_route_detours_around_walls() -> void:
 	var results := []
 	for closed in [false, true]:
-		var w := _world()
+		var w := World.new(_wall400(), 20, 12, 1, false)
+		w.place_core(Vector2i(15, 5))
+		w.recompute_flow()
+		w.wave_timer = 1.0e6
+		w.resources.copper = 1000
 		for y in (range(0, 12) if closed else range(2, 9)):
 			w.place("wall", Vector2i(8, y))
 		var waypoint := Vector2i(12, 5)
@@ -383,8 +397,7 @@ func test_route_detours_around_walls() -> void:
 		var route: Array[Vector2i] = [waypoint]
 		e.route = route
 		var fired := false
-		# 牆耐久 250、蟲子每秒 20 傷害，約 12.5 秒才打穿；封死的情況只跑 10 秒，確認它停在牆前面打牆
-		for i in (300 if closed else 450):
+		for i in 450:
 			w._update_enemy(e, World.TICK)
 			w._update_projectiles(World.TICK)
 			fired = fired or not w.projectiles.is_empty()
@@ -535,7 +548,7 @@ func test_water_is_conserved_in_any_build_order() -> void:
 ## 牆列 wall_xs（整列，只在 gap_y 留缺口）。敵人從 (start_x, 10) 沿路線走向 (12, 10)，用 World.step() 推進。
 ## 回傳 {arrived: 在抵達範圍內走完路線, max_y: 走到的最大 y, broken: 被打掉的牆的 x}。
 func _wall_run(wall_xs: Array, gap_y: int, build_reverse: bool = false, start_x: int = 4) -> Dictionary:
-	var w := World.new(defs, 40, 40, 1, false)
+	var w := World.new(_wall400(), 40, 40, 1, false)
 	w.place_core(Vector2i(35, 10))
 	w.wave_timer = 1.0e6
 	w.resources.copper = 100000
@@ -572,35 +585,83 @@ func _wall_run(wall_xs: Array, gap_y: int, build_reverse: bool = false, start_x:
 	return {"arrived": arrived, "max_y": max_y, "broken": broken}
 
 
-## 第 2 關的路線和第 1 關同一套規則：走「總成本」最低的路，破牆的成本 = 走進那格 1 + BUILDING_BASE_COST + 牆耐久 × BUILDING_HP_COST。
-## 牆耐久 250 → 一道牆 17.5，成本算到抵達範圍（最近的是 (10, 10)）。
-## 兩層牆 x = 7、8：打穿兩層 = 6 + 2 × 17.5 = 41。繞路 = 6 + 2 × (缺口 y − 10)：
-## y = 26 → 38 < 41 繞過去；y = 29 → 44 > 41，兩層都打穿；y = 37 → 60，也打穿。
-## 第二層在抵達範圍內（x = 7、11）：只需打穿第一層 = 6 + 17.5 = 23.5，繞路 36 > 23.5，打第一層、不碰第二層。
+## 第 2 關的路線和第 1 關同一張成本規則（像 Mindustry）：牆格成本 = 1 + 5 + 400 × 0.05 = 26（這裡固定牆耐久 400），選總成本低的路。
+## 成本算到抵達範圍（最近的是 (10, 10)）。兩層牆 x = 7、8：打穿兩層 = 4 + 2 × 26 = 56。繞路 = 6 + 2 × (缺口 y − 10)：
+## y = 25 → 36 繞過去；y = 34 → 54 < 56 仍然繞；y = 37 → 60 > 56，兩層都打穿。
+## 第二層在抵達範圍內（x = 7、11）：只需打穿第一層 = 5 + 26 = 31，繞路 36 > 31，打第一層、不碰第二層。
 func test_route_two_wall_layers() -> void:
-	var wall_cost: float = World.BUILDING_BASE_COST + float(defs.buildings.wall.hp) * World.BUILDING_HP_COST
-	check(is_equal_approx(wall_cost, 17.5), "牆的破牆成本是 17.5（下面的缺口位置照這個算）(%.2f)" % wall_cost)
 	var near := _wall_run([7, 8], 25)
 	check(near.arrived and near.max_y > 24.0 and near.broken.is_empty(), "兩層牆、缺口不遠：從缺口繞到路線點 %s" % [near])
 	var near_rev := _wall_run([7, 8], 25, true)
 	check(near_rev == near, "反向建造牆，走法相同 %s vs %s" % [near_rev, near])
-	var edge_gap := _wall_run([7, 8], 26)
-	check(edge_gap.arrived and edge_gap.max_y > 25.0 and edge_gap.broken.is_empty(), "繞路成本 38 < 破牆成本 41：仍然繞 %s" % [edge_gap])
-	var edge_break := _wall_run([7, 8], 29)
-	check(edge_break.arrived and edge_break.max_y < 13.0 and edge_break.broken == [7, 8], "繞路成本 44 > 破牆成本 41：打穿兩層 %s" % [edge_break])
+	var edge_gap := _wall_run([7, 8], 34)
+	check(edge_gap.arrived and edge_gap.max_y > 33.0 and edge_gap.broken.is_empty(), "繞路 54 只比打穿兩層 56 便宜一點：仍然繞 %s" % [edge_gap])
 	var far := _wall_run([7, 8], 37)
 	check(far.arrived and far.max_y < 13.0 and far.broken == [7, 8], "兩層牆、缺口太遠：打穿兩層到達路線點 %s" % [far])
 	var inside := _wall_run([7, 11], 25)
 	check(inside.arrived and inside.max_y < 13.0 and inside.broken == [7], "第二層在抵達範圍內：只打第一層 %s" % [inside])
-	# 牆在抵達格 (10, 10) 上，敵人在旁邊 (9, 10)：打穿它的成本是 1 + 17.5 = 18.5，繞缺口要 30 以上，所以打牆
-	var w := World.new(defs, 40, 40, 1, false)
+	# 牆在抵達格 (10, 10) 上，敵人在旁邊 (9, 10)：打穿它的成本是 1 + 25 = 26，繞缺口要 29，所以打牆
+	var w := World.new(_wall400(), 40, 40, 1, false)
 	w.place_core(Vector2i(35, 10))
 	w.resources.copper = 100000
 	for y in 40:
 		if y != 24:
 			check(w.place("wall", Vector2i(10, y)), "放牆 (10, %d)" % y)
 	var cost := w._route_cost_field(Vector2i(12, 10))
-	var expect := 1.0 + wall_cost
-	check(is_equal_approx(cost[w.idx(Vector2i(9, 10))], expect), "旁邊的空格打穿抵達格的牆，成本 = %.1f (%.1f)" % [expect, cost[w.idx(Vector2i(9, 10))]])
+	var expect := 1.0 + w.building_path_cost(w.building_at(Vector2i(10, 10)))
+	check(cost[w.idx(Vector2i(9, 10))] == expect, "旁邊的空格打穿抵達格的牆，成本 = %.1f (%.1f)" % [expect, cost[w.idx(Vector2i(9, 10))]])
 	var edge := _wall_run([10], 24, false, 9)
 	check(edge.arrived and edge.max_y < 13.0 and edge.broken == [10], "牆在抵達格上：打牆，不繞缺口 %s" % [edge])
+	# 抵達格貼著水：比空曠的抵達格貴 1。路線點 (8, 8)、敵人在 (6, 7)、水在 (7, 6)：往南（不貼水）比往東便宜
+	var lake := World.new(defs, 20, 20, 1, false)
+	lake.place_core(Vector2i(16, 16))
+	lake.set_terrain(Vector2i(7, 6), World.T_WATER)
+	var to_wp := lake._route_cost_field(Vector2i(8, 8))
+	check(to_wp[lake.idx(Vector2i(7, 7))] > to_wp[lake.idx(Vector2i(6, 8))], "貼水的抵達格比較貴 (%.1f vs %.1f)" % [to_wp[lake.idx(Vector2i(7, 7))], to_wp[lake.idx(Vector2i(6, 8))]])
+	check(lake._best_neighbor(Vector2i(6, 7), func(c): return to_wp[lake.idx(c)] if lake.in_bounds(c) else World.INF) == Vector2i(6, 8), "敵人往南走，不走貼水的那格")
+
+
+## 敵人邊走邊打側面的建築：攻擊方向朝目標，行進方向朝前，同一步移動不會蓋掉攻擊方向。
+func test_shot_heading_while_moving() -> void:
+	var w := _world()
+	_put(w, "wall", Vector2i(5, 6))
+	w.recompute_flow()
+	var e := w.spawn_enemy("crawler", Vector2(5.5, 5.5))
+	w._update_enemy(e, World.TICK)
+	check(e.cooldown > 0.0, "同一步開火了")
+	check(e.is_moving, "同一步也在移動")
+	check(absf(absf(e.shot_heading) - PI) < 0.01, "攻擊方向朝南邊的牆 (%.2f)" % e.shot_heading)
+	check(absf(e.heading - PI * 0.5) < 0.3, "行進方向朝東邊的核心 (%.2f)" % e.heading)
+
+
+## Brute 邊走邊側射、下一步被打死：死亡特效延續攻擊方向（不跳回行進方向）。
+func test_death_keeps_attack_facing() -> void:
+	var w := _world()
+	_put(w, "wall", Vector2i(5, 6))
+	w.recompute_flow()
+	var e := w.spawn_enemy("brute", Vector2(5.5, 5.5))
+	w._update_enemy(e, World.TICK)
+	check(e.cooldown > 0.0 and absf(absf(World.facing(e)) - PI) < 0.01, "剛開火：面向南邊的牆 (%.2f)" % World.facing(e))
+	e.hp = 0.0
+	w.effects.clear()
+	w.step()
+	var deaths: Array = w.effects.filter(func(fx): return fx.type == "flower_death")
+	check(deaths.size() == 1 and absf(absf(deaths[0].heading) - PI) < 0.01, "死亡特效延續攻擊方向 %s" % [deaths])
+
+
+## 裝填 0.1 秒的敵人開火後目標被拆掉：攻擊姿勢仍維持 SHOT_POSE_TIME（0.24 秒），之後才轉回行進方向。
+func test_short_reload_keeps_full_pose() -> void:
+	var w := _world()
+	_put(w, "wall", Vector2i(5, 6))
+	w.recompute_flow()
+	var e := w.spawn_enemy("crawler", Vector2(5.5, 5.5))
+	e.reload = 0.1
+	w._update_enemy(e, World.TICK)
+	check(e.cooldown > 0.0, "開火了")
+	w.demolish(Vector2i(5, 6))
+	for i in 5:   # 約 0.17 秒：冷卻已歸零，但仍在攻擊姿勢內
+		w._update_enemy(e, World.TICK)
+	check(e.cooldown == 0.0 and absf(absf(World.facing(e)) - PI) < 0.01, "0.17 秒：仍面向剛才的目標 (%.2f)" % World.facing(e))
+	for i in 5:   # 約 0.33 秒
+		w._update_enemy(e, World.TICK)
+	check(absf(World.facing(e) - e.heading) < 1e-6 and absf(absf(e.heading) - PI) > 0.5, "0.33 秒：轉回行進方向 (%.2f)" % World.facing(e))
