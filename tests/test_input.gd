@@ -668,7 +668,11 @@ func test_level_validation() -> void:
 	for c in cases:
 		var message := _bad_level(c[0])
 		check(message.contains(c[1]), "預期「%s」，得到「%s」" % [c[1], message])
-	check(_bad_level({"mode": "assault"}) == "", "assault 是合法的 mode")
+	# assault 是合法的 mode，但突擊關一定要有 enemy_base（打爆敵方核心才會贏）
+	var assault_msg := _bad_level({"mode": "assault"})
+	check(assault_msg.contains("enemy_base is required") and not assault_msg.contains("mode must be one of"), "assault 是合法的 mode，沒有 enemy_base 會被擋：%s" % assault_msg)
+	var with_base := _bad_level({"mode": "assault", "enemy_base": {"core": [30.0, 10.0]}})
+	check(with_base == "", "assault 加上 enemy_base 後通過檢查：%s" % with_base)
 	for key in ["id", "name", "description", "mode"]:
 		var broken: Dictionary = game.defs.duplicate(true)
 		broken.levels[0].erase(key)
@@ -1036,16 +1040,32 @@ func test_art_layouts() -> void:
 		bseam += _cdiff(belt.get_pixel(x, 0), belt.get_pixel(x, bh - 1))
 		binner += _cdiff(belt.get_pixel(x, bh / 2 - 1), belt.get_pixel(x, bh / 2))
 	check(bseam <= binner * 1.5 + 0.01 * bh, "直的輸送帶上下接得起來（接縫 %.3f，中間 %.3f）" % [bseam / bh, binner / bh])
-	for tex in [G.ROUTER, G.JUNCTION, G.SMELTER, G.PUMP_BASE, G.PUMP_ROTOR, G.TANK, G.PIPE_ARM, G.PIPE_HUB, G.DRONE, G.GENERATOR, G.POWER_NODE, G.SPARK_TOWER, G.MENDER]:
+	for tex in [G.ROUTER, G.JUNCTION, G.SMELTER, G.PUMP_BASE, G.PUMP_ROTOR, G.TANK, G.PIPE_ARM, G.PIPE_HUB, G.DRONE, G.GENERATOR, G.POWER_NODE, G.SPARK_TOWER, G.MENDER,
+			G.FACTORY, G.HEAVY_FACTORY, G.UNIT_LIGHT, G.UNIT_HEAVY]:
 		check(tex.get_width() == tex.get_height(), "建築貼圖是正方形 (%s %s)" % [tex.resource_path.get_file(), tex.get_size()])
 	# 遊戲畫上去的東西和貼圖對齊：熔爐爐口、水箱觀察窗、水道中間都是暗色（貼圖照 sprite_layout.gd 畫）
 	for probe in [[G.SMELTER, L.SMELTER_WINDOW.get_center(), "熔爐爐口"], [G.TANK, L.TANK_GLASS.get_center(), "水箱觀察窗"],
 			[G.GENERATOR, L.GENERATOR_WINDOW.get_center() + Vector2(0.02, 0.0), "發電機爐口"],
-			[G.PIPE_ARM, Vector2(0.5, 0.25), "水管水道"], [G.PIPE_HUB, Vector2(0.5, 0.5), "水管接頭水道"]]:
+			[G.PIPE_ARM, Vector2(0.5, 0.25), "水管水道"], [G.PIPE_HUB, Vector2(0.5, 0.5), "水管接頭水道"],
+			[G.FACTORY, L.FACTORY_BAY.get_center() + Vector2(0.03, 0.03), "兵工廠組裝坑"],
+			[G.HEAVY_FACTORY, L.FACTORY_BAY.get_center() + Vector2(0.03, 0.03), "重型兵工廠組裝坑"]]:
 		var im: Image = probe[0].get_image()
 		im.decompress()
 		var px: Color = im.get_pixelv(Vector2i(probe[1] * Vector2(im.get_size())))
 		check(px.a == 1.0 and px.get_luminance() < 0.2, "%s在 sprite_layout.gd 說的位置（%s）" % [probe[2], px])
+	# 兵種貼圖朝上：砲管在上方中間，四個角是透明的（轉著畫才不會露出方框）
+	for tex in [G.UNIT_LIGHT, G.UNIT_HEAVY]:
+		var ui: Image = tex.get_image()
+		ui.decompress()
+		var us := Vector2(ui.get_size())
+		check(ui.get_pixelv(Vector2i(us * Vector2(0.5, 0.1))).a > 0.9 and ui.get_pixelv(Vector2i(us * Vector2(0.5, 0.5))).a > 0.9, "%s：砲管朝上、中心不透明" % tex.resource_path.get_file())
+		var w1 := int(us.x) - 1
+		var h1 := int(us.y) - 1
+		check(ui.get_pixel(0, 0).a == 0.0 and ui.get_pixel(w1, 0).a == 0.0 and ui.get_pixel(0, h1).a == 0.0 and ui.get_pixel(w1, h1).a == 0.0,
+				"%s：四角透明" % tex.resource_path.get_file())
+		check(ui.get_pixelv(Vector2i(us * Vector2(0.5, 0.92))).a == 0.0, "%s：下方中間透明（砲管在上，不是在下）" % tex.resource_path.get_file())
+	check(G.unit_texture("light") == G.UNIT_LIGHT and G.unit_texture("heavy") == G.UNIT_HEAVY and G.unit_texture("custom") == G.UNIT_LIGHT,
+			"兵種貼圖：重型一張，其他（含自訂兵種）用輕型")
 	var tk: Image = G.TANK.get_image()
 	tk.decompress()
 	var glass: Rect2 = L.TANK_GLASS

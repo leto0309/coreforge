@@ -73,6 +73,11 @@ try {
 }
 Invoke-GodotStep 'simulation tests' @('--headless', '--path', $project, '-s', 'res://tests/test_world.gd')
 Invoke-GodotStep 'water and level 2 tests' @('--headless', '--path', $project, '-s', 'res://tests/test_water.gd')
+Invoke-GodotStep 'enemy base tests' @('--headless', '--path', $project, '-s', 'res://tests/test_enemy_base.gd')
+Invoke-GodotStep 'unit factory tests' @('--headless', '--path', $project, '-s', 'res://tests/test_units.gd')
+Invoke-GodotStep 'level 3 terrain tests' @('--headless', '--path', $project, '-s', 'res://tests/test_terrain.gd')
+Invoke-GodotStep 'level 3 win/loss tests' @('--headless', '--path', $project, '-s', 'res://tests/test_assault.gd')
+Invoke-GodotStep 'level 3 screen tests' @('--headless', '--path', $project, '-s', 'res://tests/test_assault_ui.gd')
 Invoke-GodotStep 'input tests' @('--headless', '--path', $project, '-s', 'res://tests/test_input.gd')
 Invoke-GodotStep 'main scene smoke test' @('--headless', '--path', $project, '-s', 'res://tests/smoke.gd')
 Invoke-GodotStep 'release self-check mode' @('--headless', '--path', $project, '--', '--self-check')

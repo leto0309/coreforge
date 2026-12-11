@@ -38,6 +38,10 @@ const GENERATOR := preload("res://assets/buildings/generator.png")
 const POWER_NODE := preload("res://assets/buildings/power-node.png")
 const SPARK_TOWER := preload("res://assets/buildings/spark-tower.png")
 const MENDER := preload("res://assets/buildings/mender.png")
+const FACTORY := preload("res://assets/buildings/factory.png")
+const HEAVY_FACTORY := preload("res://assets/buildings/heavy-factory.png")
+const UNIT_LIGHT := preload("res://assets/units/unit-light.png")
+const UNIT_HEAVY := preload("res://assets/units/unit-heavy.png")
 const C_POWER := Color("f2c14e")   ## 電力：連線、閃電標記
 const Layout = preload("res://scripts/sprite_layout.gd")   ## 火光、水位、水道、旋翼在貼圖上的位置（tools/art_gen.gd 也用）
 const TS := 32.0                 ## 每格像素
@@ -524,7 +528,11 @@ func _drag_to(pos: Vector2) -> void:
 
 ## 拖曳中的輸送帶（水管）能不能接上 b：輸送帶接收貨的建築，水管接收水的建築。
 func _accepts_from_line(b: World.Building) -> bool:
-	return world.accepts_water(b) if selected == "pipe" else World.ACCEPTORS.has(b.type)
+	if b.team != World.TEAM_PLAYER:   # 敵方建築收不到貨：不要把輸送帶接上去
+		return false
+	if selected == "pipe":
+		return world.accepts_water(b)
+	return World.ACCEPTORS.has(b.type) or defs.buildings[b.type].has("unit")   # 兵工廠也收貨
 
 
 func _rotate_placed(c: Vector2i, r: int) -> void:
@@ -536,6 +544,9 @@ func _rotate_placed(c: Vector2i, r: int) -> void:
 ## 拆除一格；建築在無人機範圍外時拆不了，顯示原因。
 func _demolish_cell(c: Vector2i) -> void:
 	var b := world.building_at(c)
+	if b != null and b.team != World.TEAM_PLAYER:
+		flash(World.MSG_ENEMY_BUILDING)
+		return
 	if b != null and b != world.core and world.state == "playing" and not world.in_build_range(c):
 		flash(World.MSG_RANGE)
 		return
@@ -754,6 +765,8 @@ func hover_text() -> String:
 	var b := world.building_at(hover)
 	if b != null:
 		var d: Dictionary = defs.buildings[b.type]
+		if b.team != World.TEAM_PLAYER:
+			return "Enemy %s  HP %d/%d  — Enemy building: you cannot build on, demolish, replace or feed it" % [d.name, ceili(b.hp), int(b.max_hp)]
 		if b.site:   # 施工中：只顯示進度和耐久
 			var pct := roundi(100.0 * (1.0 - b.build_left / b.build_total))
 			var wait := "  (fly the drone closer)" if not world.in_build_range(b.pos) else ("" if b == world.building_site else "  (queued)")
@@ -784,6 +797,12 @@ func hover_text() -> String:
 				s += "  Coal %d%s" % [b.inv.get("coal", 0), "  Burning" if b.burning else ""]
 			"power_node":
 				s += "  Links %d/%d" % [b.links.size(), int(d.max_links)]
+			_ when d.has("unit"):   # 兵工廠（任何寫了 unit 的建築）
+				var unit_def: Dictionary = defs.units[d.unit]
+				var stock: Array = []
+				for item in unit_def.cost:
+					stock.append("%s %d/%d" % [defs.items[item].name, b.inv.get(item, 0), int(unit_def.cost[item])])
+				s += "  Builds %s  Stock %s  %s  Units %d/%d" % [unit_def.name, ", ".join(stock), world.factory_status(b), world.units.size(), world.unit_cap]
 		world.sync_power()
 		if world.is_power(b) and b.grid >= 0 and b.grid < world.grids.size():   # 電網：發電 / 用電（滿足率）
 			var g: Dictionary = world.grids[b.grid]
@@ -795,6 +814,11 @@ func hover_text() -> String:
 			if b.boost > 0.0:
 				s += "  Boosted (water)"
 		return s + "  — " + d.desc
+	for u in world.units:   # 我方兵種（站在這一格的）
+		if Vector2i(floori(u.pos.x), floori(u.pos.y)) == hover:
+			if u.waiting:   # 集結中：湊滿一隊（或等太久）才出發
+				return "%s  HP %d/%d  — Gathering (%d/%d): the group leaves together for the enemy base" % [defs.units[u.type].name, ceili(u.hp), int(u.max_hp), world.waiting_units(), world.unit_group]
+			return "%s  HP %d/%d  — Your unit: it walks to the enemy base and attacks on its own" % [defs.units[u.type].name, ceili(u.hp), int(u.max_hp)]
 	var t := world.get_terrain(hover)
 	if world.in_spawn_zone(Vector2(hover) + Vector2(0.5, 0.5)):   # 出生區優先說明（礦脈、水在這裡也不能蓋）
 		var what: String = {World.T_ROCK: "Rock", World.T_COPPER: "Copper ore", World.T_COAL: "Coal ore", World.T_WATER: "Water"}.get(t, "")
@@ -841,6 +865,9 @@ func _draw() -> void:
 	for e in world.enemies:
 		if px.has_point(e.pos * TS):
 			_draw_enemy(e)
+	for u in world.units:
+		if px.has_point(u.pos * TS):
+			_draw_unit(u)
 	_draw_projectile(px)
 	_draw_effects(px)
 	_draw_ghost()
@@ -1099,7 +1126,7 @@ func _fire_amount(b: World.Building) -> float:
 
 ## 彈藥條用該砲塔彈藥的顏色；沒彈藥時紅框閃爍。
 func _draw_ammo(b: World.Building, r: Rect2) -> void:
-	if b.site:   # 工地還不能裝彈：不畫彈藥槽和沒彈的紅框
+	if b.site or b.team != World.TEAM_PLAYER:   # 敵方砲塔的彈藥永遠是滿的，不畫彈藥槽   # 工地還不能裝彈：不畫彈藥槽和沒彈的紅框
 		return
 	var ammo_def: Dictionary = defs.buildings[b.type].ammo
 	var full := Rect2(r.position + Vector2(3, TS - 5), Vector2(TS - 6, 3))
@@ -1287,11 +1314,17 @@ func _draw_building(b: World.Building) -> void:
 		"mender":
 			draw_texture_rect(MENDER, r, false)
 		"core":
-			draw_texture_rect(CORE_FORTRESS, r, false)
+			var hostile: bool = b.team != World.TEAM_PLAYER
+			draw_texture_rect(CORE_FORTRESS, r, false, Color(1.0, 0.42, 0.38) if hostile else Color.WHITE)   # 敵方核心偏紅
+			var bracket := Color("ff5a4d") if hostile else Color("68d6ff")
 			for corner in [Vector2(1, 1), Vector2(-1, 1), Vector2(1, -1), Vector2(-1, -1)]:
 				var anchor: Vector2 = c + corner * (r.size.x * 0.5 - 5.0)
-				draw_line(anchor, anchor - Vector2(corner.x * 12.0, 0), Color("68d6ff"), 2.5)
-				draw_line(anchor, anchor - Vector2(0, corner.y * 12.0), Color("68d6ff"), 2.5)
+				draw_line(anchor, anchor - Vector2(corner.x * 12.0, 0), bracket, 2.5)
+				draw_line(anchor, anchor - Vector2(0, corner.y * 12.0), bracket, 2.5)
+		_ when defs.buildings[b.type].has("unit"):   # 兵工廠（任何寫了 unit 的建築）
+			_draw_factory(b, r, c)
+	if b.team != World.TEAM_PLAYER:
+		_draw_enemy_mark(b, r)
 	if b.boost > 0.0:
 		# 加速中的水滴標記（供水不足、水剛好被用完時也會顯示）
 		var drop := r.position + Vector2(7, 8)
@@ -1315,6 +1348,61 @@ func _draw_building(b: World.Building) -> void:
 		var w := r.size.x - 4
 		draw_rect(Rect2(r.position + Vector2(2, -5), Vector2(w, 3)), Color(0, 0, 0, 0.6))
 		draw_rect(Rect2(r.position + Vector2(2, -5), Vector2(w * b.hp / b.max_hp, 3)), Color("6bff8a"))
+
+
+## 兵種的貼圖：重型一張，其他（輕型、自訂的兵種）用輕型那張。
+static func unit_texture(unit_type: String) -> Texture2D:
+	return UNIT_HEAVY if unit_type == "heavy" else UNIT_LIGHT
+
+
+## 兵工廠：貼圖（生產重型的用重型兵工廠那張），組裝坑裡畫生產中兵種的全息影像（隨進度變大、變亮）和進度條；
+## 材料不夠、到上限或沒有空格時右上角一個燈號（黃：等材料，紅：卡住）。
+func _draw_factory(b: World.Building, r: Rect2, _c: Vector2) -> void:
+	var unit_type: String = defs.buildings[b.type].unit
+	var unit_def: Dictionary = defs.units[unit_type]
+	var col := Color(unit_def.color)
+	draw_texture_rect(HEAVY_FACTORY if unit_type == "heavy" else FACTORY, r, false)
+	if b.site:   # 工地：只畫外觀
+		return
+	var bay := Rect2(r.position + Layout.FACTORY_BAY.position * r.size, Layout.FACTORY_BAY.size * r.size)
+	var frac := clampf(b.progress / float(unit_def.build_time), 0.0, 1.0)
+	var status := world.factory_status(b)
+	var active := status == "Building"
+	if frac > 0.0:
+		var side := bay.size.x * (0.5 + 0.45 * frac)
+		var tint := Color(col, 0.3 + 0.6 * frac) if active else Color(0.6, 0.6, 0.6, 0.45)
+		draw_texture_rect(unit_texture(unit_type), Rect2(bay.get_center() - Vector2(side, side) * 0.5, Vector2(side, side)), false, tint)
+	var bar := Rect2(bay.position + Vector2(1.5, bay.size.y - 3.5), Vector2(bay.size.x - 3.0, 2.5))
+	draw_rect(bar, Color(0, 0, 0, 0.7))
+	draw_rect(Rect2(bar.position, Vector2(bar.size.x * frac, bar.size.y)), col)
+	if not active:
+		draw_circle(r.position + Vector2(r.size.x - 7, 7), 3.5, Color("ff5a4d") if status != "Waiting for resources" else Color("e0b040"))
+
+
+## 兵種：貼圖朝 heading 轉（貼圖朝上，heading 的算法同 Enemy），底下一個影子；開火時砲口一閃，受傷時頭上一條 HP。
+func _draw_unit(u: World.Unit) -> void:
+	var p := u.pos * TS
+	var side := u.radius * 2.0 * Layout.UNIT_SPRITE * TS
+	var col := Color(defs.units[u.type].color)
+	draw_circle(p + Vector2(2, 3), side * 0.32, Color(0, 0, 0, 0.25))
+	draw_set_transform_matrix(Transform2D(u.heading, p))
+	draw_texture_rect(unit_texture(u.type), Rect2(-side * 0.5, -side * 0.5, side, side), false)
+	draw_set_transform_matrix(Transform2D.IDENTITY)
+	if u.flash > 0.0:
+		var dir := Vector2.UP.rotated(u.heading)
+		draw_circle(p + dir * side * 0.52, side * (0.08 + 0.6 * u.flash), Color(1, 1, 0.8, u.flash / 0.12))
+	if u.hp < u.max_hp:
+		var bar_w := side * 0.8
+		var top := p + Vector2(-bar_w * 0.5, -side * 0.5 - 5)
+		draw_rect(Rect2(top, Vector2(bar_w, 3)), Color(0, 0, 0, 0.6))
+		draw_rect(Rect2(top, Vector2(bar_w * u.hp / u.max_hp, 3)), col)
+
+
+## 敵方建築：壓暗加紅色外框（敵方核心的外框更粗），一眼就看得出是誰的。
+func _draw_enemy_mark(b: World.Building, r: Rect2) -> void:
+	if b.type != "core":
+		draw_rect(r, Color(0.3, 0.0, 0.03, 0.4))
+	draw_rect(r.grow(-1.0), Color(1.0, 0.25, 0.25, 0.95), false, 3.0 if b.type == "core" else 2.0)
 
 
 ## 虛線方框（施工中的建築）。
@@ -1491,6 +1579,8 @@ func _draw_effects(px: Rect2) -> void:
 				draw_arc(fx.a * TS, TS * (0.2 + (1.0 - a) * 0.6), 0, TAU, 20, Color(1, 0.6, 0.3, a), 3.0)
 			"flower_death":
 				_draw_flower(fx.a * TS, fx.radius * TS, fx.heading, 2, mini(3, floori((1.0 - a) * 4.0)))
+			"unit_hit":   # 我方兵種或敵方砲塔的子彈命中：一小圈亮光
+				draw_circle(fx.a * TS, TS * (0.08 + (1.0 - a) * 0.2), Color(1.0, 1.0, 0.8, a * 0.7))
 			"slime_hit", "acid_hit":
 				_draw_slime_impact(fx.a * TS, 1.0 - a, fx.type == "acid_hit")
 			"arc":
@@ -1546,6 +1636,16 @@ func _draw_projectile(px: Rect2) -> void:
 		if not px.has_point(projectile.pos * TS):   # 畫面外的子彈不畫
 			continue
 		var head: Vector2 = projectile.pos * TS
+		var team: String = projectile.get("team", "")
+		if team != "":   # 我方兵種（青）和敵方砲塔（紅橘）的子彈：細長的亮點，朝目標飛
+			var aim = projectile.get("target")
+			var goal: Vector2 = aim.pos if aim != null else (world.buildings[projectile.tid].center() if world.buildings.has(projectile.tid) else projectile.pos)
+			var way := head.direction_to(goal * TS)
+			var heavy: bool = projectile.kind == "cannon" or projectile.kind == "unit_heavy"
+			var bullet := Color("7ff5ff") if team == World.TEAM_PLAYER else Color("ff7a4a")
+			draw_line(head - way * (10.0 if heavy else 6.0), head, Color(bullet, 0.6), 3.0 if heavy else 2.0)
+			draw_circle(head, 3.5 if heavy else 2.4, bullet.lightened(0.3))
+			continue
 		var target: World.Building = world.buildings.get(projectile.tid)
 		var direction := Vector2.UP
 		if target != null:

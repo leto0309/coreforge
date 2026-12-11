@@ -277,7 +277,7 @@ func test_level_2_map() -> void:
 	for probe in [Vector2i(26, 38), Vector2i(39, 32)]:
 		check(w.get_terrain(probe) == World.T_ROCK, "畫上的牆 %s" % probe)
 	var three := _level_world(2)
-	check(three.error == "" and three.w == World.DEFAULT_W, "第 3 關維持原大小")
+	check(three.error == "" and three.w == 64 and three.h == 40, "第 3 關是 64x40（雜訊地形）")
 
 
 ## 每條路線各放一隻敵人：要依序經過路線點、不踩水和岩石，最後走到核心附近。

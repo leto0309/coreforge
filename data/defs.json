@@ -42,12 +42,22 @@
 	"mender": { "name": "Repair Beacon", "category": "defense", "cost": { "copper": 25, "ingot": 2 }, "hp": 80, "build_time": 1.5,
 	  "range": 4.0, "reload": 2.0, "heal": 0.12, "power_use": 1.0, "level_only": true,
 	  "desc": "Uses power (1/s). Every 2 s it repairs buildings within 4 tiles by 12% of their HP." },
+	"factory": { "name": "Light Factory", "category": "crafting", "cost": { "copper": 40 }, "hp": 200, "build_time": 2.0, "unit": "light", "level_only": true,
+	  "desc": "Feed it copper by conveyor. Builds Light Units that walk to the enemy base and attack on their own." },
+	"heavy_factory": { "name": "Heavy Factory", "category": "crafting", "cost": { "copper": 50, "ingot": 10 }, "hp": 300, "build_time": 3.0, "unit": "heavy", "level_only": true,
+	  "desc": "Feed it copper and alloy by conveyor. Builds slow, tough Heavy Units that hit hard." },
 	"core": { "name": "Core", "size": 3, "hp": 1500, "buildable": false,
 	  "desc": "Stores all resources. If it is destroyed, you lose." }
   },
   "enemies": {
 	"crawler": { "name": "Crawler", "hp": 38, "speed": 1.6, "dps": 20, "radius": 0.28, "reward": 2, "color": "#ff5a5a" },
 	"brute": { "name": "Brute", "hp": 175, "speed": 0.9, "dps": 60, "radius": 0.4, "reward": 8, "color": "#b768ff" }
+  },
+  "units": {
+	"light": { "name": "Light Unit", "hp": 90, "speed": 2.2, "radius": 0.26, "range": 4.0, "reload": 0.5, "damage": 6, "build_time": 5.0,
+	  "cost": { "copper": 10 }, "color": "#4de0d0" },
+	"heavy": { "name": "Heavy Unit", "hp": 280, "speed": 1.0, "radius": 0.38, "range": 5.0, "reload": 0.8, "damage": 25, "build_time": 14.0,
+	  "cost": { "copper": 25, "ingot": 12 }, "color": "#4fb3ff" }
   },
   "rules": {
 	"start_resources": { "copper": 220 },
@@ -56,6 +66,7 @@
 	"max_wave": 10,
 	"spawn_interval": 0.35,
 	"max_ammo": 30,
+	"unit_cap": 30,
 	"hp_growth": 0.0,
 	"refund_ratio": 0.5,
 	"drone": { "speed": 8.0, "range": 10.0 },
@@ -105,8 +116,19 @@
 		{"enemies": {"crawler": 52, "brute": 30}, "hp": 1.56}
 	  ] },
 	{ "id": "level_3", "name": "Level 3", "mode": "assault",
-	  "description": "Assault on the enemy base (coming soon).",
-	  "buildable": ["conveyor", "drill", "router", "junction", "smelter", "turret", "cannon", "wall", "pump", "pipe", "tank", "generator", "power_node", "spark_tower", "mender"],
-	  "water": [{ "pos": [0.72, 0.27], "radius": [3.5, 2.5] }, { "pos": [0.72, 0.74], "radius": [3.5, 2.5] }] }
+	  "description": "Assault: destroy every enemy core. Build factories; their units attack on their own.",
+	  "buildable": ["conveyor", "drill", "router", "junction", "smelter", "turret", "cannon", "wall", "pump", "pipe", "tank", "generator", "power_node", "spark_tower", "mender", "factory", "heavy_factory"],
+	  "map_size": [64, 40], "core_pos": [0.12, 0.5],
+	  "terrain": { "scale": 11.0, "rock": 0.27, "water": 0.075, "copper": 0.055, "coal": 0.032 },
+	  "first_wave_delay": 120.0, "wave_interval": 50.0, "max_wave": 14, "hp_growth": 0.04, "unit_group": 6.0, "unit_group_wait": 45,
+	  "waves": { "crawler_base": 2, "crawler_per_wave": 2, "brute_start_wave": 5, "brute_per_wave": 1, "final_bonus_brutes": 0 },
+	  "spawns": [{"pos": [0.62, 0.1]}, {"pos": [0.62, 0.9]}],
+	  "enemy_base": {
+		"core": [56, 20], "core_hp": 4500, "hp_scale": 3.0,
+		"buildings": [
+		  ["wall", 50, 15], ["wall", 50, 16], ["wall", 50, 17], ["wall", 50, 18], ["wall", 50, 19], ["wall", 50, 20],
+		  ["wall", 50, 21], ["wall", 50, 22], ["wall", 50, 23], ["wall", 50, 24], ["wall", 50, 25],
+		  ["turret", 52, 17], ["turret", 52, 23], ["cannon", 52, 20], ["turret", 53, 14], ["turret", 53, 26]
+		] } }
   ]
 }
