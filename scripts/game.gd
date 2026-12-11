@@ -791,14 +791,14 @@ func hover_text() -> String:
 				s += "  Water %d/%d" % [int(b.water), int(d.capacity)]
 			"generator":
 				s += "  Coal %d%s" % [b.inv.get("coal", 0), "  Burning" if b.burning else ""]
+			"power_node":
+				s += "  Links %d/%d" % [b.links.size(), int(d.max_links)]
 			_ when d.has("unit"):   # 兵工廠（任何寫了 unit 的建築）
 				var unit_def: Dictionary = defs.units[d.unit]
 				var stock: Array = []
 				for item in unit_def.cost:
 					stock.append("%s %d/%d" % [defs.items[item].name, b.inv.get(item, 0), int(unit_def.cost[item])])
 				s += "  Builds %s  Stock %s  %s  Units %d/%d" % [unit_def.name, ", ".join(stock), world.factory_status(b), world.units.size(), world.unit_cap]
-			"power_node":
-				s += "  Links %d/%d" % [b.links.size(), int(d.max_links)]
 		world.sync_power()
 		if world.is_power(b) and b.grid >= 0 and b.grid < world.grids.size():   # 電網：發電 / 用電（滿足率）
 			var g: Dictionary = world.grids[b.grid]
@@ -1309,8 +1309,6 @@ func _draw_building(b: World.Building) -> void:
 				draw_circle(r.position + Layout.SPARK_TIP * r.size, 4.5, Color(0.75, 0.95, 1.0, 0.55 + 0.3 * sin(world.time * 9.0)))
 		"mender":
 			draw_texture_rect(MENDER, r, false)
-		_ when defs.buildings[b.type].has("unit"):   # 兵工廠（任何寫了 unit 的建築）
-			_draw_factory(b, r, c)
 		"core":
 			var hostile: bool = b.team != World.TEAM_PLAYER
 			draw_texture_rect(CORE_FORTRESS, r, false, Color(1.0, 0.42, 0.38) if hostile else Color.WHITE)   # 敵方核心偏紅
@@ -1319,6 +1317,8 @@ func _draw_building(b: World.Building) -> void:
 				var anchor: Vector2 = c + corner * (r.size.x * 0.5 - 5.0)
 				draw_line(anchor, anchor - Vector2(corner.x * 12.0, 0), bracket, 2.5)
 				draw_line(anchor, anchor - Vector2(0, corner.y * 12.0), bracket, 2.5)
+		_ when defs.buildings[b.type].has("unit"):   # 兵工廠（任何寫了 unit 的建築）
+			_draw_factory(b, r, c)
 	if b.team != World.TEAM_PLAYER:
 		_draw_enemy_mark(b, r)
 	if b.boost > 0.0:

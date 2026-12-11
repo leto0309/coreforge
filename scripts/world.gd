@@ -348,8 +348,6 @@ func generate_map() -> String:
 	_fill_water(keep_clear)
 	if level.has("water") and not terrain.has(T_WATER):
 		return "No room for water on a %dx%d map; check the level's water list" % [w, h]
-	if noisy and float(_noise_params().water) > 0.0 and not terrain.has(T_WATER):
-		return "No room for water on a %dx%d map; check the level's terrain.water" % [w, h]
 	if place_core(core_pos) == null:
 		return "Cannot place the core"
 	for y in range(core_pos.y, core_pos.y + cs):   # 核心（也是無人機的起點）不能在敵人出生區裡
@@ -361,6 +359,8 @@ func generate_map() -> String:
 		return base_error
 	if noisy and not enemy_cores.is_empty():   # 敵方基地清掉周圍的岩石，可能開出被岩石圍住的小塊空地：再填一次
 		_fill_unreachable(core_pos + Vector2i(cs / 2, cs / 2))
+	if noisy and float(_noise_params().water) > 0.0 and not terrain.has(T_WATER):   # 基地和死角都處理完才檢查
+		return "No room for water on a %dx%d map; check the level's terrain.water" % [w, h]
 	recompute_flow()
 	# 保證每個出生點都走得到核心：走不到就挖一條通道
 	for s in spawns:
@@ -908,12 +908,11 @@ func _place_enemy_base(keep: Rect2i) -> String:
 			var c := Vector2i(x, y)
 			if get_terrain(c) == T_ROCK and in_bounds(c):
 				set_terrain(c, T_GROUND)
-	for item in plan:
-		for y in item[2]:
-			for x in item[2]:
-				var c: Vector2i = item[1] + Vector2i(x, y)
-				if get_terrain(c) == T_WATER:
-					set_terrain(c, T_GROUND)
+	# 基地範圍裡的水也填成地面（岩石上面已經清掉了）：整個基地是一塊連在一起的陸地，外圍的建築不會被湖隔成孤島
+	for y in range(box.position.y, box.end.y):
+		for x in range(box.position.x, box.end.x):
+			if get_terrain(Vector2i(x, y)) == T_WATER:
+				set_terrain(Vector2i(x, y), T_GROUND)
 	for item in plan:
 		add_enemy_building(item[0], item[1])
 	return ""
@@ -1838,14 +1837,18 @@ func _update_unit(u: Unit, dt: float) -> void:
 ## 就全部一起出發。一個一個走過去只會被敵方砲塔逐個打掉。
 func _release_groups() -> void:
 	var count := 0
+	var alive := 0
 	var longest := 0.0
 	for u in units:
-		if u.waiting and u.hp > 0.0:
+		if u.hp <= 0.0:
+			continue
+		alive += 1
+		if u.waiting:
 			count += 1
 			longest = maxf(longest, u.waited)
 	if count == 0:
 		return
-	if count >= unit_group or units.size() >= unit_cap or longest + TIME_EPS >= unit_group_wait:
+	if count >= unit_group or alive >= unit_cap or longest + TIME_EPS >= unit_group_wait:
 		for u in units:
 			u.waiting = false
 
@@ -1854,7 +1857,7 @@ func _release_groups() -> void:
 func waiting_units() -> int:
 	var count := 0
 	for u in units:
-		if u.waiting:
+		if u.waiting and u.hp > 0.0:
 			count += 1
 	return count
 

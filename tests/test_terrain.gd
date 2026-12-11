@@ -136,7 +136,8 @@ func test_makeup_for_many_seeds() -> void:
 ## 沒有看得到卻去不了的死角：每格空地和礦都「走得到」核心（不能涉水，和輸送帶、兵種、蟲子的規則一樣），
 ## 每格水都連著走得到的陸地（湖不會被岩石封死，也不會只隔著水看到一塊陸地）。
 func test_everything_open_is_reachable() -> void:
-	for map_seed in range(1, SEEDS + 1):
+	# 種子 47、80：以前敵方基地旁會留下被岩石圍住的空地、被湖隔開的外圍建築
+	for map_seed in range(1, SEEDS + 1) + [47, 80]:
 		var w := level3(map_seed)
 		if w.error != "":
 			check(false, "種子 %d：%s" % [map_seed, w.error])

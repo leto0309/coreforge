@@ -99,6 +99,8 @@ func test_loss_when_player_core_falls() -> void:
 	w3.step()
 	check(w3.state == "won" and w3.enemy_cores.is_empty() and w3.core.hp > 0.0,
 			"先贏先算：同一步後面的子彈不再算 (state=%s, 我方核心 %.1f)" % [w3.state, w3.core.hp])
+	w3.damage_building(w3.core, w3.core.max_hp)   # 贏了之後我方核心才倒（例如別的程式路徑）：還是贏
+	check(w3.state == "won", "贏了之後我方核心再倒也不會變成輸 (state=%s)" % w3.state)
 
 
 func test_waves_do_not_win_level_3() -> void:

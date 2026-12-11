@@ -28,6 +28,7 @@ func _initialize() -> void:
 		"test_blocked_spawn_tile",
 		"test_units_walk_around_walls_to_enemy_core",
 		"test_units_gather_in_groups",
+		"test_custom_factory_type",
 		"test_units_break_through_without_a_gap",
 		"test_units_attack_buildings_and_bugs",
 		"test_enemy_turrets_attack_units",
@@ -279,6 +280,10 @@ func test_units_gather_in_groups() -> void:
 	w2.unit_group = 5
 	w2.unit_cap = 2
 	var p := w2.spawn_unit("light", Vector2(20.5, 5.5))
+	var dead := w2.spawn_unit("light", Vector2(20.5, 7.5))
+	dead.hp = 0.0   # 已陣亡、這一步結尾才移除的兵種不算在上限裡
+	w2.step()
+	check(p.waiting and w2.waiting_units() == 1, "陣亡的不算：還沒到上限，繼續集結 (集結中 %d)" % w2.waiting_units())
 	var q := w2.spawn_unit("light", Vector2(20.5, 6.5))
 	w2.step()
 	check(not p.waiting and not q.waiting, "到上限 2 個就出發")
@@ -296,6 +301,31 @@ func test_units_gather_in_groups() -> void:
 	var w4 := blank_world()
 	check(w4.unit_group == 1 and not w4.spawn_unit("light", Vector2(5.5, 5.5)).waiting, "沒有集結設定：不用等")
 	check(level3().unit_group == int(defs.levels[2].unit_group) and level3().unit_group > 1, "第 3 關要集結 %d 個" % level3().unit_group)
+
+
+## 新的建築類型寫了 unit 也是兵工廠：通過檢查、會生產、滑鼠提示照常（遊戲照 unit 欄位判斷，不看名字）。
+func test_custom_factory_type() -> void:
+	var custom: Dictionary = defs.duplicate(true)
+	custom.buildings["drone_bay"] = defs.buildings.factory.duplicate(true)
+	custom.buildings.drone_bay.name = "Drone Bay"
+	custom.levels[2].buildable.append("drone_bay")
+	check(Defs.validate(custom) == "", "自訂兵工廠通過檢查：%s" % Defs.validate(custom))
+	var w := World.new(custom, 30, 12, 1, false)
+	w.place_core(Vector2i(26, 5))
+	w.recompute_flow()
+	w.wave_timer = 1.0e6
+	w.resources.copper = 1000
+	check(w.place("drone_bay", Vector2i(5, 5)), "蓋得下")
+	var bay := w.building_at(Vector2i(5, 5))
+	check(fill(w, bay, "copper", 10) == 10, "收銅")
+	run(w, float(custom.units.light.build_time) + 0.3)
+	check(w.units.size() == 1, "會生產兵種 (%d)" % w.units.size())
+	var g := Game.new()
+	g.defs = custom
+	g.world = w
+	g.hover = Vector2i(5, 5)
+	check(g.hover_text().contains("Drone Bay") and g.hover_text().contains("Builds Light Unit"), "滑鼠提示照兵工廠顯示：%s" % g.hover_text())
+	g.free()
 
 
 func test_units_break_through_without_a_gap() -> void:
@@ -555,8 +585,15 @@ func test_hover_text() -> void:
 	u.hp = 100.0
 	g.hover = Vector2i(8, 8)
 	check(g.hover_text().begins_with("Heavy Unit  HP 100/%d" % int(defs.units.heavy.hp)), "兵種的說明：%s" % g.hover_text())
+	var heavy_text := g.hover_text()
+	# 集結中的兵種：說明寫出集結了幾個、要幾個
+	w.unit_group = 3
+	w.spawn_unit("light", Vector2(12.5, 8.5))
+	g.hover = Vector2i(12, 8)
+	var gather_text := g.hover_text()
+	check(gather_text.begins_with("Light Unit") and gather_text.contains("Gathering (1/3)"), "集結中的說明：%s" % gather_text)
 	# 全部玩家看得到的字都是英文
-	var all_text: Array = [t, g.hover_text(), defs.units.light.name, defs.units.heavy.name, defs.buildings.factory.desc, defs.buildings.heavy_factory.desc, defs.levels[2].description,
+	var all_text: Array = [t, heavy_text, gather_text, defs.units.light.name, defs.units.heavy.name, defs.buildings.factory.desc, defs.buildings.heavy_factory.desc, defs.levels[2].description,
 			w.factory_status(f), "Unit cap reached", "No free tile next to it"]
 	for s in all_text:
 		var ascii_only := true
