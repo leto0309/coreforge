@@ -86,6 +86,19 @@ func test_loss_when_player_core_falls() -> void:
 	w2.damage_building(w2.core, w2.core.max_hp)
 	run(w2, 0.5)
 	check(w2.state == "lost", "輸了停在 lost")
+	# 同一步：兵種的子彈先打爆最後一個敵方核心（贏了），同一批裡蟲子的子彈再打爆我方核心，不會改成輸
+	var w3 := level_world(2)
+	w3.wave_timer = 1.0e9
+	var ec: World.Building = w3.enemy_cores[0]
+	ec.hp = 1.0
+	w3.core.hp = 1.0
+	var home: Vector2 = w3.core.center()
+	w3.projectiles = [
+		{"pos": ec.center(), "from": ec.center(), "tid": ec.id, "dmg": 50.0, "kind": "unit_light", "team": World.TEAM_PLAYER},
+		{"pos": home, "from": home, "tid": w3.core.id, "dmg": 50.0, "kind": "crawler"}]
+	w3.step()
+	check(w3.state == "won" and w3.enemy_cores.is_empty() and w3.core.hp > 0.0,
+			"先贏先算：同一步後面的子彈不再算 (state=%s, 我方核心 %.1f)" % [w3.state, w3.core.hp])
 
 
 func test_waves_do_not_win_level_3() -> void:
@@ -192,7 +205,8 @@ func test_hud_texts() -> void:
 	var w := level_world(2)
 	check(Hud.enemy_core_text(w) == "Enemy core %d/%d" % [int(w.enemy_cores[0].max_hp), int(w.enemy_cores[0].max_hp)], "敵方核心：%s" % Hud.enemy_core_text(w))
 	w.damage_building(w.enemy_cores[0], 600.0)
-	check(Hud.enemy_core_text(w) == "Enemy core 2400/3000", "耐久會更新：%s" % Hud.enemy_core_text(w))
+	var full := int(defs.levels[2].enemy_base.core_hp)
+	check(Hud.enemy_core_text(w) == "Enemy core %d/%d" % [full - 600, full], "耐久會更新：%s" % Hud.enemy_core_text(w))
 	var second := w.add_enemy_building("core", Vector2i(58, 1))
 	check(Hud.enemy_core_text(w).begins_with("Enemy cores (2) "), "兩個核心加總：%s" % Hud.enemy_core_text(w))
 	w.damage_building(second, second.max_hp)
@@ -200,7 +214,7 @@ func test_hud_texts() -> void:
 	check(Hud.enemy_core_text(w) == "Enemy core destroyed", "全部打爆：%s" % Hud.enemy_core_text(w))
 	check(Hud.units_text(w) == "Units 0/30", "兵種：%s" % Hud.units_text(w))
 	w.spawn_unit("light", Vector2(5.5, 5.5))
-	check(Hud.units_text(w) == "Units 1/30", "兵種數會更新")
+	check(Hud.units_text(w) == "Units 1/30 (1 gathering)", "兵種數會更新，第 3 關的新兵先集結：%s" % Hud.units_text(w))
 	# 波次文字
 	var w3 := level_world(2)
 	w3.wave = w3.max_wave

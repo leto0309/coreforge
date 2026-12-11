@@ -95,7 +95,8 @@ pwsh scripts/package.ps1 -Version 0.1.0
 - **第 3 關的地圖**：像 Mindustry 第一星球，用雜訊產生：大片岩壁、湖、一簇一簇的礦、最外圈不規則的岩石邊界，還有彎彎曲曲的通道把我方核心、兩個蟲子出生點和敵方基地連起來（通道遇到水才涉水，非過不可才會）。沒有走不到的死角。由關卡的 `terrain` 設定控制，同一個地圖種子永遠是同一張圖。
 - **第 3 關（突擊）**：地圖另一端有一座敵方基地：一個敵方核心，由牆、砲塔和加農砲守著。蟲子還是會一波一波攻擊你的基地（時間由關卡設定），但只是壓力。頂欄顯示敵方核心的耐久和我方兵種數，說明面板寫有目標。
 - **敵方建築（第 3 關）**：屬於敵方陣營。不能蓋在上面、不能拆、不能取代、也不能餵料，輸送帶和鑽頭不會把貨送進去。蟲子把它們當障礙繞過去、不會攻擊它們；它們有耐久、可以被打爆；敵方砲塔的彈藥用不完，只打我方兵種（不打蟲子，也不打我方建築）。
-- **兵工廠（第 3 關）**：輕型兵工廠（銅）和重型兵工廠（銅 + 合金）在 Crafting 分類。用輸送帶（或熔爐直接送）餵料，每種材料最多收 10 個。材料夠一個兵種時計時器開始走（輕型 5 秒、重型 10 秒），時間到就扣材料，兵種出現在兵工廠旁邊第一個空格。旁邊沒有空格，或兵種已到上限（`rules.unit_cap`，30）時兵工廠會等。兵種的數值和成本在 `defs.json` 的 `units`。
+- **兵工廠（第 3 關）**：輕型兵工廠（銅）和重型兵工廠（銅 + 合金）在 Crafting 分類。用輸送帶（或熔爐直接送）餵料，每種材料最多收 10 個；一個兵種要的量比 10 多時，收到夠一份為止（重型兵工廠收 25 個銅）。材料夠一個兵種時計時器開始走（輕型 5 秒、重型 14 秒），時間到就扣材料，兵種出現在兵工廠旁邊第一個空格。旁邊沒有空格，或兵種已到上限（`rules.unit_cap`，30）時兵工廠會等。兵種的數值和成本在 `defs.json` 的 `units`。
+- **兵種集結（第 3 關）**：像 Mindustry 的一波兵，新的兵種先留在兵工廠旁邊，等集結的數量到 `unit_group`（6 個）、最早的那個等了 `unit_group_wait` 秒（45 秒），或到了兵種上限，整隊才一起出發。集結中照樣打射程內的目標。頂欄會顯示集結中的數量（"Units 4/30 (4 gathering)"）。一個一個送過去只會被敵方砲塔逐個打掉。
 - **兵種（第 3 關）**：自己走向最近的敵方核心，邊走邊打射程內最近的敵方建築或蟲子。它們用另一張從敵方核心往外算的 Flow Field：我方建築不擋路，敵方建築是「可以打穿、但很貴」的格子（和蟲子相同的成本規則），所以敵方的牆有合理的缺口就繞過去，沒有就停下來打穿；被敵方建築擋住時先打那棟建築。蟲子不理兵種。兵種畫成朝移動方向的三角形，受傷時有 HP 條，滑鼠移上去看耐久。
 
 所有數值都在 [data/defs.json](data/defs.json)，改這個檔案就能調整平衡，不用改程式：
@@ -106,7 +107,7 @@ pwsh scripts/package.ps1 -Version 0.1.0
 - `rules.waves`：每波數量。爬蟲 = `crawler_base + 波數 × crawler_per_wave`；
   甲蟲從第 `brute_start_wave` 波開始，每多一波多 `brute_per_wave` 隻，最終波再加 `final_bonus_brutes` 隻
 - `levels`：每關的 `id`（不可重複）、`name`、`description`、`mode`（`defense`／`assault`）、`buildable`（建築清單）、`wave_list`（該關的每波敵人，不能和 `max_wave`、`waves` 同時寫），以及地圖欄位 `map_size`、`core_pos`、`rock_count`、`map_seed`、`ore_layout`、`water`、`walls`、`spawns`（含路線）。關卡可以用 `terrain` 取代 `rock_count` 和 `ore_layout`，用雜訊產生地圖：`scale`（地形特徵大小，4–64 格）、`rock`、`water`（岩石、水佔全圖的比例）、`copper`、`coal`（礦佔空地的比例），全部選填。突擊關一定要有 `enemy_base`：`core`（敵方核心的中心格）、`buildings`（`["wall" | "turret" | "cannon", x, y]` 的清單），以及選填的 `hp_scale`（敵方牆和砲塔的耐久倍率）和 `core_hp`（敵方核心的耐久，不寫就用 `buildings.core.hp`）。檔案錯誤時 `Defs.validate()` 會回報欄位路徑。
-  關卡要改規則時，把 `rules` 裡的欄位直接寫在關卡上（`start_resources`、`first_wave_delay`、`wave_interval`、`max_wave`、`spawn_interval`、`hp_growth`、`waves`、`ore_layout`、`unit_cap`），沒寫的沿用 `rules`；`wave_list` 只能寫在關卡上。例如：`{"id": "level_2", "name": "Level 2", "description": "...", "mode": "defense", "wave_interval": 30, "start_resources": {"copper": 200}}`
+  關卡要改規則時，把 `rules` 裡的欄位直接寫在關卡上（`start_resources`、`first_wave_delay`、`wave_interval`、`max_wave`、`spawn_interval`、`hp_growth`、`waves`、`ore_layout`、`unit_cap`、`unit_group`、`unit_group_wait`），沒寫的沿用 `rules`；`wave_list` 只能寫在關卡上。例如：`{"id": "level_2", "name": "Level 2", "description": "...", "mode": "defense", "wave_interval": 30, "start_resources": {"copper": 200}}`
 - `units`：我方兵種。每種有 `name`、`hp`、`speed`、`radius`、`range`、`reload`、`damage`、`build_time`（秒）、`cost`（物品）和 `color`。建築寫了 `unit` 欄位（例如 `factory`）就是生產那種兵種的兵工廠；`rules.unit_cap` 是同時存活的兵種上限。
 - `buildings.*.category`：建造選單的分類；`water_use`／`water_tank`／`water_boost` 設定耗水加速
 - `rules.ore_layout`：銅礦 `copper` 和煤礦 `coal` 的礦區中心，每個是 `[x, y]`，數值是地圖寬、高的比例（0 到 1）。沒寫時沿用 v0.4.1 的位置
@@ -155,7 +156,8 @@ tools/assault_sim.gd 第 3 關平衡機器人：headless 跑一場腳本化的�
 
 第 3 關的平衡檢查：`tools/assault_sim.gd` 會 headless 跑一場腳本化的遊戲（機器人在核心旁蓋兵工廠和砲塔，用固定收入餵它們），印出結果、用時、波數、生產與陣亡的兵種數。
 例如 `godot --headless --path . -s res://tools/assault_sim.gd -- --income=4 --alloy=0.4 --light=2 --heavy=1 --turrets=6`。
-它不模擬挖礦和輸送帶，只能比較數值，不能取代真人試玩。
+機器人先補砲塔的彈藥，剩下的才給兵工廠。它不模擬挖礦和輸送帶，而且第 0 秒就全部蓋好，真人會多花幾分鐘；只能比較數值，不能取代真人試玩。
+目前的結果（預設地圖）：每秒 4 銅 + 0.4 合金、2 座輕型 + 1 座重型兵工廠約 10:10 獲勝；只用輕型兵工廠時收入 4 是 11:14、收入 5 是 8:23；只用重型（4 銅 + 0.8 合金）12:06；收入 3 只用輕型會被蟲子打爆。
 
 ## 兩週時程建議
 

@@ -136,7 +136,8 @@ Survive the last wave to win Levels 1 and 2.
 Level 3 (assault): destroy every enemy core to win; bugs keep attacking your
 base in waves, but surviving them does not win. Build a Light Factory (copper)
 or a Heavy Factory (copper + alloy) from the Crafting menu and feed it with
-conveyors; its units walk to the enemy base on their own and attack it. Enemy
+conveyors; its units gather in groups of 6 next to the factory, then walk to
+the enemy base together and attack it. Enemy
 buildings cannot be built on, demolished or replaced. The top bar shows the
 enemy core's HP and your unit count.
 

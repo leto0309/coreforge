@@ -791,7 +791,7 @@ func hover_text() -> String:
 				s += "  Water %d/%d" % [int(b.water), int(d.capacity)]
 			"generator":
 				s += "  Coal %d%s" % [b.inv.get("coal", 0), "  Burning" if b.burning else ""]
-			"factory", "heavy_factory":
+			_ when d.has("unit"):   # 兵工廠（任何寫了 unit 的建築）
 				var unit_def: Dictionary = defs.units[d.unit]
 				var stock: Array = []
 				for item in unit_def.cost:
@@ -812,6 +812,8 @@ func hover_text() -> String:
 		return s + "  — " + d.desc
 	for u in world.units:   # 我方兵種（站在這一格的）
 		if Vector2i(floori(u.pos.x), floori(u.pos.y)) == hover:
+			if u.waiting:   # 集結中：湊滿一隊（或等太久）才出發
+				return "%s  HP %d/%d  — Gathering (%d/%d): the group leaves together for the enemy base" % [defs.units[u.type].name, ceili(u.hp), int(u.max_hp), world.waiting_units(), world.unit_group]
 			return "%s  HP %d/%d  — Your unit: it walks to the enemy base and attacks on its own" % [defs.units[u.type].name, ceili(u.hp), int(u.max_hp)]
 	var t := world.get_terrain(hover)
 	if world.in_spawn_zone(Vector2(hover) + Vector2(0.5, 0.5)):   # 出生區優先說明（礦脈、水在這裡也不能蓋）
@@ -1307,7 +1309,7 @@ func _draw_building(b: World.Building) -> void:
 				draw_circle(r.position + Layout.SPARK_TIP * r.size, 4.5, Color(0.75, 0.95, 1.0, 0.55 + 0.3 * sin(world.time * 9.0)))
 		"mender":
 			draw_texture_rect(MENDER, r, false)
-		"factory", "heavy_factory":
+		_ when defs.buildings[b.type].has("unit"):   # 兵工廠（任何寫了 unit 的建築）
 			_draw_factory(b, r, c)
 		"core":
 			var hostile: bool = b.team != World.TEAM_PLAYER

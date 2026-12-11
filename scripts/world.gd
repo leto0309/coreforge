@@ -30,6 +30,8 @@ const NOISE_COPPER_RANGE := 22.0
 const NOISE_ORE_NEAR_COAL := 8
 const NOISE_COAL_RANGE := 26.0
 const UNIT_CAP_DEFAULT := 30          ## 我方兵種數量上限；rules.unit_cap 可以覆寫
+const UNIT_GROUP_DEFAULT := 1        ## 兵種集結：湊滿幾個才一起出發（1 = 生出來就走）；rules.unit_group 可以覆寫
+const UNIT_GROUP_WAIT_DEFAULT := 45.0 ## 集結最多等幾秒：最早的兵種等太久，人數不夠也出發；rules.unit_group_wait 可以覆寫
 const UNIT_MIN_RANGE := 1.5           ## 兵種射程下限：站在自己的格子裡一定打得到相鄰格的建築
 
 const TICK := 1.0 / 30.0          ## 固定模擬步長（秒）
@@ -141,6 +143,8 @@ class Unit:
 	var heading := 0.0            ## 和 Enemy 一樣：Vector2.UP 轉這個角度就是面向
 	var is_moving := false
 	var flash := 0.0              ## 剛開火的閃光剩餘秒數（畫面用）
+	var waiting := false          ## 集結中：留在兵工廠旁邊（只打射程內的目標），湊滿一隊才出發
+	var waited := 0.0             ## 已經集結了幾秒
 
 
 var defs: Dictionary
@@ -166,6 +170,8 @@ var enemies: Array = []
 ## 目標是蟲子或兵種時用 target（物件），tid 是 -1。
 var units: Array = []            ## 我方兵種（Unit），出生順序
 var unit_cap := UNIT_CAP_DEFAULT
+var unit_group := UNIT_GROUP_DEFAULT
+var unit_group_wait := UNIT_GROUP_WAIT_DEFAULT
 var units_built := 0             ## 這局一共生產了幾個兵種（結束畫面用）
 var units_lost := 0              ## 陣亡了幾個
 var enemy_base_built := false    ## 這一關放過敵方核心：全部被打爆才算贏（沒有敵方基地的關卡不會因此獲勝）
@@ -246,6 +252,8 @@ func _init(p_defs: Dictionary, width: int = DEFAULT_W, height: int = DEFAULT_H, 
 		resources[item] = int(rules.start_resources[item])
 	max_wave = int(rules.max_wave)
 	unit_cap = int(rules.get("unit_cap", UNIT_CAP_DEFAULT))
+	unit_group = int(rules.get("unit_group", UNIT_GROUP_DEFAULT))
+	unit_group_wait = float(rules.get("unit_group_wait", UNIT_GROUP_WAIT_DEFAULT))
 	refund_ratio = float(rules.get("refund_ratio", 1.0))
 	refund_percent = roundi(refund_ratio * 100.0)
 	spawn_radius = float(rules.get("spawn_radius", 0.0))
@@ -351,11 +359,13 @@ func generate_map() -> String:
 	var base_error := _place_enemy_base(keep_clear)
 	if base_error != "":
 		return base_error
+	if noisy and not enemy_cores.is_empty():   # 敵方基地清掉周圍的岩石，可能開出被岩石圍住的小塊空地：再填一次
+		_fill_unreachable(core_pos + Vector2i(cs / 2, cs / 2))
 	recompute_flow()
 	# 保證每個出生點都走得到核心：走不到就挖一條通道
 	for s in spawns:
 		if flow[idx(s)] >= INF:
-			if terrain.has(T_WATER):
+			if terrain.has(T_WATER) or not enemy_cores.is_empty():   # 直線 _carve 不會繞開水和敵方建築
 				_carve_around_water(s)
 			else:
 				_carve(s, core_pos + Vector2i(cs / 2, cs / 2))
@@ -368,6 +378,8 @@ func generate_map() -> String:
 	if not enemy_cores.is_empty() and unit_flow_at(home) >= INF:
 		_carve_to_enemy_core(home)
 		recompute_flow()
+		if unit_flow_at(home) >= INF:   # 挖不過去（例如被水隔開）：這張圖沒辦法贏
+			return "Your units cannot reach the enemy core; check the level's water and enemy base"
 	return _build_route_fields()
 
 
@@ -709,7 +721,17 @@ func _noise_finish(home: Vector2i, keep: Rect2i) -> void:
 		for x in w:
 			if get_terrain(Vector2i(x, y)) == T_WATER and in_spawn_zone(Vector2(x, y) + Vector2(0.5, 0.5)):
 				set_terrain(Vector2i(x, y), T_GROUND)   # 出生區裡沒有水
-	# 從核心走不到的空地、礦、水一律填成岩石（不留看得到卻去不了的死角）
+	_fill_unreachable(home)
+	var feature: float = p.scale
+	_noise_ore(T_COPPER, float(p.copper), s + 401, maxf(feature / 3.0, 2.0), keep)
+	_noise_ore(T_COAL, float(p.coal), s + 433, maxf(feature / 3.0, 2.0), keep)
+	_ensure_ore_near(home, T_COPPER, NOISE_ORE_NEAR_COPPER, NOISE_COPPER_RANGE, keep, s)
+	_ensure_ore_near(home, T_COAL, NOISE_ORE_NEAR_COAL, NOISE_COAL_RANGE, keep, s)
+
+
+## 雜訊地圖：從 home 走不到的空地、礦一律填成岩石（不留看得到卻去不了的死角）。先用走路（不能涉水）找出走得到的
+## 陸地，再保留和這些陸地連著的湖；只能隔著水看到的陸地、被岩石封死的湖都填掉。建築底下的格子照地形算。
+func _fill_unreachable(home: Vector2i) -> void:
 	var seen := PackedByteArray()
 	seen.resize(w * h)
 	var queue: Array[Vector2i] = [home]
@@ -720,18 +742,29 @@ func _noise_finish(home: Vector2i, keep: Rect2i) -> void:
 		head += 1
 		for dir in DIRS:
 			var n := c + dir
-			if in_bounds(n) and seen[idx(n)] == 0 and get_terrain(n) != T_ROCK:
+			if in_bounds(n) and seen[idx(n)] == 0 and _walkable(n):
 				seen[idx(n)] = 1
 				queue.append(n)
+	var lakes: Array[Vector2i] = []
+	for c in queue:
+		for dir in DIRS:
+			var n: Vector2i = c + dir
+			if in_bounds(n) and seen[idx(n)] == 0 and get_terrain(n) == T_WATER:
+				seen[idx(n)] = 1
+				lakes.append(n)
+	head = 0
+	while head < lakes.size():
+		var c := lakes[head]
+		head += 1
+		for dir in DIRS:
+			var n := c + dir
+			if in_bounds(n) and seen[idx(n)] == 0 and get_terrain(n) == T_WATER:
+				seen[idx(n)] = 1
+				lakes.append(n)
 	for y in h:
 		for x in w:
-			if seen[y * w + x] == 0 and get_terrain(Vector2i(x, y)) != T_ROCK:
+			if seen[y * w + x] == 0 and get_terrain(Vector2i(x, y)) != T_ROCK and building_at(Vector2i(x, y)) == null:
 				set_terrain(Vector2i(x, y), T_ROCK)
-	var feature: float = p.scale
-	_noise_ore(T_COPPER, float(p.copper), s + 401, maxf(feature / 3.0, 2.0), keep)
-	_noise_ore(T_COAL, float(p.coal), s + 433, maxf(feature / 3.0, 2.0), keep)
-	_ensure_ore_near(home, T_COPPER, NOISE_ORE_NEAR_COPPER, NOISE_COPPER_RANGE, keep, s)
-	_ensure_ore_near(home, T_COAL, NOISE_ORE_NEAR_COAL, NOISE_COAL_RANGE, keep, s)
 
 
 ## 一簇一簇的礦：在空地上用雜訊值最高的那一成放礦（不放在核心區和出生區裡）。
@@ -777,7 +810,13 @@ func _ensure_ore_near(home: Vector2i, t: int, need: int, max_dist: float, keep: 
 			if hv > best_h:
 				best_h = hv
 				best = c
-		_fill_ore(best, 2.2, t, keep)
+		# 只把空地改成礦：不蓋掉另一種礦、水、岩石，也不放進核心區和出生區（出生區沒有礦，S3）
+		for y in range(best.y - 3, best.y + 4):
+			for x in range(best.x - 3, best.x + 4):
+				var c := Vector2i(x, y)
+				if in_bounds(c) and Vector2(c - best).length() <= 2.2 and get_terrain(c) == T_GROUND and not keep.has_point(c) \
+						and not in_spawn_zone(Vector2(x, y) + Vector2(0.5, 0.5)):
+					set_terrain(c, t)
 
 
 ## 從 from 到 to 挖一條會繞的通道：岩石很貴、空地便宜、水更貴（只在非過不可時才涉水），
@@ -1255,7 +1294,8 @@ func damage_building(b: Building, amount: float) -> void:
 	if b.hp <= 0.0:
 		if b == core:
 			b.hp = 0.0
-			state = "lost"
+			if state == "playing":   # 第一個結果算數：同一步先贏了，之後的子彈不會把它改成輸
+				state = "lost"
 		else:
 			effects.append({"type": "boom", "a": b.center(), "t": 0.35, "max": 0.35})
 			_remove_building(b)
@@ -1522,6 +1562,9 @@ func _update_smelter(b: Building, dt: float) -> void:
 func water_room(b: Building, from_cell: Vector2i) -> float:
 	if b.site:   # 還在施工：不收水
 		return 0.0
+	var source := building_at(from_cell)   # 和 offer() 一樣只收同陣營的水：玩家的水不會流進敵方砲塔
+	if (source.team if source != null else TEAM_PLAYER) != b.team:
+		return 0.0
 	var d: Dictionary = defs.buildings[b.type]
 	if b.type == "pipe" and from_cell == b.pos + DIRS[b.rot]:
 		return 0.0
@@ -1532,7 +1575,7 @@ func water_room(b: Building, from_cell: Vector2i) -> float:
 ## b 能不能收水（給拖曳水管時判斷要不要接上去）。
 func accepts_water(b: Building) -> bool:
 	var d: Dictionary = defs.buildings[b.type]
-	return d.has("water_tank") or b.type == "tank"
+	return b.team == TEAM_PLAYER and (d.has("water_tank") or b.type == "tank")
 
 
 ## 水管把 amount（本步開始時的水量，所以水每步最多前進一格）送給指向的建築。
@@ -1756,6 +1799,7 @@ func spawn_unit(type: String, pos: Vector2) -> Unit:
 	u.reload = maxf(float(d.reload), TICK)
 	u.damage = float(d.damage)
 	u.offset = Vector2(rng.randf_range(-0.22, 0.22), rng.randf_range(-0.22, 0.22))
+	u.waiting = unit_group > 1
 	units.append(u)
 	units_built += 1
 	return u
@@ -1767,6 +1811,13 @@ func _update_unit(u: Unit, dt: float) -> void:
 	u.cooldown = maxf(u.cooldown - dt, 0.0)
 	u.flash = maxf(u.flash - dt, 0.0)
 	u.is_moving = false
+	if u.waiting:   # 集結中：不走，射程內有目標照打
+		u.waited += dt
+		if u.cooldown <= TIME_EPS:
+			var near = _unit_target(u)
+			if near != null:
+				_unit_shoot(u, near)
+		return
 	var cell := Vector2i(floori(u.pos.x), floori(u.pos.y))
 	var next := _best_neighbor(cell, func(c): return unit_flow[idx(c)] if in_bounds(c) else INF)
 	if next != cell:
@@ -1781,6 +1832,31 @@ func _update_unit(u: Unit, dt: float) -> void:
 			_unit_shoot(u, target)
 	if next != cell:
 		_move_unit(u, Vector2(next) + Vector2(0.5, 0.5) + u.offset, dt)
+
+
+## 集結（像 Mindustry 的一波兵）：集結中的兵種湊滿 unit_group 個、到了兵種上限，或最早的那個等了 unit_group_wait 秒，
+## 就全部一起出發。一個一個走過去只會被敵方砲塔逐個打掉。
+func _release_groups() -> void:
+	var count := 0
+	var longest := 0.0
+	for u in units:
+		if u.waiting and u.hp > 0.0:
+			count += 1
+			longest = maxf(longest, u.waited)
+	if count == 0:
+		return
+	if count >= unit_group or units.size() >= unit_cap or longest + TIME_EPS >= unit_group_wait:
+		for u in units:
+			u.waiting = false
+
+
+## 集結中的兵種數（畫面用）。
+func waiting_units() -> int:
+	var count := 0
+	for u in units:
+		if u.waiting:
+			count += 1
+	return count
 
 
 ## 射程內最近的目標：敵方建築或蟲子（Building / Enemy），沒有就是 null。
@@ -2406,6 +2482,8 @@ func _update_projectiles(dt: float) -> void:
 		elif p.get("team", "") == TEAM_PLAYER:   # 我方兵種打敵方建築
 			effects.append({"type": "unit_hit", "a": tc, "t": 0.15, "max": 0.15})
 			damage_building(b, p.dmg)
+			if state != "playing":   # 打爆最後一個敵方核心：這一步剩下的子彈不再算
+				break
 		else:
 			var acid: bool = p.kind == "brute"
 			var duration := 0.85 if acid else 0.24
@@ -2568,6 +2646,7 @@ func step(dt: float = TICK) -> void:
 		_update_spark_tower(b, dt)
 	for b in buildings_of("mender"):
 		_update_mender(b, dt)
+	_release_groups()
 	for u in units:
 		if u.hp > 0.0:
 			_update_unit(u, dt)

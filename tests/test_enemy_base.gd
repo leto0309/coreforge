@@ -18,6 +18,7 @@ func _initialize() -> void:
 		"test_levels_1_and_2_unchanged",
 		"test_player_cannot_touch_enemy_buildings",
 		"test_nothing_feeds_enemy_buildings",
+		"test_no_water_into_enemy_buildings",
 		"test_bugs_walk_around_and_never_attack",
 		"test_sealed_off_bugs_still_do_not_attack",
 		"test_enemy_buildings_can_be_destroyed",
@@ -147,6 +148,38 @@ func test_nothing_feeds_enemy_buildings() -> void:
 	check(w.building_at(Vector2i(3, 7)).out.size() > 0 and w.resources.copper == stock, "貼著敵方核心的鑽頭送不出去，貨留在自己身上")
 
 
+## 水和物品一樣不能送進敵方建築：水管、儲水槽、幫浦都只灌同陣營的建築。
+func test_no_water_into_enemy_buildings() -> void:
+	var w := blank_world()
+	w.resources.copper = 2000
+	w.resources.ingot = 200
+	var turret := w.add_enemy_building("turret", Vector2i(12, 2))
+	var cannon := w.add_enemy_building("cannon", Vector2i(6, 2))
+	var spare := w.add_enemy_building("turret", Vector2i(18, 2))
+	check(not w.accepts_water(turret) and not w.accepts_water(cannon), "拖曳水管不會接上敵方砲塔和加農砲")
+	# 水管指向敵方砲塔
+	check(w.place("pipe", Vector2i(11, 2), 0), "水管放得下")
+	var pipe := w.building_at(Vector2i(11, 2))
+	pipe.water = 5.0
+	# 儲水槽貼著敵方加農砲
+	check(w.place("tank", Vector2i(6, 3)), "儲水槽放得下")
+	var tank := w.building_at(Vector2i(6, 3))
+	tank.water = 20.0
+	# 幫浦（站在水上）貼著另一座敵方砲塔
+	w.set_terrain(Vector2i(18, 3), World.T_WATER)
+	check(w.place("pump", Vector2i(18, 3)), "幫浦放得下")
+	run(w, 2.0)
+	check(turret.water == 0.0 and cannon.water == 0.0 and spare.water == 0.0,
+			"敵方砲塔、加農砲一滴水都沒收到 (%.2f, %.2f, %.2f)" % [turret.water, cannon.water, spare.water])
+	check(is_equal_approx(pipe.water, 5.0), "水留在水管裡 (%.2f)" % pipe.water)
+	# 對照組：同一條水管改指向玩家的砲塔，水照常流過去
+	check(w.place("turret", Vector2i(11, 1)), "玩家砲塔放得下")
+	w.place("pipe", Vector2i(11, 2), 3)
+	run(w, 1.0)
+	var mine := w.building_at(Vector2i(11, 1))
+	check(mine.water > 0.0, "玩家砲塔照常收水 (%.2f)" % mine.water)
+
+
 func test_bugs_walk_around_and_never_attack() -> void:
 	var w := blank_world()
 	for y in range(0, 9):
@@ -271,6 +304,20 @@ func test_enemy_base_placement_errors() -> void:
 	level2.enemy_base = {"core": [56, 20], "buildings": [["wall", 39, 4]]}   # 壓在出生點上
 	var w2 := World.new(defs, World.DEFAULT_W, World.DEFAULT_H, World.DEFAULT_SEED, true, level2)
 	check(w2.error.contains("overlaps"), "壓在出生點上：%s" % w2.error)
+	# 不用雜訊地形的突擊關：敵方基地蓋在湖中間的小島上，兵種過不去 → 產生地圖時就回報，不會變成贏不了的關卡
+	var island: Dictionary = defs.levels[2].duplicate(true)
+	island.erase("terrain")
+	island.rock_count = 0.0
+	island.spawns = [{"pos": [0.05, 0.1]}, {"pos": [0.05, 0.9]}]
+	island.core_pos = [0.3, 0.5]
+	island.water = [{"pos": [0.875, 0.5], "radius": [7.0, 7.0]}]
+	island.enemy_base = {"core": [56, 20], "buildings": [["wall", 54, 18]]}
+	var w3 := World.new(defs, World.DEFAULT_W, World.DEFAULT_H, World.DEFAULT_SEED, true, island)
+	check(w3.error.contains("Your units cannot reach the enemy core"), "敵方基地在小島上：%s" % w3.error)
+	# 對照組：湖小一點、基地在岸上就沒事
+	island.water = [{"pos": [0.6, 0.15], "radius": [3.0, 2.0]}]
+	var w4 := World.new(defs, World.DEFAULT_W, World.DEFAULT_H, World.DEFAULT_SEED, true, island)
+	check(w4.error == "" and w4.unit_flow_at(w4.core.pos + Vector2i(1, 1)) < World.INF, "基地在岸上：兵種走得到 (%s)" % w4.error)
 
 
 func test_hover_and_drag_rules() -> void:

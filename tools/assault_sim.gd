@@ -59,6 +59,13 @@ func _initialize() -> void:
 	while w.state == "playing" and w.time < limit:
 		copper += float(opt.income) * World.TICK
 		alloy += float(opt.alloy) * World.TICK
+		# 被蟲子打爆的建築不再餵（offer() 不檢查建築還在不在）
+		factories = factories.filter(func(b): return w.buildings.has(b.id))
+		heavies = heavies.filter(func(b): return w.buildings.has(b.id))
+		turrets = turrets.filter(func(b): return w.buildings.has(b.id))
+		for t in turrets:   # 先補砲塔的彈藥（守住核心優先，像真人玩家），剩下的銅才給兵工廠
+			if copper >= 1.0 and w.offer(t, "copper", Vector2i(-1, -1)):
+				copper -= 1.0
 		for f in factories:
 			if copper >= 1.0 and w.offer(f, "copper", Vector2i(-1, -1)):
 				copper -= 1.0
@@ -66,9 +73,6 @@ func _initialize() -> void:
 			if alloy >= 1.0 and w.offer(f, "ingot", Vector2i(-1, -1)):
 				alloy -= 1.0
 			elif copper >= 1.0 and w.offer(f, "copper", Vector2i(-1, -1)):
-				copper -= 1.0
-		for t in turrets:
-			if copper >= 1.0 and w.offer(t, "copper", Vector2i(-1, -1)):
 				copper -= 1.0
 		w.step()
 		peak = maxi(peak, w.units.size())

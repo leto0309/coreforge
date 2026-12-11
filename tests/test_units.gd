@@ -5,6 +5,7 @@ extends SceneTree
 const World = preload("res://scripts/world.gd")
 const Defs = preload("res://scripts/defs.gd")
 const Game = preload("res://scripts/game.gd")
+const Hud = preload("res://scripts/hud.gd")
 
 var defs: Dictionary
 var checks := 0
@@ -26,6 +27,7 @@ func _initialize() -> void:
 		"test_unit_cap",
 		"test_blocked_spawn_tile",
 		"test_units_walk_around_walls_to_enemy_core",
+		"test_units_gather_in_groups",
 		"test_units_break_through_without_a_gap",
 		"test_units_attack_buildings_and_bugs",
 		"test_enemy_turrets_attack_units",
@@ -60,6 +62,10 @@ func blank_world(width: int = 30, height: int = 12, core_y: int = 5) -> World:
 	w.resources.copper = 1000
 	w.resources.ingot = 100
 	return w
+
+
+func level3() -> World:
+	return World.new(defs, World.DEFAULT_W, World.DEFAULT_H, World.DEFAULT_SEED, true, defs.levels[2])
 
 
 func run(w: World, seconds: float) -> void:
@@ -114,7 +120,7 @@ func test_production_light() -> void:
 	check(w.units.size() == 1, "5 秒到了出一個兵 (%d)" % w.units.size())
 	check(f.inv.get("copper", 0) == 0, "出兵扣掉成本 10 銅 (剩 %d)" % f.inv.get("copper", 0))
 	var u: World.Unit = w.units[0]
-	check(u.type == "light" and absf(u.hp - 60.0) < 0.01, "輕型兵種，60 HP")
+	check(u.type == "light" and absf(u.hp - float(defs.units.light.hp)) < 0.01, "輕型兵種，%d HP" % int(defs.units.light.hp))
 	check(u.pos == Vector2(5.5, 4.5), "出在相鄰的第一個空格 (%s)" % u.pos)
 	run(w, 6.0)
 	check(w.units.size() == 1, "材料用完不再出兵")
@@ -124,16 +130,19 @@ func test_production_heavy() -> void:
 	var w := blank_world()
 	var f := put_factory(w, "heavy_factory", Vector2i(5, 5))
 	check(fill(w, f, "copper", 30) == 25, "銅收到一份的量 25 (實際 %d)" % f.inv.get("copper", 0))
-	check(fill(w, f, "ingot", 7) == 7, "合金 7 個")
-	run(w, 12.0)
-	check(w.units.is_empty(), "合金不夠 8 個，不出兵")
+	var alloy := int(defs.units.heavy.cost.ingot)
+	var total := float(defs.units.heavy.build_time)
+	check(fill(w, f, "ingot", alloy - 1) == alloy - 1, "合金 %d 個" % (alloy - 1))
+	run(w, total + 2.0)
+	check(w.units.is_empty(), "合金不夠 %d 個，不出兵" % alloy)
 	check(fill(w, f, "ingot", 1) == 1, "再補 1 個合金")
-	run(w, 9.8)
-	check(w.units.is_empty(), "要等 10 秒")
+	run(w, total - 0.2)
+	check(w.units.is_empty(), "要等 %.0f 秒" % total)
 	run(w, 0.5)
 	check(w.units.size() == 1 and w.units[0].type == "heavy", "出一個重型兵種")
-	check(f.inv.get("copper", 0) == 0 and f.inv.get("ingot", 0) == 0, "成本 25 銅 + 8 合金扣掉了")
-	check(absf(w.units[0].max_hp - 320.0) < 0.01 and w.units[0].speed < float(defs.units.light.speed), "重型兵種血厚、走得慢")
+	check(f.inv.get("copper", 0) == 0 and f.inv.get("ingot", 0) == 0, "成本 25 銅 + %d 合金扣掉了" % alloy)
+	check(absf(w.units[0].max_hp - float(defs.units.heavy.hp)) < 0.01 and w.units[0].max_hp > float(defs.units.light.hp) * 2.0 \
+			and w.units[0].speed < float(defs.units.light.speed), "重型兵種血厚、走得慢")
 
 
 func test_timer_needs_full_stock() -> void:
@@ -241,6 +250,54 @@ func test_units_walk_around_walls_to_enemy_core() -> void:
 	check(v.pos.x < 14.0, "我方的牆不擋路 (x = %.1f)" % v.pos.x)
 
 
+## 集結（unit_group）：兵種留在出生的地方，湊滿一隊、等太久或到了上限才一起出發；集結中照樣打射程內的目標。
+func test_units_gather_in_groups() -> void:
+	var w := blank_world()
+	w.add_enemy_building("core", Vector2i(1, 4))
+	w.unit_group = 3
+	w.unit_group_wait = 10.0
+	var a := w.spawn_unit("light", Vector2(20.5, 5.5))
+	var b := w.spawn_unit("light", Vector2(20.5, 6.5))
+	check(a.waiting and b.waiting and w.waiting_units() == 2, "新的兵種先集結")
+	check(Hud.units_text(w) == "Units 2/30 (2 gathering)", "頂欄顯示集結中的數量：%s" % Hud.units_text(w))
+	run(w, 3.0)
+	check(a.pos == Vector2(20.5, 5.5) and b.pos == Vector2(20.5, 6.5), "還沒湊滿：留在原地 %s %s" % [a.pos, b.pos])
+	var c := w.spawn_unit("light", Vector2(21.5, 5.5))
+	run(w, 2.0)
+	check(not a.waiting and not b.waiting and not c.waiting, "湊滿 3 個：一起出發")
+	check(a.pos.x < 20.0 and c.pos.x < 21.0, "出發後往敵方核心走 (%.1f, %.1f)" % [a.pos.x, c.pos.x])
+	check(Hud.units_text(w) == "Units 3/30", "沒有集結中的就不顯示：%s" % Hud.units_text(w))
+	# 等太久：人數不夠也出發
+	var lone := w.spawn_unit("light", Vector2(22.5, 8.5))
+	run(w, 9.0)
+	check(lone.waiting and lone.pos == Vector2(22.5, 8.5), "等了 9 秒還在集結")
+	run(w, 1.5)
+	check(not lone.waiting, "等滿 10 秒就出發")
+	# 到了兵種上限：湊不滿一隊也出發（不然會卡住）
+	var w2 := blank_world()
+	w2.add_enemy_building("core", Vector2i(1, 4))
+	w2.unit_group = 5
+	w2.unit_cap = 2
+	var p := w2.spawn_unit("light", Vector2(20.5, 5.5))
+	var q := w2.spawn_unit("light", Vector2(20.5, 6.5))
+	w2.step()
+	check(not p.waiting and not q.waiting, "到上限 2 個就出發")
+	# 集結中照樣打射程內的敵方建築和蟲子
+	var w3 := blank_world()
+	w3.unit_group = 4
+	var wall := w3.add_enemy_building("wall", Vector2i(10, 5))
+	var guard := w3.spawn_unit("light", Vector2(12.5, 5.5))
+	var bug := w3.spawn_enemy("crawler", Vector2(12.5, 8.5))
+	bug.speed = 0.0
+	run(w3, 3.0)
+	check(guard.waiting and guard.pos == Vector2(12.5, 5.5), "還在集結、沒有移動")
+	check(wall.hp < wall.max_hp or bug.hp < bug.max_hp, "集結中的兵種打射程內的目標 (牆 %d/%d，蟲 %d/%d)" % [wall.hp, wall.max_hp, bug.hp, bug.max_hp])
+	# unit_group = 1（第 1、2 關和沒寫的關卡）：生出來就走
+	var w4 := blank_world()
+	check(w4.unit_group == 1 and not w4.spawn_unit("light", Vector2(5.5, 5.5)).waiting, "沒有集結設定：不用等")
+	check(level3().unit_group == int(defs.levels[2].unit_group) and level3().unit_group > 1, "第 3 關要集結 %d 個" % level3().unit_group)
+
+
 func test_units_break_through_without_a_gap() -> void:
 	# 有缺口但很遠：牆擋在中間，繞路成本比打穿牆高 -> 直接打牆
 	var w := enemy_side_world(30, 40, 18)
@@ -298,23 +355,23 @@ func test_units_attack_buildings_and_bugs() -> void:
 	check(w2.enemies.is_empty() and w2.kills == 1, "蟲子被打死，算擊殺")
 	check(int(w2.resources.copper) > copper, "擊殺照常給銅")
 	check(unit.hp == unit.max_hp, "蟲子沒有打兵種")
-	# 重型兵種的射程比輕型長：4.1 格外的牆只有它打得到
+	# 重型兵種的射程比輕型長：約 4.8 格外的牆只有它打得到
 	var w3 := blank_world()
 	var tw := w3.add_enemy_building("wall", Vector2i(10, 5))
-	var light := w3.spawn_unit("light", Vector2(14.5, 5.5))
-	var heavy := w3.spawn_unit("heavy", Vector2(14.5, 4.5))
-	check(light.attack_range + 0.5 < 4.0 and heavy.attack_range >= 4.0, "輕型 %.1f、重型 %.1f 格" % [light.attack_range, heavy.attack_range])
+	var light := w3.spawn_unit("light", Vector2(15.3, 5.5))
+	var heavy := w3.spawn_unit("heavy", Vector2(15.3, 4.9))
+	check(light.attack_range + 0.5 < 4.8 and heavy.attack_range + 0.5 >= 4.85, "輕型 %.1f、重型 %.1f 格" % [light.attack_range, heavy.attack_range])
 	run(w3, 2.0)
-	check(tw.hp < tw.max_hp, "重型兵種打得到 4 格外的牆 (HP %d)" % tw.hp)
+	check(tw.hp < tw.max_hp, "重型兵種打得到約 4.8 格外的牆 (HP %d)" % tw.hp)
 	check(heavy.hp == heavy.max_hp and light.hp == light.max_hp, "敵方的牆不會還手")
 
 
 func test_enemy_turrets_attack_units() -> void:
 	var w := blank_world()
 	var turret := w.add_enemy_building("turret", Vector2i(10, 5))
-	var u := w.spawn_unit("light", Vector2(14.5, 5.5))   # 距離 4：在砲塔射程 6 內，在自己射程 3 外
+	var u := w.spawn_unit("light", Vector2(15.5, 5.5))   # 距離 5：在砲塔射程 6 內，在自己射程 4 外
 	var u_far := w.spawn_unit("light", Vector2(1.5, 1.5))
-	check(u.attack_range < 4.0, "兵種射程比砲塔短")
+	check(u.attack_range + 0.5 < 5.0 and float(defs.buildings.turret.range) > 5.0, "兵種射程比砲塔短")
 	u.speed = 0.0
 	run(w, 1.0)
 	check(u.hp < u.max_hp, "敵方砲塔打射程內的兵種 (HP %d)" % u.hp)
@@ -399,6 +456,15 @@ func test_level_3_integration() -> void:
 				seen[u.id] = true
 	step_fn.call(20.0)
 	check(w.units.size() >= 3, "20 秒內出了好幾個兵 (%d)" % w.units.size())
+	# 第 3 關要湊滿一隊才出發：還沒滿的時候都留在兵工廠旁邊
+	var group: int = w.unit_group
+	check(group > 1 and w.units.size() < group and w.waiting_units() == w.units.size(), "還沒湊滿 %d 個：全部在集結 (%d/%d)" % [group, w.waiting_units(), w.units.size()])
+	var near_flow := INF
+	for u in w.units:
+		near_flow = minf(near_flow, w.unit_flow_at(Vector2i(u.pos.floor())))
+	check(near_flow > start_flow - 4.0, "集結中的兵沒有離開兵工廠 (路徑距離 %.1f，起點 %.1f)" % [near_flow, start_flow])
+	step_fn.call(float(defs.units.light.build_time) * group - 20.0 + 15.0)   # 湊滿一隊，再走一段路
+	check(w.waiting_units() < group, "湊滿一隊就出發 (集結中 %d)" % w.waiting_units())
 	# 地圖是雜訊產生的，通道會彎：不能假設兵一直往右，改看「離敵方核心的路徑距離」有沒有變近
 	var best_flow := INF
 	for u in w.units:
@@ -439,9 +505,17 @@ func test_validation() -> void:
 		"units.heavy.color is not a valid color": func(d): d.units.heavy.color = "nope",
 		"units must be a non-empty object": func(d): d.units = {},
 		"buildings.factory.unit must name an entry of the units section": func(d): d.buildings.factory.unit = "tank",
-		"buildings.factory.unit must name": func(d): d.buildings.factory.unit = 5,
+		"Field buildings.factory.unit has the wrong type": func(d): d.buildings.factory.unit = 5,
+		"Missing field buildings.factory.unit": func(d): d.buildings.factory.erase("unit"),
+		"buildings.turret cannot be a unit factory": func(d): d.buildings.turret.unit = "light",
+		"buildings.core cannot be a unit factory": func(d): d.buildings.core.unit = "light",
+		"levels[2].enemy_base.core_hp must be a number greater than 0 and at most 100000": func(d): d.levels[2].enemy_base.core_hp = 200000.0,
 		"rules.unit_cap must be a whole number from 1 to 200": func(d): d.rules.unit_cap = 0.0,
 		"levels[2].unit_cap must be a whole number": func(d): d.levels[2].unit_cap = 2.5,
+		"levels[2].unit_group must be a whole number from 1 to 200": func(d): d.levels[2].unit_group = 0.0,
+		"rules.unit_group must be a whole number": func(d): d.rules.unit_group = 1.5,
+		"levels[2].unit_group_wait must be a number of seconds above 0 and at most 600": func(d): d.levels[2].unit_group_wait = 0.0,
+		"rules.unit_group_wait must be a number of seconds": func(d): d.rules.unit_group_wait = 900.0,
 	}
 	for expected in cases:
 		var bad: Dictionary = defs.duplicate(true)
@@ -480,7 +554,7 @@ func test_hover_text() -> void:
 	var u := w.spawn_unit("heavy", Vector2(8.5, 8.5))
 	u.hp = 100.0
 	g.hover = Vector2i(8, 8)
-	check(g.hover_text().begins_with("Heavy Unit  HP 100/320"), "兵種的說明：%s" % g.hover_text())
+	check(g.hover_text().begins_with("Heavy Unit  HP 100/%d" % int(defs.units.heavy.hp)), "兵種的說明：%s" % g.hover_text())
 	# 全部玩家看得到的字都是英文
 	var all_text: Array = [t, g.hover_text(), defs.units.light.name, defs.units.heavy.name, defs.buildings.factory.desc, defs.buildings.heavy_factory.desc, defs.levels[2].description,
 			w.factory_status(f), "Unit cap reached", "No free tile next to it"]

@@ -3,9 +3,10 @@ extends RefCounted
 
 const DEFS_PATH := "res://data/defs.json"
 ## 關卡可以覆寫的 rules 欄位；沒寫的一律沿用 rules。wave_list 只有關卡有。
-const LEVEL_RULE_KEYS := ["start_resources", "first_wave_delay", "wave_interval", "max_wave", "spawn_interval", "hp_growth", "waves", "ore_layout", "wave_list", "unit_cap"]
+const LEVEL_RULE_KEYS := ["start_resources", "first_wave_delay", "wave_interval", "max_wave", "spawn_interval", "hp_growth", "waves", "ore_layout", "wave_list", "unit_cap", "unit_group", "unit_group_wait"]
 ## 建造選單的分類（依顯示順序）：id -> 顯示名稱。每個可建造的建築要有 category。
 const CATEGORIES := {"transport": "Transport", "mining": "Mining", "liquid": "Liquid", "power": "Power", "crafting": "Crafting", "turret": "Turrets", "defense": "Defense"}
+const FACTORY_TYPES := ["factory", "heavy_factory"]   ## 內建的兵工廠；新加的建築類型寫了 unit 也是兵工廠
 const ENEMY_BASE_TYPES := ["wall", "turret", "cannon"]   ## 敵方基地可以放的建築（核心另外用 core 指定）
 const LEVEL_MODES := ["defense", "assault"]   ## defense：撐過最後一波並清光蟲子；assault：打爆所有敵方核心（要有 enemy_base）
 
@@ -56,8 +57,9 @@ static func validate(defs: Dictionary, strict: bool = true) -> String:
 		"power_node": {"laser_range": TYPE_FLOAT, "max_links": TYPE_FLOAT},
 		"spark_tower": {"range": TYPE_FLOAT, "reload": TYPE_FLOAT, "damage": TYPE_FLOAT, "chain": TYPE_FLOAT, "chain_range": TYPE_FLOAT, "chain_falloff": TYPE_FLOAT, "power_use": TYPE_FLOAT},
 		"mender": {"range": TYPE_FLOAT, "reload": TYPE_FLOAT, "heal": TYPE_FLOAT, "power_use": TYPE_FLOAT},
+		"factory": {"unit": TYPE_STRING}, "heavy_factory": {"unit": TYPE_STRING},
 	}
-	var optional := ["pump", "pipe", "tank", "junction", "generator", "power_node", "spark_tower", "mender"]   # 後來加的建築：沒寫就是沒有（舊版資料）
+	var optional := ["pump", "pipe", "tank", "junction", "generator", "power_node", "spark_tower", "mender", "factory", "heavy_factory"]   # 後來加的建築：沒寫就是沒有（舊版資料）
 	for type in extra:
 		if not defs.buildings.has(type) and not optional.has(type):
 			return "Missing building definition buildings.%s" % type
@@ -82,7 +84,7 @@ static func validate(defs: Dictionary, strict: bool = true) -> String:
 		if d.has("unit"):   # 兵工廠：生產 units 裡的哪一種兵種
 			if typeof(d.unit) != TYPE_STRING or typeof(defs.get("units")) != TYPE_DICTIONARY or not defs.units.has(d.unit):
 				return "%s.unit must name an entry of the units section" % path
-			if type == "core":
+			if extra.has(type) and not FACTORY_TYPES.has(type):   # 有自己行為的建築（核心、砲塔、輸送帶……）不能兼當兵工廠
 				return "%s cannot be a unit factory" % path
 		if (type == "drill" or type == "smelter" or type == "junction") and float(d.time) <= 0.0:   # 動畫以它當除數
 			return "%s.time must be greater than 0" % path
@@ -205,6 +207,10 @@ static func _rules(defs: Dictionary, rules: Dictionary, path: String) -> String:
 			return "%s.refund_ratio must be a whole percent (a multiple of 0.01)" % path
 	if rules.has("unit_cap") and (typeof(rules.unit_cap) != TYPE_FLOAT or rules.unit_cap != floorf(rules.unit_cap) or rules.unit_cap < 1 or rules.unit_cap > 200):
 		return "%s.unit_cap must be a whole number from 1 to 200" % path
+	if rules.has("unit_group") and (typeof(rules.unit_group) != TYPE_FLOAT or rules.unit_group != floorf(rules.unit_group) or rules.unit_group < 1 or rules.unit_group > 200):
+		return "%s.unit_group must be a whole number from 1 to 200" % path
+	if rules.has("unit_group_wait") and (typeof(rules.unit_group_wait) != TYPE_FLOAT or rules.unit_group_wait <= 0.0 or rules.unit_group_wait > 600.0):
+		return "%s.unit_group_wait must be a number of seconds above 0 and at most 600" % path
 	if rules.has("ore_layout"):
 		err = _ore_layout(rules.ore_layout, "%s.ore_layout" % path)
 		if err != "":
@@ -348,7 +354,7 @@ static func _enemy_base(defs: Dictionary, level: Dictionary, path: String) -> St
 			return "Unknown field %s.%s" % [path, key]
 	for key in ["hp_scale", "core_hp"]:   # 選填：敵方牆和砲塔的耐久倍率、敵方核心的耐久
 		if base.has(key) and (typeof(base[key]) != TYPE_FLOAT or base[key] <= 0.0 or base[key] > 100000.0):
-			return "%s.%s must be a number greater than 0" % [path, key]
+			return "%s.%s must be a number greater than 0 and at most 100000" % [path, key]
 	if not _is_cell(base.core, 2):
 		return "%s.core must be [x, y]: whole tile numbers, 0 or more" % path
 	var size := int(defs.buildings.core.size)

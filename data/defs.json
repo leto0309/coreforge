@@ -54,10 +54,10 @@
 	"brute": { "name": "Brute", "hp": 175, "speed": 0.9, "dps": 60, "radius": 0.4, "reward": 8, "color": "#b768ff" }
   },
   "units": {
-	"light": { "name": "Light Unit", "hp": 60, "speed": 2.2, "radius": 0.26, "range": 3.0, "reload": 0.5, "damage": 6, "build_time": 5.0,
+	"light": { "name": "Light Unit", "hp": 90, "speed": 2.2, "radius": 0.26, "range": 4.0, "reload": 0.5, "damage": 6, "build_time": 5.0,
 	  "cost": { "copper": 10 }, "color": "#4de0d0" },
-	"heavy": { "name": "Heavy Unit", "hp": 320, "speed": 1.0, "radius": 0.38, "range": 5.0, "reload": 0.8, "damage": 25, "build_time": 10.0,
-	  "cost": { "copper": 25, "ingot": 8 }, "color": "#4fb3ff" }
+	"heavy": { "name": "Heavy Unit", "hp": 280, "speed": 1.0, "radius": 0.38, "range": 5.0, "reload": 0.8, "damage": 25, "build_time": 14.0,
+	  "cost": { "copper": 25, "ingot": 12 }, "color": "#4fb3ff" }
   },
   "rules": {
 	"start_resources": { "copper": 220 },
@@ -120,11 +120,11 @@
 	  "buildable": ["conveyor", "drill", "router", "junction", "smelter", "turret", "cannon", "wall", "pump", "pipe", "tank", "generator", "power_node", "spark_tower", "mender", "factory", "heavy_factory"],
 	  "map_size": [64, 40], "core_pos": [0.12, 0.5],
 	  "terrain": { "scale": 11.0, "rock": 0.27, "water": 0.075, "copper": 0.055, "coal": 0.032 },
-	  "first_wave_delay": 120.0, "wave_interval": 50.0, "max_wave": 14, "hp_growth": 0.04,
+	  "first_wave_delay": 120.0, "wave_interval": 50.0, "max_wave": 14, "hp_growth": 0.04, "unit_group": 6.0, "unit_group_wait": 45,
 	  "waves": { "crawler_base": 2, "crawler_per_wave": 2, "brute_start_wave": 5, "brute_per_wave": 1, "final_bonus_brutes": 0 },
 	  "spawns": [{"pos": [0.62, 0.1]}, {"pos": [0.62, 0.9]}],
 	  "enemy_base": {
-		"core": [56, 20], "core_hp": 3000, "hp_scale": 2.0,
+		"core": [56, 20], "core_hp": 4500, "hp_scale": 3.0,
 		"buildings": [
 		  ["wall", 50, 15], ["wall", 50, 16], ["wall", 50, 17], ["wall", 50, 18], ["wall", 50, 19], ["wall", 50, 20],
 		  ["wall", 50, 21], ["wall", 50, 22], ["wall", 50, 23], ["wall", 50, 24], ["wall", 50, 25],

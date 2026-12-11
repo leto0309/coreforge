@@ -269,22 +269,25 @@ func _build_help() -> void:
 func _help_text() -> String:
 	var types := Defs.buildable_types(game.defs, game.world.level)
 	var water := types.has("pipe")
+	var factories := types.any(func(t): return game.defs.buildings[t].has("unit"))
 	var lines: Array = [
 		"G: enemy paths    H / F1: hide help    Zoom: wheel (Ctrl + wheel always)",   # 縮放併進第一行：第 2 關多了 Power 分類，選單變高
 		("Drone: WASD / arrows; it builds inside its circle, one at a time    Pan: middle drag" if game.world.has_drone else "Move: WASD / arrows / middle drag"),
 		"Build: Tab / Shift+Tab picks a category, 1–9 a building    I: show/hide menu",
 		"Rotate: R / Shift+R, or wheel with a %s selected" % ("conveyor or pipe" if water else "conveyor"),
 		"Left click: place; drag for %s" % ("conveyors, pipes and walls" if water else "conveyors and walls"),
-		"Right click: cancel; with nothing selected, demolish (drag for more)",
-		"X: demolish tool (click or drag)    Q / Esc: cancel",
+	]
+	if factories:   # 兵工廠多一行說明：拆除的兩行併成一行，說明面板的高度和第 2 關差不多
+		lines.append("Right click: cancel, or demolish with nothing selected    X: demolish tool    Q / Esc: cancel")
+	else:
+		lines.append("Right click: cancel; with nothing selected, demolish (drag for more)")
+		lines.append("X: demolish tool (click or drag)    Q / Esc: cancel")
+	lines += [
 		"Space / P: pause    F: 2x speed    N: next wave",
 		"Goal: drills → conveyors → core; turrets need ammo by conveyor",
 		goal_text(game.world),
 	]
-	if game.world.is_assault():   # 突擊關多了兵工廠和兵種的說明：兩行併成一行，說明面板的高度和第 2 關差不多
-		lines.remove_at(lines.size() - 4)   # 拿掉 "X: demolish tool ..." 那行，併進上一行
-		lines[lines.size() - 4] = "Right click: cancel, or demolish with nothing selected    X: demolish tool    Q / Esc: cancel"
-	if types.has("factory") or types.has("heavy_factory"):
+	if factories:
 		lines.insert(lines.size() - 1, "Factories: feed copper (heavy: copper + alloy) by conveyor; their units attack the enemy base on their own")
 	if types.has("pump") and types.has("generator"):   # 同一行，說明面板不會壓到建造選單
 		lines.insert(lines.size() - 1, "Water boosts drills and turrets; coal generators + nodes power spark towers")
@@ -328,7 +331,11 @@ static func enemy_core_text(w) -> String:
 
 
 static func units_text(w) -> String:
-	return "Units %d/%d" % [w.units.size(), w.unit_cap]
+	var text := "Units %d/%d" % [w.units.size(), w.unit_cap]
+	var gathering: int = w.waiting_units()
+	if gathering > 0:   # 集結中的兵種：湊滿一隊才出發
+		text += " (%d gathering)" % gathering
+	return text
 
 
 ## 結束畫面的標題和統計 [title, stats, won]。

@@ -21,6 +21,7 @@ func _initialize() -> void:
 		"test_makeup_for_many_seeds",
 		"test_everything_open_is_reachable",
 		"test_ore_is_in_clusters_and_near_the_core",
+		"test_ore_top_up_only_uses_ground",
 		"test_spawn_zones_and_core_area",
 		"test_terrain_options",
 		"test_winding_carve",
@@ -132,7 +133,8 @@ func test_makeup_for_many_seeds() -> void:
 		check(w.unit_flow_at(w.core.pos + Vector2i(1, 1)) < World.INF, "種子 %d：兵種走得到敵方核心" % map_seed)
 
 
-## 沒有看得到卻去不了的死角：所有不是岩石的格子都連得回核心。
+## 沒有看得到卻去不了的死角：每格空地和礦都「走得到」核心（不能涉水，和輸送帶、兵種、蟲子的規則一樣），
+## 每格水都連著走得到的陸地（湖不會被岩石封死，也不會只隔著水看到一塊陸地）。
 func test_everything_open_is_reachable() -> void:
 	for map_seed in range(1, SEEDS + 1):
 		var w := level3(map_seed)
@@ -140,7 +142,7 @@ func test_everything_open_is_reachable() -> void:
 			check(false, "種子 %d：%s" % [map_seed, w.error])
 			continue
 		var home: Vector2i = w.core.pos + Vector2i(1, 1)
-		var seen := {home: true}
+		var walk := {home: true}
 		var queue: Array[Vector2i] = [home]
 		var head := 0
 		while head < queue.size():
@@ -148,15 +150,38 @@ func test_everything_open_is_reachable() -> void:
 			head += 1
 			for dir in World.DIRS:
 				var n := c + dir
-				if w.in_bounds(n) and not seen.has(n) and w.get_terrain(n) != World.T_ROCK:
-					seen[n] = true
+				var t := w.get_terrain(n)
+				if w.in_bounds(n) and not walk.has(n) and t != World.T_ROCK and t != World.T_WATER:
+					walk[n] = true
 					queue.append(n)
-		var open := 0
+		var wet := {}
+		var lakes: Array[Vector2i] = []
+		for c in walk:
+			for dir in World.DIRS:
+				var n: Vector2i = c + dir
+				if w.in_bounds(n) and not wet.has(n) and w.get_terrain(n) == World.T_WATER:
+					wet[n] = true
+					lakes.append(n)
+		head = 0
+		while head < lakes.size():
+			var c := lakes[head]
+			head += 1
+			for dir in World.DIRS:
+				var n := c + dir
+				if w.in_bounds(n) and not wet.has(n) and w.get_terrain(n) == World.T_WATER:
+					wet[n] = true
+					lakes.append(n)
+		var land := 0
+		var water := 0
 		for y in w.h:
 			for x in w.w:
-				if w.get_terrain(Vector2i(x, y)) != World.T_ROCK:
-					open += 1
-		check(seen.size() == open, "種子 %d：%d 格空地、礦、水全部連得到核心（連得到 %d）" % [map_seed, open, seen.size()])
+				var t := w.get_terrain(Vector2i(x, y))
+				if t == World.T_WATER:
+					water += 1
+				elif t != World.T_ROCK:
+					land += 1
+		check(walk.size() == land, "種子 %d：%d 格空地和礦全部走得到核心（走得到 %d）" % [map_seed, land, walk.size()])
+		check(wet.size() == water, "種子 %d：%d 格水全部連著走得到的陸地（連著 %d）" % [map_seed, water, wet.size()])
 
 
 func test_ore_is_in_clusters_and_near_the_core() -> void:
@@ -190,6 +215,48 @@ func test_ore_is_in_clusters_and_near_the_core() -> void:
 		check(copper_near >= World.NOISE_ORE_NEAR_COPPER, "種子 %d：核心附近走得到的銅 %d 格" % [map_seed, copper_near])
 		check(coal_near >= World.NOISE_ORE_NEAR_COAL, "種子 %d：核心附近走得到的煤 %d 格" % [map_seed, coal_near])
 		check(float(same) / maxf(ore, 1.0) >= 1.2, "種子 %d：礦是一簇一簇的（每格平均 %.1f 個同種鄰居）" % [map_seed, float(same) / maxf(ore, 1.0)])
+
+
+## 礦太少時補礦：只把空地改成礦，不碰出生區、水、岩石和另一種礦。
+func test_ore_top_up_only_uses_ground() -> void:
+	for map_seed in range(1, SEEDS + 1):
+		var lean := level3(map_seed, {"copper": 0.005, "coal": 0.005})   # 雜訊幾乎不放礦：一定要補
+		var rich := level3(map_seed, {"copper": 0.005, "coal": 0.005, "water": 0.0})
+		for w in [lean, rich]:
+			if w.error != "":
+				check(false, "種子 %d：%s" % [map_seed, w.error])
+				continue
+			var home: Vector2i = w.core.pos + Vector2i(1, 1)
+			var copper := 0
+			var coal := 0
+			var zone_ore := 0
+			for y in w.h:
+				for x in w.w:
+					var c := Vector2i(x, y)
+					var t: int = w.get_terrain(c)
+					var d := Vector2(c - home).length()
+					if t == World.T_COPPER and d <= World.NOISE_COPPER_RANGE:
+						copper += 1
+					if t == World.T_COAL and d <= World.NOISE_COAL_RANGE:
+						coal += 1
+					if (t == World.T_COPPER or t == World.T_COAL) and w.in_spawn_zone(Vector2(x, y) + Vector2(0.5, 0.5)):
+						zone_ore += 1
+			check(copper >= World.NOISE_ORE_NEAR_COPPER and coal >= World.NOISE_ORE_NEAR_COAL, "種子 %d：補礦後核心附近銅 %d、煤 %d" % [map_seed, copper, coal])
+			check(zone_ore == 0, "種子 %d：補的礦不在出生區裡 (%d 格)" % [map_seed, zone_ore])
+		check(lean.error != "" or lean.terrain.has(World.T_WATER), "種子 %d：補礦沒有蓋掉所有的水" % map_seed)
+	# 直接檢查：補礦只改空地。先記下地形，再對核心叫一次補礦，比較前後
+	var w2 := level3(3)
+	var before := w2.terrain.duplicate()
+	var keep := Rect2i(w2.core.pos - Vector2i(5, 5), Vector2i(13, 13))
+	w2._ensure_ore_near(w2.core.pos + Vector2i(1, 1), World.T_COAL, 9999, World.NOISE_COAL_RANGE, keep, 7)
+	var changed := 0
+	var wrong := 0
+	for i in before.size():
+		if before[i] != w2.terrain[i]:
+			changed += 1
+			if before[i] != World.T_GROUND or w2.terrain[i] != World.T_COAL:
+				wrong += 1
+	check(changed > 0 and wrong == 0, "補礦改了 %d 格，全部是空地變煤（改錯 %d 格）" % [changed, wrong])
 
 
 func test_spawn_zones_and_core_area() -> void:
