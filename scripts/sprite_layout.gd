@@ -12,5 +12,8 @@ const DRONE_SIZE := 30.0                              ## 無人機機身貼圖�
 const GENERATOR_WINDOW := Rect2(0.3, 0.42, 0.4, 0.28)  ## 發電機爐口：燒煤時的火光畫在這裡
 const SPARK_TIP := Vector2(0.5, 0.5)                  ## 電弧塔頂端的球：電弧從這裡射出（也是充好電時發光的地方）
 const FACTORY_BAY := Rect2(0.28, 0.24, 0.44, 0.44)    ## 兵工廠的組裝坑：生產中的兵種和進度畫在這裡
+const CONTAINER_GAUGE := Rect2(0.2, 0.7, 0.6, 0.16)   ## 倉庫的存量表：三種物品的存量條畫在這裡
+const UNLOADER_SLOT := Vector2(0.5, 0.5)              ## 卸貨器的物品槽中心：目前選的物品顏色畫在這裡（半徑 UNLOADER_SLOT_R）
+const UNLOADER_SLOT_R := 0.11
 const UNIT_SPRITE := 1.45                             ## 兵種貼圖的邊長 = 碰撞直徑 × 這個倍數
 const DRONE_ROTOR := 0.25                             ## 旋翼中心離機身中心（機身貼圖邊長的比例，x、y 各這麼多）

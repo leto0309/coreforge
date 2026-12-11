@@ -55,6 +55,7 @@ func _run_all() -> void:
 		"test_camera_height",
 		"test_spawn_zone_hover_and_drag",
 		"test_power_hover_text",
+		"test_storage_click_and_hover",
 		"test_effect_culling",
 		"test_i_hides_menu",
 		"test_offscreen_markers",
@@ -1041,14 +1042,15 @@ func test_art_layouts() -> void:
 		binner += _cdiff(belt.get_pixel(x, bh / 2 - 1), belt.get_pixel(x, bh / 2))
 	check(bseam <= binner * 1.5 + 0.01 * bh, "直的輸送帶上下接得起來（接縫 %.3f，中間 %.3f）" % [bseam / bh, binner / bh])
 	for tex in [G.ROUTER, G.JUNCTION, G.SMELTER, G.PUMP_BASE, G.PUMP_ROTOR, G.TANK, G.PIPE_ARM, G.PIPE_HUB, G.DRONE, G.GENERATOR, G.POWER_NODE, G.SPARK_TOWER, G.MENDER,
-			G.FACTORY, G.HEAVY_FACTORY, G.UNIT_LIGHT, G.UNIT_HEAVY]:
+			G.FACTORY, G.HEAVY_FACTORY, G.UNIT_LIGHT, G.UNIT_HEAVY, G.CONTAINER, G.UNLOADER]:
 		check(tex.get_width() == tex.get_height(), "建築貼圖是正方形 (%s %s)" % [tex.resource_path.get_file(), tex.get_size()])
 	# 遊戲畫上去的東西和貼圖對齊：熔爐爐口、水箱觀察窗、水道中間都是暗色（貼圖照 sprite_layout.gd 畫）
 	for probe in [[G.SMELTER, L.SMELTER_WINDOW.get_center(), "熔爐爐口"], [G.TANK, L.TANK_GLASS.get_center(), "水箱觀察窗"],
 			[G.GENERATOR, L.GENERATOR_WINDOW.get_center() + Vector2(0.02, 0.0), "發電機爐口"],
 			[G.PIPE_ARM, Vector2(0.5, 0.25), "水管水道"], [G.PIPE_HUB, Vector2(0.5, 0.5), "水管接頭水道"],
 			[G.FACTORY, L.FACTORY_BAY.get_center() + Vector2(0.03, 0.03), "兵工廠組裝坑"],
-			[G.HEAVY_FACTORY, L.FACTORY_BAY.get_center() + Vector2(0.03, 0.03), "重型兵工廠組裝坑"]]:
+			[G.HEAVY_FACTORY, L.FACTORY_BAY.get_center() + Vector2(0.03, 0.03), "重型兵工廠組裝坑"],
+			[G.CONTAINER, L.CONTAINER_GAUGE.get_center(), "倉庫存量表"], [G.UNLOADER, L.UNLOADER_SLOT, "卸貨器物品槽"]]:
 		var im: Image = probe[0].get_image()
 		im.decompress()
 		var px: Color = im.get_pixelv(Vector2i(probe[1] * Vector2(im.get_size())))
@@ -1681,6 +1683,64 @@ func test_spawn_zone_hover_and_drag() -> void:
 
 
 ## 電力（#17）：滑鼠提示顯示電網的發電 / 用電（滿足率）、發電機的煤、節點的連線數。
+## 倉儲（#23）：沒選建築時左鍵點卸貨器換物品（Copper → Coal → Alloy → Any），滑鼠提示列出存量和目前的物品。
+func test_storage_click_and_hover() -> void:
+	game.start_level(1)
+	var w = game.world
+	w.has_drone = false
+	w.resources.copper = 100000
+	w.resources.ingot = 1000
+	var base := Vector2i(-1, -1)
+	for y in range(3, w.h - 4):
+		for x in range(3, w.w - 6):
+			var ok := true
+			for dx in 3:
+				ok = ok and w.can_place("wall", Vector2i(x + dx, y)) == ""
+			if ok and base.x < 0:
+				base = Vector2i(x, y)
+	check(w.place("container", base) and w.place("unloader", base + Vector2i(1, 0)), "第 2 關蓋得了倉庫和卸貨器")
+	var box = w.building_at(base)
+	var un = w.building_at(base + Vector2i(1, 0))
+	for i in 12:
+		w.offer(box, "copper", Vector2i(-1, -1))
+	for i in 3:
+		w.offer(box, "ingot", Vector2i(-1, -1))
+	game.cancel()
+	game.hover = base
+	var t: String = game.hover_text()
+	check(t.begins_with("Container") and t.contains("Copper 12/100") and t.contains("Coal 0/100") and t.contains("Alloy 3/100"), "倉庫的說明：%s" % t)
+	game.hover = base + Vector2i(1, 0)
+	check(game.hover_text().contains("Unloads Any (click to change)"), "卸貨器的說明：%s" % game.hover_text())
+	var names: Array = []
+	for i in 4:
+		game.press_left(base + Vector2i(1, 0))
+		game.end_gesture()
+		names.append(game.message)
+	check(names == ["Unloader: Copper", "Unloader: Coal", "Unloader: Alloy", "Unloader: Any"], "點一下換一種：%s" % [names])
+	check(un.unload_item == "", "點了四次回到 Any")
+	game.press_left(base + Vector2i(1, 0))
+	game.end_gesture()
+	check(game.hover_text().contains("Unloads Copper"), "說明跟著換：%s" % game.hover_text())
+	# 選了建築時點卸貨器不會換（是在蓋東西）；點倉庫什麼都不換
+	game.select("wall")
+	game.press_left(base + Vector2i(1, 0))
+	game.end_gesture()
+	check(un.unload_item == "copper", "選了建築時不換")
+	game.cancel()
+	game.press_left(base)
+	game.end_gesture()
+	check(un.unload_item == "copper" and box.inv.copper == 12, "點倉庫沒有作用")
+	for s in [t, game.hover_text(), "Unloader: Copper", "Unloader: Any"]:
+		var ascii_only := true
+		for k in s.length():
+			if s.unicode_at(k) > 0x2014:
+				ascii_only = false
+		check(ascii_only, "英文：%s" % s.substr(0, 40))
+	# 第 1 關沒有倉儲
+	game.start_level(0)
+	check(not Defs.buildable_types(game.defs, game.world.level).has("container"), "第 1 關沒有倉庫")
+
+
 func test_power_hover_text() -> void:
 	game.start_level(1)
 	var w = game.world

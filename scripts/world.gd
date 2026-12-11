@@ -18,7 +18,7 @@ const WAYPOINT_RADIUS := 2.0     ## 敵人離路線點這麼近就算走到了
 const BOOST_GLOW := 0.25         ## 用過水之後，加速標記多留幾秒（供水不足時也看得到）
 const WALL_CLEARANCE := 2.0      ## 關卡畫的牆周圍不放隨機岩石的距離（格）
 const WATER_EPS := 1.0e-6
-const LOGISTICS_TYPES := ["conveyor", "drill", "smelter", "router"]
+const LOGISTICS_TYPES := ["conveyor", "drill", "smelter", "router", "unloader"]
 const ORE_ITEM := {T_COPPER: "copper", T_COAL: "coal"}
 const TEAM_PLAYER := "player"
 const TEAM_ENEMY := "enemy"           ## 突擊關的敵方基地；地圖上的蟲子屬於敵方陣營，但不算「建築」
@@ -60,7 +60,7 @@ const ORE_LAYOUT_V041 := {
 	"copper": [[0.69, 0.28], [0.67, 0.72], [0.52, 0.53]],
 	"coal": [[0.54, 0.12], [0.56, 0.85]],
 }
-const ACCEPTORS :=["conveyor", "core", "router", "junction", "smelter", "turret", "cannon", "generator"]
+const ACCEPTORS :=["conveyor", "core", "router", "junction", "smelter", "turret", "cannon", "generator", "container"]
 
 
 class Building:
@@ -81,6 +81,9 @@ class Building:
 	var aim: float = 0.0
 	var next_out: int = 0
 	var from_cell := Vector2i(-1, -1)  ## 分流器：目前物品的來源格
+	var unload_item := ""              ## 卸貨器：要取出的物品；"" = 任何（輪流）
+	var unload_budget := 0.0           ## 卸貨器：累積的取貨額度（每秒 rate 個，最多存 1 個）
+	var next_item := 0                 ## 卸貨器「任何」模式：下一次從哪種物品開始找
 	var recv_tick := -1                ## 分流器：收到物品的 tick（同一 tick 不再轉送）
 	var last_in_dir := 3               ## 輸送帶：上一次收貨的方向索引（匯流時輪流收貨）
 	var shots := 0                     ## 砲塔：已開火次數（畫面用來讓機槍塔兩根砲管輪流）
@@ -1365,6 +1368,11 @@ func offer(b: Building, item: String, from_cell: Vector2i) -> bool:
 				return false
 			b.inv[item] = b.inv.get(item, 0) + 1
 			return true
+		"container":   # 倉庫：任何物品，每種最多 capacity 個
+			if b.inv.get(item, 0) >= int(defs.buildings.container.capacity):
+				return false
+			b.inv[item] = b.inv.get(item, 0) + 1
+			return true
 		"generator":   # 只燒煤
 			if item != "coal" or b.inv.get("coal", 0) >= BUFFER_CAP:
 				return false
@@ -1521,6 +1529,65 @@ func _transfer_conveyor(b: Building) -> void:
 		var nb := building_at(b.pos + DIRS[b.rot])
 		if nb != null and nb != b and offer(nb, b.items[0].item, b.pos):
 			b.items.pop_front()
+
+
+# ---------------------------------------------------------------- 倉儲（#23，像 Mindustry 的 container / unloader）
+
+## 卸貨器可以選的物品（依 defs.items 的順序），最後是 ""（任何）。
+func unloader_choices() -> Array:
+	var choices: Array = defs.items.keys()
+	choices.append("")
+	return choices
+
+
+## 換成下一種要卸的物品（Copper → Coal → Alloy → Any → Copper…），回傳新的選擇。
+func cycle_unloader(b: Building) -> String:
+	var choices := unloader_choices()
+	b.unload_item = choices[(choices.find(b.unload_item) + 1) % choices.size()]
+	return b.unload_item
+
+
+## 卸貨器：從相鄰的倉庫取出物品，交給其他相鄰的建築（照它們平常的收貨規則）。
+## 每秒最多 rate 個（額度最多存 1 個，不會一次送一堆）；不送回倉庫、不送進另一個倉庫，也不從核心拿（#23 的決定）。
+## 有好幾個倉庫時從那種物品存量最多的拿；下游輪流送；「任何」模式輪流換物品。和其他物流建築一起依位置順序更新。
+func _update_unloader(b: Building, dt: float) -> void:
+	b.unload_budget = minf(b.unload_budget + float(defs.buildings.unloader.rate) * dt, 1.0)
+	if b.unload_budget + TIME_EPS < 1.0:
+		return
+	var sources: Array = []
+	var targets: Array = []   # [方向索引, 建築]
+	for dir in 4:
+		var nb := building_at(b.pos + DIRS[dir])
+		if nb == null or nb == b:
+			continue
+		if nb.type == "container":
+			if not nb.site and nb.team == b.team:
+				sources.append(nb)
+		else:
+			targets.append([dir, nb])
+	if sources.is_empty() or targets.is_empty():
+		return
+	var kinds: Array = defs.items.keys()
+	var order: Array = [b.unload_item] if b.unload_item != "" else []
+	if order.is_empty():
+		for k in kinds.size():
+			order.append(kinds[(b.next_item + k) % kinds.size()])
+	for item in order:
+		var from: Building = null
+		for s in sources:
+			if s.inv.get(item, 0) > 0 and (from == null or s.inv[item] > from.inv[item]):
+				from = s
+		if from == null:
+			continue
+		for k in 4:
+			var dir := (b.next_out + k) % 4
+			for t in targets:
+				if t[0] == dir and offer(t[1], item, b.pos):
+					from.inv[item] -= 1
+					b.unload_budget -= 1.0
+					b.next_out = (dir + 1) % 4
+					b.next_item = (kinds.find(item) + 1) % kinds.size()
+					return
 
 
 func _update_drill(b: Building, dt: float) -> void:
@@ -2633,6 +2700,7 @@ func step(dt: float = TICK) -> void:
 			"drill": _update_drill(b, dt)
 			"smelter": _update_smelter(b, dt)
 			"router": _push_out(b)
+			"unloader": _update_unloader(b, dt)
 	# 交叉器在物流之後一起出貨：分流器已經送完、熔爐已經加工，下游的狀態不看左右擺放（更新順序）
 	for b in buildings_of("junction"):
 		_update_junction(b)

@@ -41,6 +41,8 @@ const MENDER := preload("res://assets/buildings/mender.png")
 const FACTORY := preload("res://assets/buildings/factory.png")
 const HEAVY_FACTORY := preload("res://assets/buildings/heavy-factory.png")
 const UNIT_LIGHT := preload("res://assets/units/unit-light.png")
+const CONTAINER := preload("res://assets/buildings/container.png")
+const UNLOADER := preload("res://assets/buildings/unloader.png")
 const UNIT_HEAVY := preload("res://assets/units/unit-heavy.png")
 const C_POWER := Color("f2c14e")   ## 電力：連線、閃電標記
 const Layout = preload("res://scripts/sprite_layout.gd")   ## 火光、水位、水道、旋翼在貼圖上的位置（tools/art_gen.gd 也用）
@@ -568,6 +570,12 @@ func press_left(c: Vector2i, pos: Vector2 = Vector2(c) + Vector2(0.5, 0.5)) -> v
 	end_gesture()
 	last_cell = c
 	last_pos = pos
+	if selected == "":   # 沒選建築：點卸貨器換它要卸的物品（像 Mindustry 點開設定）
+		var here := world.building_at(c)
+		if world.state == "playing" and here != null and here.type == "unloader" and here.team == World.TEAM_PLAYER and not here.site:
+			world.cycle_unloader(here)
+			flash("Unloader: %s" % unloader_item_name(here.unload_item))
+		return
 	if selected == "demolish":
 		removing = true
 		gesture_mask = MOUSE_BUTTON_MASK_LEFT
@@ -795,6 +803,13 @@ func hover_text() -> String:
 				s += "  Water %d/%d" % [int(b.water), int(d.capacity)]
 			"generator":
 				s += "  Coal %d%s" % [b.inv.get("coal", 0), "  Burning" if b.burning else ""]
+			"container":
+				var stored: Array = []
+				for item in defs.items:
+					stored.append("%s %d/%d" % [defs.items[item].name, b.inv.get(item, 0), int(d.capacity)])
+				s += "  " + ", ".join(stored)
+			"unloader":
+				s += "  Unloads %s (click to change)" % unloader_item_name(b.unload_item)
 			"power_node":
 				s += "  Links %d/%d" % [b.links.size(), int(d.max_links)]
 			_ when d.has("unit"):   # 兵工廠（任何寫了 unit 的建築）
@@ -1286,6 +1301,18 @@ func _draw_building(b: World.Building) -> void:
 			_draw_junction(b, r, c)
 		"router":
 			_draw_router(b, r, c)
+		"container":
+			_draw_container(b, r)
+		"unloader":
+			draw_texture_rect(UNLOADER, r, false)
+			var slot := r.position + Layout.UNLOADER_SLOT * r.size
+			var rad := Layout.UNLOADER_SLOT_R * r.size.x
+			if b.unload_item == "":   # 任何：白色，分四格
+				draw_circle(slot, rad, Color(0.92, 0.94, 0.9))
+				draw_line(slot - Vector2(rad, 0), slot + Vector2(rad, 0), Color(0.15, 0.16, 0.15), 1.5)
+				draw_line(slot - Vector2(0, rad), slot + Vector2(0, rad), Color(0.15, 0.16, 0.15), 1.5)
+			else:
+				draw_circle(slot, rad, item_draw_color(b.unload_item))
 		"smelter":
 			draw_texture_rect(SMELTER, r, false)
 			var glow := 0.35 + (0.65 * b.progress / float(defs.buildings.smelter.time))
@@ -1348,6 +1375,32 @@ func _draw_building(b: World.Building) -> void:
 		var w := r.size.x - 4
 		draw_rect(Rect2(r.position + Vector2(2, -5), Vector2(w, 3)), Color(0, 0, 0, 0.6))
 		draw_rect(Rect2(r.position + Vector2(2, -5), Vector2(w * b.hp / b.max_hp, 3)), Color("6bff8a"))
+
+
+## 畫在深色底上的物品顏色：太暗的（煤）調亮，不然在存量表和卸貨器的圓槽裡看不見。
+func item_draw_color(item: String) -> Color:
+	var col := Color(defs.items[item].color)
+	return col.lightened(0.45) if col.get_luminance() < 0.3 else col
+
+
+## 卸貨器選的物品名稱（"" = 任何）。
+func unloader_item_name(item: String) -> String:
+	return "Any" if item == "" else String(defs.items[item].name)
+
+
+## 倉庫：貼圖加存量表（每種物品一條，長度 = 存量 / 容量，物品的顏色）。
+func _draw_container(b: World.Building, r: Rect2) -> void:
+	draw_texture_rect(CONTAINER, r, false)
+	if b.site:
+		return
+	var g := Rect2(r.position + Layout.CONTAINER_GAUGE.position * r.size, Layout.CONTAINER_GAUGE.size * r.size)
+	var cap := float(defs.buildings.container.capacity)
+	var kinds: Array = defs.items.keys()
+	var row_h := g.size.y / kinds.size()
+	for i in kinds.size():
+		var fill := clampf(float(b.inv.get(kinds[i], 0)) / cap, 0.0, 1.0)
+		if fill > 0.0:
+			draw_rect(Rect2(g.position + Vector2(0, row_h * i + 0.5), Vector2(g.size.x * fill, maxf(row_h - 1.0, 1.0))), item_draw_color(kinds[i]))
 
 
 ## 兵種的貼圖：重型一張，其他（輕型、自訂的兵種）用輕型那張。

@@ -75,6 +75,7 @@ Invoke-GodotStep 'simulation tests' @('--headless', '--path', $project, '-s', 'r
 Invoke-GodotStep 'water and level 2 tests' @('--headless', '--path', $project, '-s', 'res://tests/test_water.gd')
 Invoke-GodotStep 'enemy base tests' @('--headless', '--path', $project, '-s', 'res://tests/test_enemy_base.gd')
 Invoke-GodotStep 'unit factory tests' @('--headless', '--path', $project, '-s', 'res://tests/test_units.gd')
+Invoke-GodotStep 'storage tests' @('--headless', '--path', $project, '-s', 'res://tests/test_storage.gd')
 Invoke-GodotStep 'level 3 terrain tests' @('--headless', '--path', $project, '-s', 'res://tests/test_terrain.gd')
 Invoke-GodotStep 'level 3 win/loss tests' @('--headless', '--path', $project, '-s', 'res://tests/test_assault.gd')
 Invoke-GodotStep 'level 3 screen tests' @('--headless', '--path', $project, '-s', 'res://tests/test_assault_ui.gd')

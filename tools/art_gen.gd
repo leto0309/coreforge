@@ -22,6 +22,7 @@ extends SceneTree
 ##   cannon-head.png    朝上，轉軸在 62% 高，砲口在 12% 高
 ##   factory.png、heavy-factory.png：中間的組裝坑（遊戲在上面畫生產中的兵種），位置見 scripts/sprite_layout.gd
 ##   unit-light.png、unit-heavy.png：俯視、朝上（砲口在上），中心是兵種的位置
+##   container.png：存量表（遊戲在上面畫各種物品的存量條）、unloader.png：中間的物品槽（遊戲畫目前選的物品顏色），位置見 sprite_layout.gd
 
 const GameScript = preload("res://scripts/weapon_heads.gd")   ## 砲頭幾何和畫面程式共用（這個檔不載入貼圖，沒有圖也能重建）
 const Layout = preload("res://scripts/sprite_layout.gd")      ## 火光、水位、水道、旋翼的位置，和畫面程式共用
@@ -1325,6 +1326,61 @@ func unit_heavy() -> Image:
 	return cv.finish()
 
 
+## 倉庫：加固的貨櫃，十字綁帶、四角護片，下方一個存量表（遊戲依存量畫三條物品色條）。
+func container() -> Image:
+	var cv := Canvas.new(128, 128, SS)
+	cv.chamfer(2, 2, 124, 124, 10, M_SHADOW)
+	cv.bevel(5, 5, 118, 118, 7, Color("4b5143"), Color("6f7764"), Color("2e322a"))
+	for i in 7:   # 貨櫃的波紋鐵板
+		var x := 16.0 + i * 14.0
+		cv.rect(x, 14, 5, 64, Color("3d4237"))
+		cv.rect(x + 5, 14, 2, 64, Color("5d6553"))
+	cv.line(Vector2(14, 14), Vector2(114, 78), 7, M_SHADOW)   # 十字綁帶
+	cv.line(Vector2(114, 14), Vector2(14, 78), 7, M_SHADOW)
+	cv.line(Vector2(14, 14), Vector2(114, 78), 4, Color("8a7a4a"))
+	cv.line(Vector2(114, 14), Vector2(14, 78), 4, Color("8a7a4a"))
+	cv.chamfer(52, 37, 24, 18, 4, M_SHADOW)   # 綁帶扣
+	cv.rect(55, 40, 18, 12, Color("a8945a"))
+	for p: Vector2 in [Vector2(5, 5), Vector2(103, 5), Vector2(5, 103), Vector2(103, 103)]:   # 四角護片
+		cv.chamfer(p.x, p.y, 20, 20, 5, M_SHADOW)
+		cv.rect(p.x + 3, p.y + 3, 14, 14, M_MID)
+		cv.rivet(p.x + 10, p.y + 10, 2.4)
+	var g: Rect2 = Layout.CONTAINER_GAUGE
+	var gauge := Rect2(g.position * 128.0, g.size * 128.0)
+	cv.chamfer(gauge.position.x - 5, gauge.position.y - 5, gauge.size.x + 10, gauge.size.y + 10, 4, M_SHADOW)
+	cv.rect(gauge.position.x - 2, gauge.position.y - 2, gauge.size.x + 4, gauge.size.y + 4, M_DARK)
+	cv.rect(gauge.position.x, gauge.position.y, gauge.size.x, gauge.size.y, Color("15181a"))
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 127
+	cv.grime(rng, 0.05)
+	return cv.finish()
+
+
+## 卸貨器：方形底座，四邊各一個往外的箭頭（物品往四周送），中間的圓槽（遊戲畫目前選的物品顏色）。
+func unloader() -> Image:
+	var cv := Canvas.new(128, 128, SS)
+	cv.chamfer(6, 6, 116, 116, 14, M_SHADOW)
+	cv.bevel(9, 9, 110, 110, 6, M_BASE, M_LIGHT, M_DARK)
+	for k in 4:   # 往外的箭頭
+		var dir := Vector2.UP.rotated(k * PI / 2.0)
+		var side := Vector2(-dir.y, dir.x)
+		var tip := Vector2(64, 64) + dir * 50.0
+		var base := Vector2(64, 64) + dir * 34.0
+		cv.poly(PackedVector2Array([tip, base + side * 13.0, base - side * 13.0]), M_SHADOW)
+		cv.poly(PackedVector2Array([tip - dir * 3.0, base + side * 9.0 + dir * 1.5, base - side * 9.0 + dir * 1.5]), HAZARD_Y.darkened(0.15))
+	var slot: Vector2 = Layout.UNLOADER_SLOT * 128.0
+	cv.circle(slot.x, slot.y, 24, M_SHADOW)
+	cv.shaded_circle(slot.x, slot.y, 21, M_MID)
+	cv.ring(slot.x, slot.y, 15, 18, M_DARK)
+	cv.circle(slot.x, slot.y, 14, Color("15181a"))
+	for p: Vector2 in [Vector2(20, 20), Vector2(108, 20), Vector2(20, 108), Vector2(108, 108)]:
+		cv.rivet(p.x, p.y, 2.6)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 128
+	cv.grime(rng, 0.04)
+	return cv.finish()
+
+
 func outputs() -> Dictionary:
 	return {
 		"res://assets/buildings/wall-armor.png": wall(),
@@ -1359,6 +1415,8 @@ func outputs() -> Dictionary:
 		"res://assets/buildings/heavy-factory.png": heavy_factory(),
 		"res://assets/units/unit-light.png": unit_light(),
 		"res://assets/units/unit-heavy.png": unit_heavy(),
+		"res://assets/buildings/container.png": container(),
+		"res://assets/buildings/unloader.png": unloader(),
 	}
 
 

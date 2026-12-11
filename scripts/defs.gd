@@ -58,8 +58,9 @@ static func validate(defs: Dictionary, strict: bool = true) -> String:
 		"spark_tower": {"range": TYPE_FLOAT, "reload": TYPE_FLOAT, "damage": TYPE_FLOAT, "chain": TYPE_FLOAT, "chain_range": TYPE_FLOAT, "chain_falloff": TYPE_FLOAT, "power_use": TYPE_FLOAT},
 		"mender": {"range": TYPE_FLOAT, "reload": TYPE_FLOAT, "heal": TYPE_FLOAT, "power_use": TYPE_FLOAT},
 		"factory": {"unit": TYPE_STRING}, "heavy_factory": {"unit": TYPE_STRING},
+		"container": {"capacity": TYPE_FLOAT}, "unloader": {"rate": TYPE_FLOAT},
 	}
-	var optional := ["pump", "pipe", "tank", "junction", "generator", "power_node", "spark_tower", "mender", "factory", "heavy_factory"]   # 後來加的建築：沒寫就是沒有（舊版資料）
+	var optional := ["pump", "pipe", "tank", "junction", "generator", "power_node", "spark_tower", "mender", "factory", "heavy_factory", "container", "unloader"]   # 後來加的建築：沒寫就是沒有（舊版資料）
 	for type in extra:
 		if not defs.buildings.has(type) and not optional.has(type):
 			return "Missing building definition buildings.%s" % type
@@ -88,6 +89,8 @@ static func validate(defs: Dictionary, strict: bool = true) -> String:
 				return "%s cannot be a unit factory" % path
 		if (type == "drill" or type == "smelter" or type == "junction") and float(d.time) <= 0.0:   # 動畫以它當除數
 			return "%s.time must be greater than 0" % path
+		if type == "container" and (d.capacity != floorf(d.capacity) or d.capacity < 1 or d.capacity > 10000):
+			return "%s.capacity must be a whole number from 1 to 10000" % path
 		if type == "junction" and (d.capacity != floorf(d.capacity) or d.capacity < 1 or d.capacity > 10):
 			return "%s.capacity must be a whole number from 1 to 10" % path
 		if d.has("category") and not CATEGORIES.has(d.category):

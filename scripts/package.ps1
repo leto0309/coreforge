@@ -112,7 +112,9 @@ The exe is not code-signed, so Windows SmartScreen may warn you the first time:
 click "More info", then "Run anyway".
 
 Start: pick a level on the title screen. Level 1 has 10 waves; Level 2 adds
-water and power and has 15 stronger waves; Level 3 is an assault on an enemy base.
+water, power and storage and has 15 stronger waves; Level 3 is an assault on
+an enemy base. Storage: a container keeps up to 100 of each item; an unloader
+next to it passes the chosen item on (click it to change the item).
 
 Controls: WASD move the builder drone (it builds what you place near it, one
 at a time; the camera follows it, middle drag pans), mouse wheel zoom
